@@ -12,7 +12,7 @@ function percentPoints(fraction: number): number {
   return Number((fraction * 100).toPrecision(12))
 }
 
-/** A value as its unit reads it: `1,240`, `3.4%`, `2.5`, `7h` or `45m` (the bare age of a silence alert); `—` for none. */
+/** A value as its unit reads it: `1,240`, `3.4%`, `2.5`, `7h` or `45m` (the bare age of a silence alert, floored at 0 as the server floors it, so a clock skew never reads `-556m`); `—` for none. */
 export function formatAlertValue(unit: AlertUnit, v: number | null): string {
   if (v === null) return NONE
   switch (unit) {
@@ -20,8 +20,10 @@ export function formatAlertValue(unit: AlertUnit, v: number | null): string {
       return `${percentPoints(v).toFixed(1)}%`
     case 'count':
       return grouped.format(v)
-    case 'hours':
-      return v < 1 ? `${Math.floor(v * 60)}m` : `${Math.floor(v)}h`
+    case 'hours': {
+      const age = Math.max(v, 0)
+      return age < 1 ? `${Math.floor(age * 60)}m` : `${Math.floor(age)}h`
+    }
     default:
       return twoDecimals.format(v)
   }

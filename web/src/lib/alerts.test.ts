@@ -59,6 +59,10 @@ describe('formatAlertValue', () => {
     expect(formatAlertValue('hours', 7.9)).toBe('7h')
     expect(formatAlertValue('hours', 0.75)).toBe('45m')
   })
+  it('floors an age at 0, as the server does, so a clock ahead of the check never reads negative', () => {
+    expect(formatAlertValue('hours', -9.27)).toBe('0m')
+    expect(formatAlertValue('hours', -0.01)).toBe('0m')
+  })
   it('says a dash for nothing', () => {
     for (const u of ['count', 'fraction', 'number', 'hours', ''] as const) expect(formatAlertValue(u, null)).toBe('—')
   })
