@@ -13,6 +13,7 @@ import {
   draftWith,
   patchOf,
   previewBody,
+  savedAsPreviewed,
   templateFieldErrors,
   type AlertDraft,
   type DraftEdits,
@@ -132,8 +133,8 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
     })
     saving.current = false
     if (!saved || !mounted.current) return
-    // The preview shown is the saved definition's backtest: the page reads it from the cache instead of running it again.
-    if (defChanged && preview.data) client.setQueryData(alertPreviewQuery(projectId, saved.id, definitionKey(saved)).queryKey, preview.data, { updatedAt: preview.dataUpdatedAt })
+    // The preview shown is the saved definition's backtest, unless another edit landed first: the page reads it from the cache instead of running it again.
+    if (body && preview.data && savedAsPreviewed(saved, body)) client.setQueryData(alertPreviewQuery(projectId, saved.id, definitionKey(saved)).queryKey, preview.data, { updatedAt: preview.dataUpdatedAt })
     toast.success('Saved')
     for (const w of warningsText(saved.warnings ?? [])) toast(w)
     closing.current = true

@@ -266,6 +266,22 @@ describe('EditAlertDialog', () => {
     expect(preview.mock.calls.filter(([, body]) => 'id' in body)).toHaveLength(0)
   })
 
+  it('runs the saved backtest again when another edit landed before the save, its definition not the one previewed', async () => {
+    const a = alert({ id: 7 })
+    const { lists } = serveAlerts([a])
+    // update_alert merged the patch over a week's window another client saved meanwhile.
+    serveUpdates(a, lists, { window_days: 7 })
+    const preview = vi.mocked(endpoints.previewAlert)
+    const user = userEvent.setup()
+    renderPage()
+    const f = await openEditor(user)
+    await threshold(user, f, '40')
+    await previewAndSave(user, f)
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await user.click(screen.getByRole('button', { name: 'Backtest' }))
+    await vi.waitFor(() => expect(preview).toHaveBeenCalledWith(1, { id: 7 }))
+  })
+
   it('stays on the preview it saved while it closes, though the saved alert reached the list first', async () => {
     const a = alert({ id: 7 })
     const { lists } = serveAlerts([a])

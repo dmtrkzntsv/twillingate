@@ -202,12 +202,40 @@ export function definitionChanged(a: Alert, d: AlertDraft): boolean {
   return Object.keys(patchOf(a, d)).some((k) => k !== 'name')
 }
 
+/** preview_alert's body for a draft (`previewBody`). */
+export type PreviewBody = AlertSource & { condition: AlertCondition; window_days?: number; min_volume?: number }
+
 /** preview_alert's body for the draft: the alert's one source (a template's with the draft's fields), the draft's condition, its window and, where taken, its minimum volume. */
-export function previewBody(a: Alert, d: AlertDraft): AlertSource & { condition: AlertCondition; window_days?: number; min_volume?: number } {
-  const body: AlertSource & { condition: AlertCondition; window_days?: number; min_volume?: number } = a.template
+export function previewBody(a: Alert, d: AlertDraft): PreviewBody {
+  const body: PreviewBody = a.template
     ? { template: a.template, fields: sentFields(a.template, d.fields, a.fields ?? {}), condition: conditionOf(a, d) }
     : { ...alertSource(a), condition: conditionOf(a, d) }
   if (hasWindow(d)) body.window_days = num(d.windowDays)
   if (draftTakesMinVolume(a, d)) body.min_volume = num(d.minVolume)
   return body
+}
+
+/** Whether two conditions are the same line, field by field: the server leaves out an empty field, so neither key order nor an absent key tells them apart. */
+function sameCondition(a: AlertCondition, b: AlertCondition): boolean {
+  const x = a as Record<string, unknown>
+  const y = b as Record<string, unknown>
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => x[k] === y[k])
+}
+
+/**
+ * Whether the alert a save answered has the definition `body` previewed,
+ * so that backtest is the saved one's: the same condition, window (where
+ * the body has one), minimum volume (none when the body sends none) and
+ * source (a template's fields as the server reads them, its rebuilt query
+ * aside; else the `where`, or the query and read). Not when another edit
+ * landed first and update_alert merged the patch over that.
+ */
+export function savedAsPreviewed(saved: Alert, body: PreviewBody): boolean {
+  if (!sameCondition(saved.condition, body.condition)) return false
+  if (body.window_days !== undefined && saved.window_days !== body.window_days) return false
+  if (saved.min_volume !== (body.min_volume ?? 0)) return false
+  if ('template' in body) return saved.template === body.template && sameFields(body.template as Template, saved.fields ?? {}, body.fields)
+  if (saved.template) return false
+  if ('where' in body) return JSON.stringify(saved.where ?? []) === JSON.stringify(body.where)
+  return JSON.stringify(saved.query) === JSON.stringify(body.query) && JSON.stringify(saved.read) === JSON.stringify(body.read)
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { alert, brokenAlert } from '@/test/alerts'
-import { addEdits, definitionChanged, draftErrors, draftOf, draftWith, patchOf, previewBody, templateFieldErrors } from './alert-draft'
+import { addEdits, definitionChanged, draftErrors, draftOf, draftWith, patchOf, previewBody, savedAsPreviewed, templateFieldErrors } from './alert-draft'
 
 const rate = () =>
   alert({ unit: 'fraction', read: { metric: 'rate', volume: 'count' }, condition: { type: 'threshold', op: 'below', value: 0.03 }, window_days: 7, min_volume: 100 })
@@ -268,5 +268,45 @@ describe('templateFieldErrors', () => {
     const a = alert({ template: 'event_count', fields: { event: 'signup' } })
     expect(draftErrors(a, { ...draftOf(a), fields: {} }).fields).toBe('Pick an event')
     expect(draftErrors(a, draftOf(a)).fields).toBeUndefined()
+  })
+})
+
+describe('savedAsPreviewed', () => {
+  it('holds for the alert the patch made of the one previewed', () => {
+    const a = alert()
+    const d = { ...draftOf(a), value: '40' }
+    expect(savedAsPreviewed({ ...a, ...patchOf(a, d) } as typeof a, previewBody(a, d))).toBe(true)
+  })
+
+  it('reads the condition field by field, in any order', () => {
+    const a = alert()
+    const d = { ...draftOf(a), value: '40' }
+    expect(savedAsPreviewed({ ...a, condition: { value: 40, op: 'below', type: 'threshold' } }, previewBody(a, d))).toBe(true)
+  })
+
+  it('fails when another edit landed first: a window, a minimum volume, a condition', () => {
+    const a = alert()
+    const d = { ...draftOf(a), value: '40' }
+    const body = previewBody(a, d)
+    const saved = { ...a, ...patchOf(a, d) } as typeof a
+    expect(savedAsPreviewed({ ...saved, window_days: 7 }, body)).toBe(false)
+    expect(savedAsPreviewed({ ...saved, min_volume: 25 }, body)).toBe(false)
+    expect(savedAsPreviewed({ ...saved, condition: { type: 'threshold', op: 'above', value: 40 } }, body)).toBe(false)
+  })
+
+  it("reads a template alert's fields as the server does, its rebuilt query aside", () => {
+    const a = template()
+    const d = { ...draftOf(a), fields: { event: 'paid' } }
+    const body = previewBody(a, d)
+    expect(savedAsPreviewed({ ...a, fields: { event: 'paid' }, query: { type: 'stat', event: 'paid', rebuilt: true } }, body)).toBe(true)
+    expect(savedAsPreviewed({ ...a, fields: { event: 'other' } }, body)).toBe(false)
+  })
+
+  it("compares a silence alert's where, with no window", () => {
+    const where = [{ field: 'event', op: 'eq', value: 'signup' }]
+    const a = alert({ kind: 'silence', unit: 'hours', where, condition: { type: 'silence', hours: 6 }, window_days: 0 })
+    const body = previewBody(a, { ...draftOf(a), hours: '12' })
+    expect(savedAsPreviewed({ ...a, condition: { type: 'silence', hours: 12 } }, body)).toBe(true)
+    expect(savedAsPreviewed({ ...a, condition: { type: 'silence', hours: 12 }, where: [] }, body)).toBe(false)
   })
 })
