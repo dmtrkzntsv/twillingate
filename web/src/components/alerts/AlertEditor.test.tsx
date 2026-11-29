@@ -39,16 +39,33 @@ async function form() {
   return within(await screen.findByRole('form', { name: 'Alert settings' }))
 }
 
+/** Opens the rule's More options, where the window, the paths, the people and the minimum volume are. */
+async function moreOptions(user: ReturnType<typeof userEvent.setup>, f: Awaited<ReturnType<typeof form>>) {
+  const button = f.getByRole('button', { name: 'More options' })
+  if (button.getAttribute('aria-expanded') !== 'true') await user.click(button)
+}
+
 describe('AlertEditor', () => {
-  it('offers a silence alert only its hours: no condition, window or minimum volume', async () => {
+  it('offers a silence alert only its hours: no condition, window, minimum volume or More options', async () => {
     serveAlerts([alert({ id: 7, kind: 'silence', unit: 'hours', condition: { type: 'silence', hours: 6 }, where: [] })])
     renderPage()
     const f = await form()
     expect(f.getByLabelText('Name')).toHaveValue('Signups')
     expect(f.getByLabelText('Hours without an event')).toHaveValue('6')
+    expect(f.getByRole('group', { name: 'Rule' })).toHaveTextContent('Alert me when more than hours pass without any event.')
+    expect(f.getByText('Checked hourly using the time events reach the server.')).toBeInTheDocument()
     expect(f.queryByLabelText('Condition')).toBeNull()
-    expect(f.queryByLabelText('Window')).toBeNull()
-    expect(f.queryByLabelText('Minimum volume')).toBeNull()
+    expect(f.queryByRole('button', { name: 'More options' })).toBeNull()
+  })
+
+  it("says an agent-made alert's source as text, with no Watch select", async () => {
+    serveAlerts([alert({ id: 7 })])
+    renderPage()
+    const f = await form()
+    expect(f.queryByLabelText('Watch')).toBeNull()
+    expect(f.getByText('Stat query')).toBeInTheDocument()
+    expect(f.getByRole('group', { name: 'Rule' })).toHaveTextContent('Alert me when the count of a stat query')
+    expect(f.getByText('Checked daily using complete UTC days through yesterday.')).toBeInTheDocument()
   })
 
   it('hides the minimum volume of a stat count threshold, and shows it for a change', async () => {
@@ -56,12 +73,15 @@ describe('AlertEditor', () => {
     const user = userEvent.setup()
     renderPage()
     const f = await form()
-    expect(f.getByLabelText('Condition')).toHaveValue('threshold')
+    expect(f.getByLabelText('Condition')).toHaveValue('below')
+    await moreOptions(user, f)
     expect(f.getByLabelText('Window')).toHaveValue('1')
     expect(f.queryByLabelText('Minimum volume')).toBeNull()
-    await user.selectOptions(f.getByLabelText('Condition'), 'change')
+    await user.selectOptions(f.getByLabelText('Condition'), 'drop')
     expect(f.getByLabelText('Minimum volume')).toBeInTheDocument()
+    expect(f.getByText('Applies to the comparison period. 0 turns this off.')).toBeInTheDocument()
     expect(f.getByLabelText('Percent')).toHaveValue('30')
+    expect(f.getByLabelText('Compared with')).toHaveDisplayValue('the previous day')
   })
 
   it('keeps Save disabled until a change, and Discard puts the saved values back', async () => {
@@ -182,6 +202,7 @@ describe('AlertEditor', () => {
     const user = userEvent.setup()
     renderPage()
     const f = await form()
+    await moreOptions(user, f)
     await user.clear(f.getByLabelText('Window'))
     await user.type(f.getByLabelText('Window'), '31')
     expect(f.getByText('Enter whole days from 1 to 30')).toBeInTheDocument()
@@ -201,6 +222,7 @@ describe('AlertEditor', () => {
     renderPage()
     const f = await form()
     expect(f.getByLabelText('Threshold')).toHaveValue('3')
+    await moreOptions(user, f)
     await user.clear(f.getByLabelText('Window'))
     await user.type(f.getByLabelText('Window'), '14')
     await user.click(f.getByRole('button', { name: 'Save' }))
@@ -230,6 +252,7 @@ describe('AlertEditor', () => {
     const user = userEvent.setup()
     renderPage()
     const f = await form()
+    await moreOptions(user, f)
     await user.clear(f.getByLabelText('Name'))
     await user.type(f.getByLabelText('Name'), 'Paid')
     const reads = spy.mock.calls.length
@@ -263,7 +286,7 @@ describe('AlertEditor', () => {
   })
 })
 
-describe('TemplateFields', () => {
+describe('the rule of a template alert', () => {
   it('keeps a saved event the event list lacks', async () => {
     serveAlerts([alert({ id: 7, template: 'event_count', fields: { event: 'legacy_signup' } })])
     renderPage()
@@ -298,29 +321,40 @@ describe('TemplateFields', () => {
     const user = userEvent.setup()
     renderPage()
     const f = await form()
+    await moreOptions(user, f)
     expect(f.queryByLabelText('Page path')).toBeNull()
     await user.selectOptions(f.getByLabelText('Event'), '$page_view')
     await user.type(f.getByLabelText('Page path'), '/pricing')
+    await user.click(f.getByRole('button', { name: 'More options' }))
+    expect(f.getByText('/pricing')).toBeInTheDocument()
     await user.selectOptions(f.getByLabelText('Event'), 'paid')
+    await moreOptions(user, f)
     expect(f.queryByLabelText('Page path')).toBeNull()
     await user.click(f.getByRole('button', { name: 'Save' }))
     expect(update).toHaveBeenCalledWith(1, 7, { fields: { event: 'paid' } })
   })
 
-  it("offers unique_people's every event and its people", async () => {
+  it("offers unique_people's any event and its people, saying signed-in users beside the closed options", async () => {
     serveAlerts([alert({ id: 7, template: 'unique_people', fields: { who: 'users' } })])
+    const user = userEvent.setup()
     renderPage()
     const f = await form()
+    expect(f.getByText('Unique people')).toBeInTheDocument()
     expect(f.getByLabelText('Event')).toHaveValue('')
-    expect(within(f.getByLabelText('Event')).getByRole('option', { name: 'Every event' })).toBeInTheDocument()
-    expect(f.getByLabelText('Who')).toHaveValue('users')
-    expect(within(f.getByLabelText('Who')).getByRole('option', { name: 'Signed-in users' })).toBeInTheDocument()
+    expect(within(f.getByLabelText('Event')).getByRole('option', { name: 'Any event' })).toBeInTheDocument()
+    expect(f.getByRole('group', { name: 'Rule' })).toHaveTextContent('Alert me when the number of signed-in users doing')
+    expect(f.getByText('Signed-in users')).toBeInTheDocument()
+    await moreOptions(user, f)
+    expect(f.getByLabelText('People')).toHaveValue('users')
+    expect(within(f.getByLabelText('People')).getByRole('option', { name: 'Signed-in users' })).toBeInTheDocument()
   })
 
   it("offers conversion's two events and its people", async () => {
     serveAlerts([alert({ id: 7, kind: 'funnel', unit: 'fraction', template: 'conversion', fields: { from_event: '$page_view', to_event: 'signup' } })])
+    const user = userEvent.setup()
     renderPage()
     const f = await form()
+    await moreOptions(user, f)
     expect(f.getByLabelText('From event')).toHaveValue('$page_view')
     expect(f.getByLabelText('From page path')).toBeInTheDocument()
     expect(f.getByLabelText('To event')).toHaveValue('signup')
@@ -341,6 +375,8 @@ describe('TemplateFields', () => {
     const user = userEvent.setup()
     renderPage()
     const f = await form()
+    expect(f.getByText('from /contact')).toBeInTheDocument()
+    await moreOptions(user, f)
     expect(f.getByLabelText('From event')).toHaveValue('$form_submit')
     expect(f.getByLabelText('From page path')).toHaveValue('/contact')
     expect(screen.getByText('Conversion from $form_submit on /contact to signup')).toBeInTheDocument()
@@ -375,9 +411,10 @@ describe('TemplateFields', () => {
     const user = userEvent.setup()
     renderPage()
     const f = await form()
-    await user.selectOptions(f.getByLabelText('Who'), 'users')
+    await moreOptions(user, f)
+    await user.selectOptions(f.getByLabelText('People'), 'users')
     expect(f.getByRole('button', { name: 'Save' })).toBeEnabled()
-    await user.selectOptions(f.getByLabelText('Who'), 'actors')
+    await user.selectOptions(f.getByLabelText('People'), 'actors')
     expect(f.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 })

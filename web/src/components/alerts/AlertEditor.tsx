@@ -7,9 +7,8 @@ import { draftErrors, draftOf, patchOf, templateFieldErrors, type AlertDraft, ty
 import { warningText } from '@/lib/alerts'
 import { ApiError, type Alert } from '@/lib/api'
 import { toastError } from '@/lib/toast-error'
-import ConditionFields from './ConditionFields'
 import { errorProps, Field } from './Field'
-import TemplateFields from './TemplateFields'
+import RuleBuilder from './RuleBuilder'
 
 interface Props {
   projectId: number
@@ -25,9 +24,9 @@ interface Props {
 }
 
 /**
- * **Alert settings**, a live alert's simple edits: its name; a template
- * alert's fields; when it fires (ConditionFields); a broken alert's name
- * alone. Errors show under their input, and Save waits for a change and for
+ * **Alert settings**, a live alert's simple edits: its name and its rule
+ * (RuleBuilder, its source fixed: a template alert's fields, when it fires);
+ * a broken alert's name alone. Errors show under their input, and Save waits for a change and for
  * none. Save sends only what changed (`patchOf`) and toasts `Saved`; a new
  * definition asks for a check, which the page follows. A refusal (another
  * live alert has the name, or another edit landed first) is said under the
@@ -71,7 +70,7 @@ export default function AlertEditor({ projectId, alert, actions, draft, onEdit, 
     <form
       aria-labelledby={`${id}-title`}
       onSubmit={(e) => void save(e)}
-      className="grid min-w-0 grid-cols-1 gap-4 sm:max-w-lg [&_[data-slot=native-select-wrapper]]:w-full"
+      className="grid min-w-0 grid-cols-1 gap-4 sm:max-w-xl"
     >
       <h3 id={`${id}-title`} className="text-base font-semibold">
         Alert settings
@@ -81,10 +80,15 @@ export default function AlertEditor({ projectId, alert, actions, draft, onEdit, 
         <Field id={`${id}-name`} label="Name" error={errors.name}>
           <Input id={`${id}-name`} value={draft.name} onChange={(e) => onEdit({ name: e.target.value })} {...errorProps(`${id}-name`, errors.name)} />
         </Field>
-        {!broken && alert.template && (
-          <TemplateFields projectId={projectId} template={alert.template} fields={draft.fields} onChange={(fields) => onEdit({ fields })} errors={templateFieldErrors(alert.template, draft.fields)} />
+        {!broken && (
+          <RuleBuilder
+            projectId={projectId}
+            alert={alert}
+            draft={draft}
+            errors={{ ...errors, ...(alert.template ? templateFieldErrors(alert.template, draft.fields) : {}) }}
+            onChange={onEdit}
+          />
         )}
-        {!broken && <ConditionFields alert={alert} draft={draft} errors={errors} onChange={onEdit} />}
       </fieldset>
       {refusal && (
         <p role="alert" className="text-sm break-words text-destructive">
