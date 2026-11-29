@@ -71,7 +71,21 @@ describe('AlertsList', () => {
     const badge = within(link).getByText('Snoozed')
     expect(badge).toHaveTextContent(/^Snoozed until /)
     expect(badge.lastElementChild).toHaveClass('hidden', 'sm:inline')
-    expect(within(link).getByText(/^Until /)).toHaveClass('sm:hidden')
+    expect(within(link).getByText(/^until /, { selector: '.sm\\:hidden' })).toHaveClass('first-letter:uppercase')
+  })
+
+  it('says only Breached in the badge on a phone, the day the breach began on its own line', async () => {
+    const recent = [
+      { at: '2026-11-28T12:00:00Z', value: 4, outcome: 'breached' as const },
+      { at: '2026-11-27T12:00:00Z', value: 2, outcome: 'ok' as const },
+    ]
+    vi.spyOn(endpoints, 'alerts').mockResolvedValue({ max_live: 50, alerts: [alert({ id: 3, name: 'Exports', state: 'breached', recent })] })
+    renderList()
+    const link = await screen.findByRole('link', { name: /^Exports/ })
+    const badge = within(link).getByText('Breached')
+    expect(badge).toHaveTextContent('Breached since Nov 28')
+    expect(badge.lastElementChild).toHaveClass('hidden', 'sm:inline')
+    expect(within(link).getByText('since Nov 28', { selector: '.sm\\:hidden' })).toBeInTheDocument()
   })
 
   it("lets the name take two lines beside the value on a phone, and says a silence alert's event age at its check", async () => {

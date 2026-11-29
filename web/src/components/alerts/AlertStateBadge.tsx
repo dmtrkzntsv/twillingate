@@ -6,9 +6,31 @@ import type { Alert } from '@/lib/api'
 const sinceFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
 const untilFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
-/** When a snoozed alert wakes, in the browser's own time: `Nov 29, 21:48`; empty when it is not snoozed or the time is unknown. */
-export function snoozeEnd(alert: Alert): string {
-  return alert.state === 'snoozed' && alert.snoozed_until ? untilFormat.format(new Date(alert.snoozed_until)) : ''
+/**
+ * When an alert's state began or ends, as the badge follows its name with
+ * it: `since Nov 28` (the day a breach began), `until Nov 29, 21:48` (when
+ * a snooze wakes, in the browser's own time); empty for any other state,
+ * or when the time is not known.
+ */
+export function stateDetail(alert: Alert): string {
+  if (alert.state === 'snoozed') return alert.snoozed_until ? `until ${untilFormat.format(new Date(alert.snoozed_until))}` : ''
+  if (alert.state === 'breached') {
+    const since = breachedSince(alert)
+    return since ? `since ${sinceFormat.format(new Date(since))}` : ''
+  }
+  return ''
+}
+
+/** A label and its detail (`Snoozed until …`): one text, or with `compact` the detail shown only from `sm`. */
+function Labelled({ label, detail, compact }: { label: string; detail: string; compact: boolean }) {
+  if (!detail) return label
+  if (!compact) return `${label} ${detail}`
+  return (
+    <>
+      {label}
+      <span className="hidden sm:inline">{` ${detail}`}</span>
+    </>
+  )
 }
 
 /**
@@ -16,7 +38,8 @@ export function snoozeEnd(alert: Alert): string {
  * its current breach began), No data, Broken, Paused, or Snoozed until when
  * it wakes, in the browser's own time. Breached is red, OK green and Broken
  * amber, as the Inbox colours an alert's notifications. `compact` says only
- * Snoozed below `sm`, where the list says the end on a line of its own.
+ * Breached or Snoozed below `sm`, where the list says when on a line of its
+ * own (`stateDetail`).
  */
 export default function AlertStateBadge({ alert, compact = false }: { alert: Alert; compact?: boolean }) {
   switch (alert.state) {
@@ -26,15 +49,13 @@ export default function AlertStateBadge({ alert, compact = false }: { alert: Ale
           {stateLabel('ok')}
         </Badge>
       )
-    case 'breached': {
-      const since = breachedSince(alert)
+    case 'breached':
       return (
         <Badge variant="outline" className="border-destructive/40 text-destructive">
           <BellRingIcon aria-hidden />
-          {since ? `${stateLabel('breached')} since ${sinceFormat.format(new Date(since))}` : stateLabel('breached')}
+          <Labelled label={stateLabel('breached')} detail={stateDetail(alert)} compact={compact} />
         </Badge>
       )
-    }
     case 'no_data':
       return (
         <Badge variant="outline" className="text-muted-foreground">
@@ -59,16 +80,7 @@ export default function AlertStateBadge({ alert, compact = false }: { alert: Ale
       return (
         <Badge variant="outline">
           <BellOffIcon aria-hidden />
-          {!alert.snoozed_until ? (
-            stateLabel('snoozed')
-          ) : compact ? (
-            <>
-              {stateLabel('snoozed')}
-              <span className="hidden sm:inline">{` until ${snoozeEnd(alert)}`}</span>
-            </>
-          ) : (
-            `${stateLabel('snoozed')} until ${snoozeEnd(alert)}`
-          )}
+          <Labelled label={stateLabel('snoozed')} detail={stateDetail(alert)} compact={compact} />
         </Badge>
       )
     case 'pending':
