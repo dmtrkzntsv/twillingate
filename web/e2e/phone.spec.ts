@@ -567,7 +567,7 @@ test("the Alerts tab's lists and an alert's page fit a phone", async ({ page, re
     await page.getByRole('button', { name: 'Connect' }).click()
     await page.waitForURL(/\/app\/projects$/)
 
-    // Each list, drawn with its long row: the name truncates, the value and state stack beside it.
+    // Each list, drawn with its long row: the name takes two lines beside the value, the condition and state under them.
     for (const [path, name] of [
       [`/app/projects/${id}/alerts`, liveName],
       [`/app/projects/${id}/alerts?show=archived`, archivedName],
@@ -596,10 +596,11 @@ test("the Alerts tab's lists and an alert's page fit a phone", async ({ page, re
     expect(await sidewaysScroll(page), path).toEqual([])
 
     // Every check shown, then the edit dialog on both screens: the body scrolls down only.
-    const more = page.getByRole('button', { name: 'Show all checks' })
+    // Show all checks with more than three of them, Show check details when only their columns are more (one check).
+    const more = page.getByRole('button', { name: /^Show (all checks|check details)$/ })
     if (await more.isVisible()) {
       await more.click()
-      await expect(page.getByRole('button', { name: 'Show fewer checks' })).toBeVisible()
+      await expect(page.getByRole('button', { name: /^(Show fewer checks|Hide check details)$/ })).toBeVisible()
       expect(await sidewaysScroll(page), 'all checks').toEqual([])
     }
     await page.getByRole('button', { name: 'Edit alert', exact: true }).click()
