@@ -21,16 +21,10 @@ export function stateDetail(alert: Alert): string {
   return ''
 }
 
-/** A label and its detail (`Snoozed until …`): one text, or with `compact` the detail shown only from `sm`. */
+/** A label and its detail (`Snoozed until …`): one text, or with `compact` the label alone (the list says the detail on a line of its own). */
 function Labelled({ label, detail, compact }: { label: string; detail: string; compact: boolean }) {
-  if (!detail) return label
-  if (!compact) return `${label} ${detail}`
-  return (
-    <>
-      {label}
-      <span className="hidden sm:inline">{` ${detail}`}</span>
-    </>
-  )
+  if (!detail || compact) return label
+  return `${label} ${detail}`
 }
 
 /**
@@ -38,8 +32,8 @@ function Labelled({ label, detail, compact }: { label: string; detail: string; c
  * its current breach began), No data, Broken, Paused, or Snoozed until when
  * it wakes, in the browser's own time. Breached is red, OK green and Broken
  * amber, as the Inbox colours an alert's notifications. `compact` says only
- * Breached or Snoozed below `sm`, where the list says when on a line of its
- * own (`stateDetail`).
+ * Breached or Snoozed, at every width, where the list says when on a line
+ * of its own (`stateDetail`).
  */
 export default function AlertStateBadge({ alert, compact = false }: { alert: Alert; compact?: boolean }) {
   switch (alert.state) {

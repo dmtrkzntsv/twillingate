@@ -57,24 +57,24 @@ describe('AlertsList', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Alerts' }).parentElement).toContainElement(button)
     const link = screen.getByRole('link', { name: /^Quiet/ })
     const columns = link.lastElementChild!
-    expect(columns).toHaveClass('lg:grid', 'lg:grid-cols-[7rem_5.5rem_12rem]')
+    expect(columns).toHaveClass('lg:grid', 'lg:grid-cols-[7rem_5.5rem_9rem]')
     // The sparkline's cell is there with no line to draw (one check or none), so the state stays in its column.
     expect(columns.children).toHaveLength(3)
     expect(columns.children[1]).toHaveAttribute('data-sparkline')
     // The header names the same columns, from lg, outside the list the links are read from.
     const header = screen.getByText('Last value').parentElement!
-    expect(header).toHaveClass('grid', 'lg:grid-cols-[7rem_5.5rem_12rem]')
+    expect(header).toHaveClass('grid', 'lg:grid-cols-[7rem_5.5rem_9rem]')
     expect([...header.children].map((c) => c.textContent)).toEqual(['Last value', 'Recent checks', 'Status'])
     expect(header.closest('[aria-hidden]')).toHaveClass('hidden', 'lg:flex')
     expect(screen.getByRole('list', { name: 'Alerts' })).not.toContainElement(header)
-    // A compact badge on a phone, the snooze's end on a line of its own there; the whole badge from sm.
+    // The state alone in its badge at every width; the snooze's end on a muted line of its own (under the name's column on a phone, under the badge from sm).
     const badge = within(link).getByText('Snoozed')
-    expect(badge).toHaveTextContent(/^Snoozed until /)
-    expect(badge.lastElementChild).toHaveClass('hidden', 'sm:inline')
+    expect(badge).toHaveTextContent(/^Snoozed$/)
     expect(within(link).getByText(/^until /, { selector: '.sm\\:hidden' })).toHaveClass('first-letter:uppercase')
+    expect(within(link).getByText(/^until /, { selector: '.sm\\:block' })).toHaveClass('hidden', 'text-xs', 'text-muted-foreground', 'first-letter:uppercase')
   })
 
-  it('says only Breached in the badge on a phone, the day the breach began on its own line', async () => {
+  it('says only Breached in the badge, the day the breach began on a line of its own', async () => {
     const recent = [
       { at: '2026-11-28T12:00:00Z', value: 4, outcome: 'breached' as const },
       { at: '2026-11-27T12:00:00Z', value: 2, outcome: 'ok' as const },
@@ -83,9 +83,9 @@ describe('AlertsList', () => {
     renderList()
     const link = await screen.findByRole('link', { name: /^Exports/ })
     const badge = within(link).getByText('Breached')
-    expect(badge).toHaveTextContent('Breached since Nov 28')
-    expect(badge.lastElementChild).toHaveClass('hidden', 'sm:inline')
+    expect(badge).toHaveTextContent(/^Breached$/)
     expect(within(link).getByText('since Nov 28', { selector: '.sm\\:hidden' })).toBeInTheDocument()
+    expect(within(link).getByText('since Nov 28', { selector: '.sm\\:block' })).toBeInTheDocument()
   })
 
   it("lets the name take two lines beside the value on a phone, and says a silence alert's event age at its check", async () => {

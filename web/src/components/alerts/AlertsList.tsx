@@ -15,7 +15,7 @@ import AlertStateBadge, { stateDetail } from './AlertStateBadge'
 import NewAlertDialog from './NewAlertDialog'
 
 /** The list's three right-hand columns from `lg` (last value, recent checks, state), shared by the header and every row so they line up. */
-const LG_COLUMNS = 'lg:grid-cols-[7rem_5.5rem_12rem]'
+const LG_COLUMNS = 'lg:grid-cols-[7rem_5.5rem_9rem]'
 
 /**
  * One alert's row, a link to its page. Below `sm` a grid: the name (up to
@@ -27,7 +27,7 @@ const LG_COLUMNS = 'lg:grid-cols-[7rem_5.5rem_12rem]'
  */
 function Row({ alert, to }: { alert: Alert; to: string }) {
   const condition = shortCondition(alert)
-  // A breach's start or a snooze's end: beside the state from sm, on a line of its own below it.
+  // A breach's start or a snooze's end, on a muted line under the state.
   const detail = stateDetail(alert)
   return (
     <li className="border-b last:border-b-0">
@@ -51,8 +51,10 @@ function Row({ alert, to }: { alert: Alert; to: string }) {
           <span data-sparkline className="hidden w-24 sm:block lg:w-full">
             <AlertSparkline recent={alert.recent} className="w-full" />
           </span>
-          <span className="col-start-2 row-start-2 flex min-w-0 justify-self-end sm:col-start-auto sm:row-start-auto lg:justify-self-start [&_[data-slot=badge]]:max-w-full lg:[&_[data-slot=badge]]:whitespace-normal">
+          {/* The state alone in its badge; from sm a breach's start or a snooze's end on a muted line under it (below sm that line is the grid's third row). */}
+          <span className="col-start-2 row-start-2 flex min-w-0 flex-col items-end gap-0.5 justify-self-end sm:col-start-auto sm:row-start-auto sm:w-36 lg:w-auto lg:items-start lg:justify-self-start">
             <AlertStateBadge alert={alert} compact />
+            {detail && <span className="hidden text-xs text-muted-foreground tabular-nums first-letter:uppercase sm:block">{detail}</span>}
           </span>
         </span>
       </Link>
