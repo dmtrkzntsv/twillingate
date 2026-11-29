@@ -224,7 +224,8 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
               </Button>
             </DialogClose>
             <Button type="submit" form={`${id}-rule`} disabled={!changed || invalid || actions.pending}>
-              {broken ? 'Save name' : defChanged ? 'Preview changes' : 'Save changes'}
+              {/* What it will do next: a broken alert saves its name; a change of the name alone saves; anything else (nothing changed yet included) goes to the preview. */}
+              {broken ? 'Save name' : changed && !defChanged ? 'Save changes' : 'Preview changes'}
             </Button>
           </>
         ) : (

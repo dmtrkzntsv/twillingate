@@ -86,12 +86,13 @@ describe('EditAlertDialog', () => {
     expect(f.getByRole('heading', { name: 'Set the rule' })).toBeInTheDocument()
     expect(f.getByLabelText('Name')).toHaveValue('Signups')
     expect(f.queryByLabelText('Watch')).toBeNull()
-    expect(f.getByText('Stat query')).toBeInTheDocument()
+    expect(f.getByRole('heading', { name: 'Stat query rule' })).toBeInTheDocument()
     expect(f.getByRole('group', { name: 'Rule' })).toHaveTextContent('Alert me when the count of a stat query')
     expect(f.getByLabelText('Threshold')).toHaveValue('50')
     expect(f.getByText('Checked daily using complete UTC days through yesterday.')).toBeInTheDocument()
-    // Nothing changed: nothing to save.
-    expect(f.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    // Nothing changed: nothing to preview yet, and the button says what a rule change leads to.
+    expect(f.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
+    expect(f.queryByRole('button', { name: 'Save changes' })).toBeNull()
     expect(f.getByRole('button', { name: 'View query' })).toBeInTheDocument()
   })
 
@@ -418,7 +419,7 @@ describe('the rule of a template alert', () => {
     expect(event).toHaveValue('legacy_signup')
     await vi.waitFor(() => expect(within(event).getByRole('option', { name: 'paid' })).toBeInTheDocument())
     expect(event).toHaveValue('legacy_signup')
-    expect(f.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(f.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
   })
 
   it('says the event names did not load, with Retry, and keeps the saved event and $page_view to choose', async () => {
@@ -463,7 +464,7 @@ describe('the rule of a template alert', () => {
     const user = userEvent.setup()
     renderPage()
     const f = await openEditor(user)
-    expect(f.getByText('Unique people')).toBeInTheDocument()
+    expect(f.getByRole('heading', { name: 'Unique people rule' })).toBeInTheDocument()
     expect(f.getByLabelText('Event')).toHaveValue('')
     expect(within(f.getByLabelText('Event')).getByRole('option', { name: 'Any event' })).toBeInTheDocument()
     expect(f.getByRole('group', { name: 'Rule' })).toHaveTextContent('Alert me when the number of signed-in users doing')
@@ -525,6 +526,6 @@ describe('the rule of a template alert', () => {
     await user.selectOptions(f.getByLabelText('People'), 'users')
     expect(f.getByRole('button', { name: 'Preview changes' })).toBeEnabled()
     await user.selectOptions(f.getByLabelText('People'), 'actors')
-    expect(f.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(f.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
   })
 })
