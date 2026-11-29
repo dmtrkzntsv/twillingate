@@ -1188,14 +1188,25 @@ the REST routes below.
 
 The console's Alerts tab (`/app/projects/{project_id}/alerts`, the bell in a
 project's tab row) lists a project's alerts with their last value, recent
-evaluations and state; an alert's page edits its name, condition, window,
-minimum volume and template fields, pauses, snoozes, archives and restores it,
-backtests a change before it is saved, shows its history, and asks for a check.
-Alerts are created by an agent, or with the tab's **New alert** wizard from the
-four [templates](#templates) (event count, unique people, conversion, no
-events): pick one, fill in its fields and when it fires, see its backtest, then
-keep or change the suggested name and create it. The button is disabled at
-the live-alert limit and absent on an archived project.
+evaluations and state. Alerts are created by an agent, or with the tab's
+**New alert** wizard from the four [templates](#templates) (event count,
+unique people, conversion, no events), on two screens. The first sets the
+rule as one sentence with its fields inline (**Watch** picks the template,
+then "Alert me when the count of signup is below 10 a day"), with the people,
+page paths, window and minimum volume under **More options**; **Preview
+alert** shows what the rule would have done over the past (the days it would
+have breached, or a silence rule's gaps) and a suggested name, kept or changed
+with **Edit name**, before **Create alert**. The button is disabled at the
+live-alert limit and absent on an archived project.
+
+An alert's page reads it: its state, last value and rule in one sentence, the
+UTC days its last check read and when that was, with **Check now**; its
+**Recent checks** (**Show all checks** for the whole history); and a closed
+**Backtest**. **Edit alert** opens the wizard's two screens on the saved alert,
+its name at the top (a new name alone saves without a preview), a changed rule
+saving after its preview; **More actions** snoozes it for an hour, a day or a
+week, pauses or archives it. A paused alert offers **Resume** first, a snoozed
+one **Wake**, an archived one **Restore** alone.
 
 **What it watches.** A `stat` or a `funnel` of the [structured
 query](#structured-queries) language, and a `read` naming its one number. A
