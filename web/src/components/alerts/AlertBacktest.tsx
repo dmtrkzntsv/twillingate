@@ -27,7 +27,7 @@ export default function AlertBacktest({ projectId, alert }: { projectId: number;
           aria-expanded={open}
           aria-controls={`${id}-body`}
           onClick={() => setOpen(!open)}
-          className="flex w-full items-center justify-between gap-2 rounded-lg p-4 text-left focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="flex w-full items-center justify-between gap-2 rounded-lg p-4 text-left focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50 focus-visible:outline-none"
         >
           Backtest
           <ChevronDownIcon aria-hidden className={`size-4 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
