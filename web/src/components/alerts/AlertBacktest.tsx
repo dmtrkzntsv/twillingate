@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
-import { definitionChanged, draftErrors, previewBody, type AlertDraft } from '@/lib/alert-draft'
+import { conditionOf, definitionChanged, draftErrors, previewBody, type AlertDraft } from '@/lib/alert-draft'
 import { definitionKey } from '@/lib/alerts'
 import { endpoints, type Alert } from '@/lib/api'
 import { alertPreviewQuery } from '@/lib/queries'
@@ -49,7 +49,7 @@ export default function AlertBacktest({ projectId, alert, draft }: Props) {
       <h3 id={`${id}-title`} className="text-base font-semibold">
         Backtest
       </h3>
-      <BacktestAnswer alert={alert} query={saved} />
+      <BacktestAnswer alert={alert} query={saved} what="the backtest" />
       {changed && !showing && (
         <Button type="button" variant="outline" size="sm" className="self-start" disabled={blocked} onClick={() => setRan(bodyKey)}>
           Preview changes
@@ -60,7 +60,8 @@ export default function AlertBacktest({ projectId, alert, draft }: Props) {
           <h4 id={`${id}-mine`} className="text-sm font-medium">
             With your changes
           </h4>
-          <BacktestAnswer alert={alert} query={mine} />
+          {/* The draft's condition, so a silence alert's gaps are said against the hours being previewed. */}
+          <BacktestAnswer alert={draft ? { ...alert, condition: conditionOf(alert, draft) } : alert} query={mine} what="the backtest" />
         </section>
       )}
     </section>

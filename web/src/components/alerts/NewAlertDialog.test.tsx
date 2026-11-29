@@ -121,7 +121,7 @@ describe('NewAlertDialog', () => {
       condition: { type: 'threshold', op: 'below', value: 5 },
       window_days: 1,
     })
-    expect(await d.findByText('Would have fired 1 time in the last 3 days')).toBeInTheDocument()
+    expect(await d.findByText('Breached on 1 of 3 days')).toBeInTheDocument()
     expect(d.getByLabelText('Name')).toHaveValue('Count of signup below 5 over 1 day')
 
     await user.dblClick(d.getByRole('button', { name: 'Create alert' }))
@@ -205,7 +205,7 @@ describe('NewAlertDialog', () => {
     const user = userEvent.setup()
     renderList()
     const d = await toStepThree(user)
-    await d.findByText('Would have fired 1 time in the last 3 days')
+    await d.findByText('Breached on 1 of 3 days')
     expect(endpoints.previewAlert).toHaveBeenCalledTimes(1)
 
     await user.click(d.getByRole('button', { name: 'Back' }))
@@ -213,7 +213,7 @@ describe('NewAlertDialog', () => {
     expect(d.getByLabelText('Event')).toHaveValue('signup')
     expect(d.getByLabelText('Threshold')).toHaveValue('5')
     await user.click(d.getByRole('button', { name: 'Next' }))
-    await d.findByText('Would have fired 1 time in the last 3 days')
+    await d.findByText('Breached on 1 of 3 days')
     expect(endpoints.previewAlert).toHaveBeenCalledTimes(1)
 
     await user.click(d.getByRole('button', { name: 'Back' }))
@@ -254,7 +254,7 @@ describe('NewAlertDialog', () => {
     expect(name.getAttribute('aria-describedby')).toBe(msg.id)
     expect(name).toHaveValue('Count of signup below 5 over 1 day')
     expect(d.getByText('Step 3 of 3')).toBeInTheDocument()
-    expect(d.getByText('Would have fired 1 time in the last 3 days')).toBeInTheDocument()
+    expect(d.getByText('Breached on 1 of 3 days')).toBeInTheDocument()
     expect(toast.error).not.toHaveBeenCalled()
     expect(d.getByRole('button', { name: 'Create alert' })).toBeEnabled()
 
