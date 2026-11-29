@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useQuery } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { toast } from 'sonner'
+import { useAlertActions } from '@/hooks/use-alert-actions'
 import { ApiError, endpoints, type Alert, type AlertPatch, type AlertPreview, type Project } from '@/lib/api'
+import { alertsQuery } from '@/lib/queries'
 import { alert, serveAlerts } from '@/test/alerts'
 import { renderWithProviders } from '@/test/render'
 import AlertPage from './AlertPage'
+import EditAlertDialog from './EditAlertDialog'
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 
@@ -260,6 +264,27 @@ describe('EditAlertDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Backtest' }))
     expect(await screen.findByText('Breached on 1 of 1 days')).toBeInTheDocument()
     expect(preview.mock.calls.filter(([, body]) => 'id' in body)).toHaveLength(0)
+  })
+
+  it('stays on the preview it saved while it closes, though the saved alert reached the list first', async () => {
+    const a = alert({ id: 7 })
+    const { lists } = serveAlerts([a])
+    serveUpdates(a, lists)
+    const onOpenChange = vi.fn()
+    // Held open, as the dialog is through its close animation: the page's list holds the saved alert by then.
+    function Held() {
+      const actions = useAlertActions(1)
+      const live = useQuery(alertsQuery(1)).data?.alerts.find((x) => x.id === 7)
+      return live ? <EditAlertDialog open onOpenChange={onOpenChange} projectId={1} alert={live} actions={actions} /> : null
+    }
+    const user = userEvent.setup()
+    renderWithProviders(<Held />)
+    const f = within(await screen.findByRole('dialog', { name: 'Edit alert' }))
+    await threshold(user, f, '40')
+    await previewAndSave(user, f)
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+    expect(f.getByRole('heading', { name: 'Historical preview' })).toBeInTheDocument()
+    expect(f.queryByRole('button', { name: 'Preview changes' })).toBeNull()
   })
 
   it('reports the check a definition save asked for once it is served', async () => {

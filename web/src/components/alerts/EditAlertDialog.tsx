@@ -64,6 +64,8 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
   const nameInput = useRef<HTMLInputElement>(null)
   // Set from the first submit of a save until its answer, so a double click sends one update.
   const saving = useRef(false)
+  // Set once a save succeeded, before the dialog is told to close: it stays on the screen it saved from through its close animation.
+  const closing = useRef(false)
   const mounted = useRef(false)
   useEffect(() => {
     mounted.current = true
@@ -101,8 +103,9 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
   const body = defChanged && !ruleInvalid ? previewBody(alert, draft) : null
   const preview = useQuery({ ...alertDraftPreviewQuery(projectId, alert.id, body ?? { id: alert.id }), enabled: screen === 'preview' && body !== null })
   const previewed = !defChanged || (body !== null && preview.data !== undefined)
-  // The saved alert moved under the draft until its definition is the draft's: nothing left to preview.
-  if (screen === 'preview' && !defChanged) setScreen('rule')
+  // The saved alert moved under the draft until its definition is the draft's: nothing left to preview. Not
+  // for this editor's own save, whose answer lands in the list before it resolves and the dialog closes.
+  if (screen === 'preview' && !defChanged && !saving.current && !closing.current) setScreen('rule')
 
   const edit = (more: DraftEdits) => {
     if (more.name !== undefined) setNameRefusal('')
@@ -133,6 +136,7 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
     if (defChanged && preview.data) client.setQueryData(alertPreviewQuery(projectId, saved.id, definitionKey(saved)).queryKey, preview.data, { updatedAt: preview.dataUpdatedAt })
     toast.success('Saved')
     for (const w of warningsText(saved.warnings ?? [])) toast(w)
+    closing.current = true
     onClose()
   }
 
