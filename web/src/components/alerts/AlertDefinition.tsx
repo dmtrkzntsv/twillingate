@@ -10,8 +10,8 @@ export function showsQuery(alert: Alert): boolean {
 
 /**
  * **View query**, a closed disclosure holding an alert's stored query as
- * JSON (a silence alert's event filters), read-only; the JSON scrolls
- * inside its own box, never the page.
+ * JSON (a silence alert's event filters), read-only; a long line wraps,
+ * so nothing scrolls sideways, and a long query scrolls down in its box.
  */
 export function ViewQuery({ alert }: { alert: Alert }) {
   const id = useId()
@@ -30,7 +30,7 @@ export function ViewQuery({ alert }: { alert: Alert }) {
         View query
       </button>
       {open && (
-        <pre id={`${id}-query`} className="max-h-80 max-w-full overflow-auto rounded-md bg-muted p-3 font-mono text-xs">
+        <pre id={`${id}-query`} className="max-h-80 max-w-full overflow-y-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
           {JSON.stringify(query, null, 2)}
         </pre>
       )}
