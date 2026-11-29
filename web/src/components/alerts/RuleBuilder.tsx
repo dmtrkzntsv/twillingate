@@ -404,8 +404,9 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
     const v = Number(draft.minVolume)
     if (draft.minVolume.trim() !== '' && v > 0) summary.push(`minimum ${draft.minVolume.trim()}`)
   }
-  // An error inside keeps it open: Preview would be off with nothing saying why.
-  const open = userOpen || Boolean(errors.windowDays || errors.minVolume)
+  // An error inside keeps it open: Preview would be off with nothing saying why. A close asked meanwhile is ignored (it would collapse the panel under the input being fixed).
+  const held = Boolean(errors.windowDays || errors.minVolume)
+  const open = userOpen || held
 
   const source = template ? TEMPLATES.find((t) => t.id === template)?.title : { stat: 'Stat query', funnel: 'Funnel query', silence: 'No events' }[alert.kind as string]
 
@@ -446,7 +447,7 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
         </p>
       </div>
       {options.length > 0 && (
-        <Collapsible open={open} onOpenChange={setUserOpen} className="group/options flex min-w-0 flex-col gap-3">
+        <Collapsible open={open} onOpenChange={(o) => setUserOpen(o || held)} className="group/options flex min-w-0 flex-col gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <CollapsibleTrigger asChild>
               <button type="button" className="-mx-1 flex items-center gap-1 rounded-md px-1 py-0.5 text-sm font-medium hover:text-foreground/80 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none">
