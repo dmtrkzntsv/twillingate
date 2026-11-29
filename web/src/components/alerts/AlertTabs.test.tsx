@@ -52,62 +52,69 @@ describe('AlertTabs', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
-  it('marks Live current on the page of a live alert, and leads back to the list from it', async () => {
+  const back = () => screen.getByRole('link', { name: /^Back to/ })
+
+  it('replaces the tabs with a back link to the live list on the page of a live alert', async () => {
     vi.spyOn(endpoints, 'alerts').mockResolvedValue({ max_live: 50, alerts: [alert({ id: 12 })] })
     renderTabs('/projects/1/alerts/12', '12', '')
-    await vi.waitFor(() => expect(current()).toBe('Live'))
+    expect(await screen.findByRole('link', { name: 'Back to alerts' })).toHaveAttribute('href', '/projects/1/alerts')
+    expect(back()).toHaveTextContent('Alerts')
+    expect(screen.queryByRole('navigation', { name: 'Alert lists' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Live' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Archived' })).toBeNull()
     expect(endpoints.alerts).toHaveBeenCalledWith(1, false)
-    const live = screen.getByRole('link', { name: 'Live' })
-    expect(live).toHaveAttribute('href', '/projects/1/alerts')
-    await userEvent.click(live)
+    await userEvent.click(back())
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/projects\/1\/alerts$/)
   })
 
-  it('marks Archived current on the page of an alert the archived list holds', async () => {
+  it('leads back to the archived list from the page of an alert the archived list holds, keeping the range', async () => {
     vi.spyOn(endpoints, 'alerts').mockImplementation(async (_p, archived) => ({
       max_live: 50,
       alerts: archived ? [alert({ id: 12, archived_at: '2026-11-20T00:00:00Z' })] : [alert({ id: 3 })],
     }))
     renderTabs('/projects/1/alerts/12', '12')
-    await vi.waitFor(() => expect(current()).toBe('Archived'))
+    const link = await screen.findByRole('link', { name: 'Back to archived alerts' })
+    expect(link).toHaveAttribute('href', '/projects/1/alerts?show=archived&range=7d')
+    expect(link).toHaveTextContent('Archived alerts')
     expect(endpoints.alerts).toHaveBeenCalledWith(1, true)
   })
 
-  it('marks none current on the page of an alert in neither list', async () => {
+  it('leads back to the live list for an alert in neither list', async () => {
     vi.spyOn(endpoints, 'alerts').mockImplementation(async (_p, archived) => ({ max_live: 50, alerts: archived ? [] : [alert({ id: 3 })] }))
     renderTabs('/projects/1/alerts/12', '12')
     await vi.waitFor(() => expect(endpoints.alerts).toHaveBeenCalledWith(1, true))
-    // Both lists answered, and still neither tab is the alert's.
     await new Promise((r) => setTimeout(r, 20))
-    expect(current()).toBeNull()
+    expect(back()).toHaveAttribute('href', '/projects/1/alerts?range=7d')
+    expect(back()).toHaveAccessibleName('Back to alerts')
   })
 
   it('reads no archived list for a live alert', async () => {
     vi.spyOn(endpoints, 'alerts').mockResolvedValue({ max_live: 50, alerts: [alert({ id: 12 })] })
     renderTabs('/projects/1/alerts/12', '12')
-    await vi.waitFor(() => expect(current()).toBe('Live'))
+    await vi.waitFor(() => expect(endpoints.alerts).toHaveBeenCalledWith(1, false))
+    await new Promise((r) => setTimeout(r, 20))
     expect(endpoints.alerts).not.toHaveBeenCalledWith(1, true)
   })
 
   it('reads an id with leading zeros as the number it is, as the page does', async () => {
     vi.spyOn(endpoints, 'alerts').mockResolvedValue({ max_live: 50, alerts: [alert({ id: 12 })] })
     renderTabs('/projects/1/alerts/012', '012')
-    await vi.waitFor(() => expect(current()).toBe('Live'))
+    await vi.waitFor(() => expect(endpoints.alerts).toHaveBeenCalledWith(1, false))
+    await new Promise((r) => setTimeout(r, 20))
     expect(endpoints.alerts).not.toHaveBeenCalledWith(1, true)
   })
 
-  it('reads no list for an address that is no id, and marks none current', async () => {
+  it('reads no list for an address that is no id, and leads back to the live list', async () => {
     const spy = vi.spyOn(endpoints, 'alerts')
     renderTabs('/projects/1/alerts/abc', 'abc')
     await new Promise((r) => setTimeout(r, 20))
     expect(spy).not.toHaveBeenCalled()
-    expect(current()).toBeNull()
+    expect(back()).toHaveAttribute('href', '/projects/1/alerts?range=7d')
   })
 
-  it('marks none current while the live list loads', () => {
+  it('leads back to the live list while the lists load', () => {
     vi.spyOn(endpoints, 'alerts').mockReturnValue(new Promise(() => {}))
     renderTabs('/projects/1/alerts/12', '12')
-    expect(links()).toHaveLength(2)
-    expect(current()).toBeNull()
+    expect(back()).toHaveAttribute('href', '/projects/1/alerts?range=7d')
   })
 })

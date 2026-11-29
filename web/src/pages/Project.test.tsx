@@ -322,18 +322,19 @@ describe('Project', () => {
     expect(endpoints.alerts).toHaveBeenCalledWith(4, false)
   })
 
-  it("shows no list on an alert's own page, and its tab from the live list", async () => {
+  it("shows no list on an alert's own page, and a back link to the live list in place of the tabs", async () => {
     vi.spyOn(endpoints, 'alerts').mockResolvedValue({ max_live: 50, alerts: [alert({ id: 12, project_id: 4 })] })
     renderAt('/projects/4/alerts/12')
-    await vi.waitFor(() => expect(screen.getByRole('link', { name: 'Live' })).toHaveAttribute('aria-current', 'page'))
-    expect(screen.getByRole('link', { name: 'Live' })).toHaveAttribute('href', '/projects/4/alerts')
+    await vi.waitFor(() => expect(screen.getByRole('link', { name: 'Back to alerts' })).toHaveAttribute('href', '/projects/4/alerts'))
+    expect(screen.queryByRole('link', { name: 'Live' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Archived' })).toBeNull()
     expect(screen.getByRole('link', { name: 'Back to the dashboards of econumo.com' })).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Alerts' })).toBeNull()
     expect(await screen.findByRole('heading', { level: 2, name: 'Signups' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Check now' })).toBeInTheDocument()
   })
 
-  it('opens an archived alert from its link, under Archived, with Restore', async () => {
+  it('opens an archived alert from its link, with Restore and a back link to the archived list', async () => {
     vi.spyOn(endpoints, 'alerts').mockImplementation(async (_p: number, archived = false) => ({
       max_live: 50,
       alerts: archived ? [alert({ id: 12, project_id: 4, name: 'Old signups', archived_at: '2026-11-20T10:00:00Z' })] : [],
@@ -341,7 +342,7 @@ describe('Project', () => {
     renderAt('/projects/4/alerts/12')
     expect(await screen.findByRole('heading', { level: 2, name: 'Old signups' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Archived' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Back to archived alerts' })).toHaveAttribute('href', '/projects/4/alerts?show=archived')
   })
 
   it('keeps the Archived badge beside the back button', async () => {

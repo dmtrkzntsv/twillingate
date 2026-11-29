@@ -77,9 +77,8 @@ test('an alert is listed, edited, checked, snoozed, woken, archived and restored
   await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Restore', exact: true })).toBeVisible()
-  const lists = page.getByRole('navigation', { name: 'Alert lists' })
-  await expect(lists.getByRole('link', { name: 'Archived' })).toHaveAttribute('aria-current', 'page')
-  await lists.getByRole('link', { name: 'Archived' }).click()
+  await expect(page.getByRole('navigation', { name: 'Alert lists' })).toHaveCount(0)
+  await page.getByRole('link', { name: 'Back to archived alerts' }).click()
   await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/alerts\\?show=archived$`))
   await page.getByRole('list', { name: 'Alerts' }).getByRole('link', { name: /^Page views/ }).click()
   await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/alerts/${alertId}`))
@@ -87,8 +86,8 @@ test('an alert is listed, edited, checked, snoozed, woken, archived and restored
   // Restore: live again, with its actions back.
   await page.getByRole('button', { name: 'Restore', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Edit alert', exact: true })).toBeVisible()
-  await expect(lists.getByRole('link', { name: 'Live' })).toHaveAttribute('aria-current', 'page')
-  await lists.getByRole('link', { name: 'Live' }).click()
+  await page.getByRole('link', { name: 'Back to alerts' }).click()
+  await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/alerts$`))
   await expect(page.getByRole('list', { name: 'Alerts' }).getByRole('link', { name: /^Page views/ })).toBeVisible()
 })
 
