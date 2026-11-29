@@ -182,6 +182,19 @@ describe('AlertPage', () => {
     expect(status().queryByTestId('alert-value')).toBeNull()
   })
 
+  it.each([
+    ['paused', 'Not checked while paused'],
+    ['snoozed', 'Not checked while snoozed'],
+  ] as const)("says a %s silence alert was not checked, with no event age (a pause or a snooze resets it)", async (state, said) => {
+    serveAlerts([
+      alert({ id: 7, kind: 'silence', unit: 'hours', where: [], condition: { type: 'silence', hours: 6 }, state, paused: state === 'paused', last_day: '', last_value: null, last_evaluated_at: '' }),
+    ])
+    renderPage('7')
+    expect(await screen.findByText(said)).toBeInTheDocument()
+    expect(status().queryByText('Event age at last check')).toBeNull()
+    expect(status().queryByText('No matching event seen')).toBeNull()
+  })
+
   it('shows the rule of a template alert, without its query', async () => {
     serveAlerts([alert({ id: 7, template: 'event_count', fields: { event: 'signup' } })])
     renderPage('7')

@@ -33,11 +33,19 @@ function useComparison(projectId: number, a: Alert): string {
   return againstText(a, row.compare)
 }
 
-/** The card's answer: the last value large (with a change's comparison), a silence alert's event age at its last check under that label, or that it waits for one. */
+/** Why an alert has no check to show: paused or snoozed (either resets the alert, its last check gone with it), else waiting for one. */
+function uncheckedText(a: Alert): string {
+  if (a.state === 'paused') return 'Not checked while paused'
+  if (a.state === 'snoozed') return 'Not checked while snoozed'
+  return 'Waiting for a check'
+}
+
+/** The card's answer: the last value large (with a change's comparison), a silence alert's event age at its last check under that label (only once it has one: a pause or a snooze leaves none), or that it waits for one. */
 function Value({ projectId, alert }: { projectId: number; alert: Alert }) {
   const comparison = useComparison(projectId, alert)
   if (alert.state === 'pending') return <p className="text-lg text-muted-foreground">Waiting for a check</p>
   if (alert.kind === 'silence') {
+    if (!alert.last_evaluated_at) return <p className="text-lg text-muted-foreground">{uncheckedText(alert)}</p>
     return (
       <div className="flex min-w-0 flex-col gap-1">
         <p className="text-sm text-muted-foreground">Event age at last check</p>
@@ -73,7 +81,8 @@ interface Props {
 
 /**
  * The alert page's anchor: its state over its answer (the last value large;
- * a silence alert's event age at the last check; `Waiting for a check`)
+ * a silence alert's event age at the last check, or `Not checked while
+ * paused` when it has none; `Waiting for a check`)
  * beside a metric alert's recent values (none while it waits for a check,
  * whose readings may be of the rule before an edit), why it has no data or
  * is broken, and the rule in
