@@ -44,16 +44,19 @@ function metricSummary(preview: AlertPreview): { headline: string; detail: strin
   }
 }
 
-/** A metric alert's backtest: the headline, a strip of one cell a day (shrinking to fit a phone) with its first and last dates, then the periods and a key to the colours. */
+/** A metric alert's backtest: the headline with the periods directly under it, then a thin strip of one cell a day (shrinking to fit a phone) with its first and last dates, and a key to the colours. */
 function MetricResult({ unit, preview }: { unit: Alert['unit']; preview: AlertPreview }) {
   const { headline, detail } = metricSummary(preview)
   const days = preview.days
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <p className="text-base font-semibold">{headline}</p>
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <p className="text-base font-semibold text-balance">{headline}</p>
+        {detail && <p className="text-sm text-muted-foreground">{detail}</p>}
+      </div>
       {days.length > 0 && (
-        <div className="flex min-w-0 flex-col gap-1">
-          <ol data-testid="backtest-strip" aria-label="Days" className="flex h-6 w-full min-w-0 gap-px">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <ol data-testid="backtest-strip" aria-label="Days" className="flex h-3.5 w-full min-w-0 gap-px">
             {days.map((d) => {
               const text = `${d.day}: ${formatAlertValue(unit, d.value)} — ${stateLabel(d.outcome)}`
               return (
@@ -67,12 +70,7 @@ function MetricResult({ unit, preview }: { unit: Alert['unit']; preview: AlertPr
             <span>{shortDay(days[0].day)}</span>
             <span>{shortDay(days[days.length - 1].day)}</span>
           </div>
-        </div>
-      )}
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        {detail && <p className="text-sm text-muted-foreground">{detail}</p>}
-        {days.length > 0 && (
-          <ul aria-label="Key" className="ml-auto flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <ul aria-label="Key" className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {(['breached', 'ok', 'no_data'] as const).map((o) => (
               <li key={o} className="flex items-center gap-1.5">
                 <span aria-hidden className={`size-2.5 rounded-[2px] ${OUTCOME_COLOURS[o]}`} />
@@ -80,8 +78,8 @@ function MetricResult({ unit, preview }: { unit: Alert['unit']; preview: AlertPr
               </li>
             ))}
           </ul>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -141,7 +139,7 @@ export function BacktestAnswer({
   return (
     <div role="status" className="flex min-w-0 flex-col gap-2">
       <p className="text-sm text-muted-foreground">Running preview…</p>
-      <Skeleton aria-hidden className="h-6 w-full" />
+      <Skeleton aria-hidden className="h-3.5 w-full" />
     </div>
   )
 }

@@ -188,15 +188,16 @@ function Wizard({ projectId, actions, onClose }: { projectId: number; actions: A
                     />
                   </Field>
                 ) : (
-                  <div className="flex min-w-0 items-start justify-between gap-3">
-                    <dl className="flex min-w-0 flex-col gap-1">
-                      <dt className="text-sm font-medium">Name</dt>
-                      <dd className="[overflow-wrap:anywhere]">{name}</dd>
-                    </dl>
-                    <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => setEditingName(true)}>
-                      Edit name
-                    </Button>
-                  </div>
+                  // Edit name beside its label, so the name has the whole width.
+                  <dl className="flex min-w-0 flex-col gap-1">
+                    <dt className="flex items-baseline gap-3 text-sm font-medium">
+                      Name
+                      <Button type="button" variant="link" size="sm" className="h-auto p-0 font-normal" onClick={() => setEditingName(true)}>
+                        Edit name
+                      </Button>
+                    </dt>
+                    <dd className="[overflow-wrap:anywhere]">{name}</dd>
+                  </dl>
                 )}
                 {customName !== null && customName.trim() !== suggestion && (
                   <p className="text-sm [overflow-wrap:anywhere] text-muted-foreground">

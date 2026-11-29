@@ -47,7 +47,9 @@ describe('AlertBacktest', () => {
     expect(screen.getByRole('heading', { name: 'Backtest' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Backtest' })).toHaveAttribute('aria-expanded', 'true')
     expect(await screen.findByText('Breached on 3 of 90 days')).toBeInTheDocument()
-    expect(screen.getByText('2 breach periods · 1 day without data')).toBeInTheDocument()
+    // The periods directly under the headline, above a thin strip.
+    expect(screen.getByText('Breached on 3 of 90 days').nextElementSibling).toHaveTextContent('2 breach periods · 1 day without data')
+    expect(strip()[0]).toHaveClass('h-3.5')
     expect(preview).toHaveBeenCalledWith(1, { id: 7 })
     const cells = within(strip()[0]).getAllByRole('listitem')
     expect(cells).toHaveLength(90)
@@ -144,7 +146,7 @@ describe('AlertBacktest', () => {
     await open()
     expect(await screen.findByText('2 gaps longer than 6 hours in the last 30 days')).toBeInTheDocument()
     expect(screen.getByText('Estimated from past events. Live checks run hourly.')).toBeInTheDocument()
-    expect(screen.getByText(`25h, ${local(gaps[1].from)} – ${local(gaps[1].to)}`)).toBeInTheDocument()
+    expect(screen.getByText(`25 h, ${local(gaps[1].from)} – ${local(gaps[1].to)}`)).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Gaps' })).toBeNull()
     const show = screen.getByRole('button', { name: 'Show 2 gaps' })
     expect(show).toHaveAttribute('aria-expanded', 'false')
@@ -152,8 +154,8 @@ describe('AlertBacktest', () => {
     expect(screen.getByRole('button', { name: 'Hide gaps' })).toHaveAttribute('aria-expanded', 'true')
     const items = within(screen.getByRole('list', { name: 'Gaps' })).getAllByRole('listitem')
     expect(items.map((li) => li.textContent)).toEqual([
-      `${local(gaps[1].from)} – ${local(gaps[1].to)} · 25h`,
-      `${local(gaps[0].from)} – ${local(gaps[0].to)} · 12h`,
+      `${local(gaps[1].from)} – ${local(gaps[1].to)} · 25 h`,
+      `${local(gaps[0].from)} – ${local(gaps[0].to)} · 12 h`,
     ])
     expect(screen.queryByTestId('backtest-strip')).toBeNull()
   })

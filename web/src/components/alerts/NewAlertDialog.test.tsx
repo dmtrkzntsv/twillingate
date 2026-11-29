@@ -78,9 +78,11 @@ async function toPreview(user: User, event = 'signup', value = '5') {
   return d
 }
 
-/** The name the preview screen shows as text. */
+/** The name the preview screen shows as text, the whole width under its label and Edit name. */
 function shownName(d: Dialog) {
-  return d.getByRole('definition').textContent
+  const name = d.getByRole('definition')
+  expect(d.getByRole('term')).toContainElement(d.getByRole('button', { name: 'Edit name' }))
+  return name.textContent
 }
 
 async function editName(user: User, d: Dialog) {
@@ -101,7 +103,7 @@ describe('NewAlertDialog', () => {
     expect(d.getByRole('group', { name: 'Rule' })).toHaveTextContent('a day.')
     expect(d.getByLabelText('Condition')).toHaveValue('below')
     expect(d.getByLabelText('Threshold')).toHaveValue('')
-    expect(d.getByLabelText('Threshold')).toHaveAttribute('placeholder', 'e.g. 10')
+    expect(d.getByLabelText('Threshold')).toHaveAttribute('placeholder', '10')
     expect(d.getByText('Checked daily using complete UTC days through yesterday.')).toBeInTheDocument()
     expect(d.getByRole('button', { name: 'More options' })).toHaveAttribute('aria-expanded', 'false')
     expect(d.getByRole('button', { name: 'Preview alert' })).toBeDisabled()
@@ -559,7 +561,7 @@ describe('NewAlertDialog', () => {
     await user.selectOptions(d.getByLabelText('Watch'), 'conversion')
     expect(d.getByLabelText('From event')).toHaveValue('')
     expect(d.getByLabelText('Threshold')).toHaveValue('')
-    expect(d.getByLabelText('Threshold')).toHaveAttribute('placeholder', 'e.g. 20')
+    expect(d.getByLabelText('Threshold')).toHaveAttribute('placeholder', '20')
     await user.click(d.getByRole('button', { name: 'More options' }))
     expect(d.getByLabelText('Window')).toHaveValue('7')
     await user.selectOptions(d.getByLabelText('Watch'), 'event_count')
