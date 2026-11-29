@@ -33,11 +33,7 @@ function useComparison(projectId: number, a: Alert): string {
   return againstText(a, row.compare)
 }
 
-/**
- * The card's answer: the last value large (with a change's comparison)
- * beside a line of the recent values, a silence alert's event age at its
- * last check under that label, or that it waits for one.
- */
+/** The card's answer: the last value large (with a change's comparison), a silence alert's event age at its last check under that label, or that it waits for one. */
 function Value({ projectId, alert }: { projectId: number; alert: Alert }) {
   const comparison = useComparison(projectId, alert)
   if (alert.state === 'pending') return <p className="text-lg text-muted-foreground">Waiting for a check</p>
@@ -57,16 +53,12 @@ function Value({ projectId, alert }: { projectId: number; alert: Alert }) {
   }
   if (alert.last_value === null) return null
   return (
-    // The line wraps under the value when a long one leaves it no room (a phone).
-    <div className="flex w-full min-w-0 flex-wrap items-end justify-between gap-x-6 gap-y-3">
-      <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span data-testid="alert-value" className="text-4xl leading-none font-semibold tracking-tight tabular-nums">
-          {alert.last_value_text}
-        </span>
-        {comparison && <span className="text-sm text-muted-foreground tabular-nums">{comparison}</span>}
-      </p>
-      <AlertTrend alert={alert} />
-    </div>
+    <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+      <span data-testid="alert-value" className="text-4xl leading-none font-semibold tracking-tight tabular-nums">
+        {alert.last_value_text}
+      </span>
+      {comparison && <span className="text-sm text-muted-foreground tabular-nums">{comparison}</span>}
+    </p>
   )
 }
 
@@ -80,9 +72,11 @@ interface Props {
 }
 
 /**
- * The alert page's anchor: its state, its answer (the last value large
- * beside its recent values; a silence alert's event age at the last check;
- * `Waiting for a check`), why it has no data or is broken, and the rule in
+ * The alert page's anchor: its state over its answer (the last value large;
+ * a silence alert's event age at the last check; `Waiting for a check`)
+ * beside a metric alert's recent values (none while it waits for a check,
+ * whose readings may be of the rule before an edit), why it has no data or
+ * is broken, and the rule in
  * one sentence close under it; then a footer with the UTC days the last
  * check read over when that was, and **Check now** at the right. An
  * archived alert says when it was archived instead, and has no Check now.
@@ -98,8 +92,16 @@ export default function AlertStatus({ projectId, alert, actions, projectArchived
   return (
     <section aria-label="Status" className="flex min-w-0 flex-col gap-5 rounded-xl border bg-card p-4 shadow-xs sm:p-6">
       <div className="flex min-w-0 flex-col items-start gap-3">
-        <AlertStateBadge alert={alert} />
-        <Value projectId={projectId} alert={alert} />
+        {/* From sm the state over the answer at the left, the recent values at the right, their bottoms lined up. On a phone the state takes its own line (display: contents), so the line sits beside the value alone. */}
+        <div className="flex w-full min-w-0 flex-wrap items-end justify-between gap-x-6 gap-y-3">
+          <div className="contents sm:flex sm:min-w-0 sm:flex-col sm:items-start sm:gap-3">
+            <div className="basis-full sm:basis-auto">
+              <AlertStateBadge alert={alert} />
+            </div>
+            <Value projectId={projectId} alert={alert} />
+          </div>
+          {alert.state !== 'pending' && <AlertTrend alert={alert} />}
+        </div>
         {reason && (
           <p className={`text-sm [overflow-wrap:anywhere] ${alert.state === 'broken' ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`}>{alert.reason}</p>
         )}
