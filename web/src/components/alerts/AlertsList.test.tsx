@@ -57,7 +57,10 @@ describe('AlertsList', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Alerts' }).parentElement).toContainElement(button)
     const link = screen.getByRole('link', { name: /^Quiet/ })
     const columns = link.lastElementChild!
-    expect(columns).toHaveClass('sm:grid', 'sm:grid-cols-[7rem_5.5rem_12rem]')
+    expect(columns).toHaveClass('lg:grid', 'lg:grid-cols-[7rem_5.5rem_12rem]')
+    // The sparkline's cell is there with no line to draw (one check or none), so the state stays in its column.
+    expect(columns.children).toHaveLength(3)
+    expect(columns.children[1]).toHaveAttribute('data-sparkline')
     expect(within(link).getByText(/^Snoozed until /)).toBeInTheDocument()
   })
 

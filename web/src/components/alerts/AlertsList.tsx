@@ -29,11 +29,14 @@ function Row({ alert, to }: { alert: Alert; to: string }) {
           )}
           {alert.state === 'broken' && alert.reason && <span className="text-sm break-words text-amber-600 dark:text-amber-400">{alert.reason}</span>}
         </span>
-        {/* Stacked on phones, so a long value or a snooze's end never pushes the row wider than the screen; from sm, three columns of fixed widths, so every row's value, sparkline and state line up and a long badge wraps within its own. */}
-        <span className="flex shrink-0 flex-col items-end gap-1 sm:grid sm:grid-cols-[7rem_5.5rem_12rem] sm:items-center sm:gap-3">
-          <span className="text-sm whitespace-nowrap tabular-nums sm:text-right sm:whitespace-normal">{alert.last_value_text}</span>
-          <AlertSparkline recent={alert.recent} className="hidden w-full sm:block" />
-          <span className="flex min-w-0 sm:justify-start [&_[data-slot=badge]]:max-w-full sm:[&_[data-slot=badge]]:whitespace-normal">
+        {/* Stacked on phones, so a long value or a snooze's end never pushes the row wider than the screen; in a row from sm; from lg, where the name keeps room beside them, three columns of fixed widths, so every row's value, sparkline and state line up and a long badge wraps within its own. */}
+        <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3 lg:grid lg:grid-cols-[7rem_5.5rem_12rem]">
+          <span className="text-sm whitespace-nowrap tabular-nums lg:text-right lg:whitespace-normal">{alert.last_value_text}</span>
+          {/* Its own cell, held even when there is no line to draw, so the state stays in the third column. */}
+          <span data-sparkline className="hidden w-24 sm:block lg:w-full">
+            <AlertSparkline recent={alert.recent} className="w-full" />
+          </span>
+          <span className="flex min-w-0 [&_[data-slot=badge]]:max-w-full lg:[&_[data-slot=badge]]:whitespace-normal">
             <AlertStateBadge alert={alert} />
           </span>
         </span>
