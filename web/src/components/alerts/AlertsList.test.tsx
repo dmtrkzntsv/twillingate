@@ -41,7 +41,7 @@ describe('AlertsList', () => {
     expect(within(links[0]).getByText('below 3% over 7 days')).toBeInTheDocument()
     expect(within(links[0]).getByText('2.1%')).toBeInTheDocument()
     expect(within(links[0]).getByText('Breached')).toBeInTheDocument()
-    expect(within(links[1]).getByText('drops 30% against the 7 days before')).toBeInTheDocument()
+    expect(within(links[1]).getByText('drops ≥30% vs the 7 days before')).toBeInTheDocument()
     expect(within(links[1]).getByText('1,240')).toBeInTheDocument()
     expect(within(links[1]).getByText('OK')).toBeInTheDocument()
     expect(endpoints.alerts).toHaveBeenCalledWith(1, false)

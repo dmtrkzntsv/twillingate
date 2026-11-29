@@ -49,6 +49,8 @@ describe('RuleBuilder', () => {
     // From sm, `from` ends the lead-in and `to` sits between the selects.
     expect(screen.getByText('from')).toHaveClass('hidden', 'sm:inline')
     expect(screen.getByText('Alert me when conversion')).toContainElement(screen.getByText('from'))
+    // Below sm the lead-in is for screen readers only.
+    expect(screen.getByText('Alert me when conversion')).toHaveClass('sr-only', 'sm:not-sr-only')
     expect(screen.getByText('to')).toHaveClass('hidden', 'sm:inline')
   })
 

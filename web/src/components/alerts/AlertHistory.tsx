@@ -90,7 +90,7 @@ export default function AlertHistory({ projectId, alert }: { projectId: number; 
             aria-expanded={all}
             aria-controls={id + '-table'}
             onClick={() => setAll(!all)}
-            className="-mx-1 rounded-md px-1 py-0.5 text-sm text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+            className="-mx-1 rounded-md px-1 py-0.5 text-sm text-primary hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
           >
             {toggle}
           </button>

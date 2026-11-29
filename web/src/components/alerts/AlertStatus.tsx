@@ -92,12 +92,10 @@ export default function AlertStatus({ projectId, alert, actions, projectArchived
   return (
     <section aria-label="Status" className="flex min-w-0 flex-col gap-5 rounded-xl border bg-card p-4 shadow-xs sm:p-6">
       <div className="flex min-w-0 flex-col items-start gap-3">
-        {/* From sm the state over the answer at the left, the recent values at the right, their bottoms lined up. On a phone the state takes its own line (display: contents), so the line sits beside the value alone. */}
+        {/* The state over the answer at the left, the recent values at the right (below them on a phone, when they do not fit), their bottoms lined up. */}
         <div className="flex w-full min-w-0 flex-wrap items-end justify-between gap-x-6 gap-y-3">
-          <div className="contents sm:flex sm:min-w-0 sm:flex-col sm:items-start sm:gap-3">
-            <div className="basis-full sm:basis-auto">
-              <AlertStateBadge alert={alert} />
-            </div>
+          <div className="flex min-w-0 flex-col items-start gap-2 sm:gap-3">
+            <AlertStateBadge alert={alert} />
             <Value projectId={projectId} alert={alert} />
           </div>
           {alert.state !== 'pending' && <AlertTrend alert={alert} />}

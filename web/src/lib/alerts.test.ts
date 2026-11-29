@@ -7,6 +7,7 @@ import {
   conditionTypes,
   definitionKey,
   describeCondition,
+  shortCondition,
   describeSource,
   formatAlertValue,
   inputToThreshold,
@@ -129,6 +130,20 @@ describe('describeCondition', () => {
     expect(describeCondition({ condition: c('either', 'week_ago'), unit: 'count', window_days: 7 })).toBe(
       'moves 30% against the same 7 days a week earlier',
     )
+  })
+  it('describes changes in short for the list', () => {
+    const c = (direction: 'drop' | 'rise' | 'either', against: 'previous' | 'week_ago'): AlertCondition => ({
+      type: 'change',
+      direction,
+      percent: 30,
+      against,
+    })
+    expect(shortCondition({ condition: c('drop', 'week_ago'), unit: 'count', window_days: 1 })).toBe('drops ≥30% vs a week earlier')
+    expect(shortCondition({ condition: c('rise', 'previous'), unit: 'count', window_days: 1 })).toBe('rises ≥30% vs the day before')
+    expect(shortCondition({ condition: c('drop', 'previous'), unit: 'count', window_days: 7 })).toBe('drops ≥30% vs the 7 days before')
+    expect(shortCondition({ condition: c('either', 'week_ago'), unit: 'count', window_days: 7 })).toBe('moves ≥30% vs a week earlier')
+    expect(shortCondition({ condition: below, unit: 'fraction', window_days: 7 })).toBe('below 3% over 7 days')
+    expect(shortCondition({ condition: { type: 'silence', hours: 6 }, unit: 'hours', window_days: 1 })).toBe('no event for 6 hours')
   })
   it('describes silence', () => {
     expect(describeCondition({ condition: { type: 'silence', hours: 6 }, unit: 'hours', window_days: 1 })).toBe(

@@ -94,6 +94,16 @@ export function describeCondition(a: Pick<Alert, 'condition' | 'unit' | 'window_
   }
 }
 
+/** `describeCondition` for the list, where a line is short: `drops ≥30% vs 7 days earlier`, `rises ≥30% vs the day before`; a threshold or silence rule reads as in full. */
+export function shortCondition(a: Pick<Alert, 'condition' | 'unit' | 'window_days'>): string {
+  const c = a.condition
+  if (c.type !== 'change') return describeCondition(a)
+  const verb = c.direction === 'drop' ? 'drops' : c.direction === 'rise' ? 'rises' : 'moves'
+  const days = a.window_days
+  const against = c.against === 'previous' ? (days === 1 ? 'the day before' : `the ${days} days before`) : 'a week earlier'
+  return `${verb} ≥${c.percent}% vs ${against}`
+}
+
 /** The value a template's field takes when it is absent (docs/twillingate.md, Templates): the people a template counts. */
 export const TEMPLATE_DEFAULTS: Partial<Record<NonNullable<Alert['template']>, Record<string, string>>> = {
   unique_people: { who: 'actors' },

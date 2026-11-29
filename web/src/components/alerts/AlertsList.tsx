@@ -6,7 +6,7 @@ import LoadError from '@/components/projects/LoadError'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { describeCondition, listValueText } from '@/lib/alerts'
+import { listValueText, shortCondition } from '@/lib/alerts'
 import type { Alert } from '@/lib/api'
 import { alertPath, rangeParams } from '@/lib/project-tabs'
 import { alertsQuery } from '@/lib/queries'
@@ -19,14 +19,14 @@ const LG_COLUMNS = 'lg:grid-cols-[7rem_5.5rem_12rem]'
 
 /**
  * One alert's row, a link to its page. Below `sm` a grid: the name (up to
- * two lines) beside the last value, then what it watches beside a compact
- * state (a breach's start or a snooze's end on a muted line under them). From `sm` the name
+ * two lines) beside the last value, then what it watches (in short) beside a compact
+ * state (a breach's start or a snooze's end on a muted line right under the badge). From `sm` the name
  * and condition stack at the left, the value, recent values and state in a
  * row at the right; from `lg` those three sit in the header's columns.
  * A broken alert says why under its name.
  */
 function Row({ alert, to }: { alert: Alert; to: string }) {
-  const condition = describeCondition(alert)
+  const condition = shortCondition(alert)
   // A breach's start or a snooze's end: beside the state from sm, on a line of its own below it.
   const detail = stateDetail(alert)
   return (
@@ -41,7 +41,7 @@ function Row({ alert, to }: { alert: Alert; to: string }) {
             </span>
           )}
           {alert.state === 'broken' && alert.reason && <span className="col-span-2 text-sm break-words text-amber-600 dark:text-amber-400">{alert.reason}</span>}
-          {detail && <span className="col-span-2 text-xs text-muted-foreground tabular-nums first-letter:uppercase sm:hidden">{detail}</span>}
+          {detail && <span className="col-start-2 row-start-3 justify-self-end text-right text-xs text-muted-foreground tabular-nums first-letter:uppercase sm:hidden">{detail}</span>}
         </span>
         <span className={`contents sm:flex sm:shrink-0 sm:items-center sm:gap-3 lg:grid ${LG_COLUMNS}`}>
           <span className="col-start-2 row-start-1 justify-self-end text-sm whitespace-nowrap tabular-nums sm:col-start-auto sm:row-start-auto lg:text-right lg:whitespace-normal">

@@ -104,8 +104,10 @@ function Figure({ children }: { children: ReactNode }) {
 }
 
 /** The condition's selector and its figure, together on a line while they fit; a long selector takes its own line rather than leave its figure on the next. */
-function Condition({ children }: { children: ReactNode }) {
-  return <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-2">{children}</span>
+function Condition({ children, narrow = false }: { children: ReactNode; narrow?: boolean }) {
+  // `narrow`: a threshold's `is below`/`is above` take a set width on a phone so the figure fits beside them.
+  const width = narrow ? ' [&_[data-slot=native-select-wrapper]]:w-28 sm:[&_[data-slot=native-select-wrapper]]:w-fit' : ''
+  return <span className={`inline-flex max-w-full min-w-0 flex-wrap items-center gap-2${width}`}>{children}</span>
 }
 
 /** The minimum volume's hint: what it counts for the alert's kind and condition. */
@@ -254,9 +256,11 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
       subject = (
         <>
           {/* `from` ends the lead-in's own text, so it is spaced as a word, not as a control. */}
-          <Words>
+          {/* Below sm the labelled selects say it all; the lead-in stays for screen readers. */}
+          {' '}
+          <span className="sr-only sm:not-sr-only">
             Alert me when conversion<span className="hidden sm:inline"> from</span>
-          </Words>
+          </span>{' '}
           {step(EVENT_FIELDS.conversion[0])}
           {step(EVENT_FIELDS.conversion[1], 'to')}
         </>
@@ -312,7 +316,7 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
       <>
         {subject}
         {draft.conditionType === 'threshold' ? (
-          <Condition>
+          <Condition narrow>
             {operator}
             <Figure>
               {numberInput('value', 'Threshold', { placeholder: fraction ? '20' : '10' })}
