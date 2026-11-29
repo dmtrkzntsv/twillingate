@@ -57,7 +57,7 @@ describe('AlertsList', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Alerts' }).parentElement).toContainElement(button)
     const link = screen.getByRole('link', { name: /^Quiet/ })
     const columns = link.lastElementChild!
-    expect(columns).toHaveClass('sm:grid', 'sm:grid-cols-[7rem_5.5rem_9rem]')
+    expect(columns).toHaveClass('sm:grid', 'sm:grid-cols-[7rem_5.5rem_12rem]')
     expect(within(link).getByText(/^Snoozed until /)).toBeInTheDocument()
   })
 
