@@ -47,7 +47,7 @@ describe('AlertsList', () => {
     expect(endpoints.alerts).toHaveBeenCalledWith(1, false)
   })
 
-  it('heads the list with Alerts and New alert in one row, and each row with its value, sparkline and state in fixed columns', async () => {
+  it('heads the list with Alerts and New alert in one row, and each row with its value, sparkline and state in the header\'s columns', async () => {
     vi.spyOn(endpoints, 'alerts').mockResolvedValue({
       max_live: 50,
       alerts: [alert({ id: 3, name: 'Quiet', state: 'snoozed', snoozed_until: '2026-12-01T21:48:00Z' })],
@@ -61,7 +61,29 @@ describe('AlertsList', () => {
     // The sparkline's cell is there with no line to draw (one check or none), so the state stays in its column.
     expect(columns.children).toHaveLength(3)
     expect(columns.children[1]).toHaveAttribute('data-sparkline')
-    expect(within(link).getByText(/^Snoozed until /)).toBeInTheDocument()
+    // The header names the same columns, from lg, outside the list the links are read from.
+    const header = screen.getByText('Last value').parentElement!
+    expect(header).toHaveClass('grid', 'lg:grid-cols-[7rem_5.5rem_12rem]')
+    expect([...header.children].map((c) => c.textContent)).toEqual(['Last value', 'Recent checks', 'Status'])
+    expect(header.closest('[aria-hidden]')).toHaveClass('hidden', 'lg:flex')
+    expect(screen.getByRole('list', { name: 'Alerts' })).not.toContainElement(header)
+    // A compact badge on a phone, the snooze's end on a line of its own there; the whole badge from sm.
+    const badge = within(link).getByText('Snoozed')
+    expect(badge).toHaveTextContent(/^Snoozed until /)
+    expect(badge.lastElementChild).toHaveClass('hidden', 'sm:inline')
+    expect(within(link).getByText(/^Until /)).toHaveClass('sm:hidden')
+  })
+
+  it("lets the name take two lines beside the value on a phone, and says a silence alert's event age at its check", async () => {
+    vi.spyOn(endpoints, 'alerts').mockResolvedValue({
+      max_live: 50,
+      alerts: [alert({ id: 4, name: 'No signups', kind: 'silence', unit: 'hours', condition: { type: 'silence', hours: 6 }, last_value: 0.002, last_value_text: 'last event 0m ago' })],
+    })
+    renderList()
+    const link = await screen.findByRole('link', { name: /^No signups/ })
+    expect(within(link).getByText('No signups')).toHaveClass('line-clamp-2', 'sm:line-clamp-1')
+    expect(within(link).getByText('<1 min at check')).toBeInTheDocument()
+    expect(within(link).queryByText(/last event/)).toBeNull()
   })
 
   it('heads the archived list as such, without New alert', async () => {
@@ -71,13 +93,11 @@ describe('AlertsList', () => {
     expect(screen.queryByRole('button', { name: 'New alert' })).toBeNull()
   })
 
-  it('offers a template or an agent when the project has none', async () => {
+  it('says what an alert is for when the project has none, with New alert', async () => {
     vi.spyOn(endpoints, 'alerts').mockResolvedValue({ max_live: 50, alerts: [] })
     renderList()
     const empty = await screen.findByRole('region', { name: 'No alerts yet' })
-    expect(empty).toHaveTextContent(
-      'Create one from a template, or ask an agent connected over MCP: for example, to alert you when signups drop 30% against the week before.'
-    )
+    expect(empty).toHaveTextContent('Get notified when conversion drops or an expected event stops arriving.')
     expect(within(empty).getByRole('button', { name: 'New alert' })).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Alerts' })).toBeNull()
   })

@@ -6,13 +6,19 @@ import type { Alert } from '@/lib/api'
 const sinceFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
 const untilFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
+/** When a snoozed alert wakes, in the browser's own time: `Nov 29, 21:48`; empty when it is not snoozed or the time is unknown. */
+export function snoozeEnd(alert: Alert): string {
+  return alert.state === 'snoozed' && alert.snoozed_until ? untilFormat.format(new Date(alert.snoozed_until)) : ''
+}
+
 /**
  * Where an alert stands, as a badge: Pending, OK, Breached (since the day
  * its current breach began), No data, Broken, Paused, or Snoozed until when
  * it wakes, in the browser's own time. Breached is red, OK green and Broken
- * amber, as the Inbox colours an alert's notifications.
+ * amber, as the Inbox colours an alert's notifications. `compact` says only
+ * Snoozed below `sm`, where the list says the end on a line of its own.
  */
-export default function AlertStateBadge({ alert }: { alert: Alert }) {
+export default function AlertStateBadge({ alert, compact = false }: { alert: Alert; compact?: boolean }) {
   switch (alert.state) {
     case 'ok':
       return (
@@ -53,7 +59,16 @@ export default function AlertStateBadge({ alert }: { alert: Alert }) {
       return (
         <Badge variant="outline">
           <BellOffIcon aria-hidden />
-          {alert.snoozed_until ? `${stateLabel('snoozed')} until ${untilFormat.format(new Date(alert.snoozed_until))}` : stateLabel('snoozed')}
+          {!alert.snoozed_until ? (
+            stateLabel('snoozed')
+          ) : compact ? (
+            <>
+              {stateLabel('snoozed')}
+              <span className="hidden sm:inline">{` until ${snoozeEnd(alert)}`}</span>
+            </>
+          ) : (
+            `${stateLabel('snoozed')} until ${snoozeEnd(alert)}`
+          )}
         </Badge>
       )
     case 'pending':
