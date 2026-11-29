@@ -14,8 +14,11 @@ import AlertSparkline from './AlertSparkline'
 import AlertStateBadge, { stateDetail } from './AlertStateBadge'
 import NewAlertDialog from './NewAlertDialog'
 
-/** The list's three right-hand columns from `lg` (last value, recent checks, state), shared by the header and every row so they line up. */
-const LG_COLUMNS = 'lg:grid-cols-[7rem_5.5rem_9rem]'
+/** The list's three right-hand columns from `lg` (last value, recent checks, state) and the room between them, shared by the header and every row so they line up. */
+const LG_COLUMNS = 'lg:grid-cols-[7rem_5.5rem_9rem] lg:gap-x-8'
+
+/** The room between the name's column and the figures from `lg`, the same in the header and every row. */
+const LG_LEAD = 'lg:gap-x-10'
 
 /**
  * One alert's row, a link to its page. Below `sm` a grid: the name (up to
@@ -31,7 +34,10 @@ function Row({ alert, to }: { alert: Alert; to: string }) {
   const detail = stateDetail(alert)
   return (
     <li className="border-b last:border-b-0">
-      <Link to={to} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 rounded-md px-1 py-3 hover:bg-accent/50 sm:flex sm:items-center">
+      <Link
+        to={to}
+        className={`grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 rounded-md px-1 py-3 hover:bg-accent/50 sm:flex sm:items-center sm:gap-x-6 ${LG_LEAD}`}
+      >
         {/* Its children are the grid's cells below sm (display: contents), a column from sm. */}
         <span className="contents sm:flex sm:min-w-0 sm:flex-1 sm:flex-col sm:gap-0.5">
           <span className="col-start-1 row-start-1 line-clamp-2 font-medium [overflow-wrap:anywhere] sm:line-clamp-1">{alert.name}</span>
@@ -43,13 +49,13 @@ function Row({ alert, to }: { alert: Alert; to: string }) {
           {alert.state === 'broken' && alert.reason && <span className="col-span-2 text-sm break-words text-amber-600 dark:text-amber-400">{alert.reason}</span>}
           {detail && <span className="col-start-2 row-start-3 justify-self-end text-right text-xs text-muted-foreground tabular-nums first-letter:uppercase sm:hidden">{detail}</span>}
         </span>
-        <span className={`contents sm:flex sm:shrink-0 sm:items-center sm:gap-3 lg:grid ${LG_COLUMNS}`}>
+        <span className={`contents sm:flex sm:shrink-0 sm:items-center sm:gap-5 lg:grid ${LG_COLUMNS}`}>
           <span className="col-start-2 row-start-1 justify-self-end text-sm whitespace-nowrap tabular-nums sm:col-start-auto sm:row-start-auto lg:text-right lg:whitespace-normal">
             {listValueText(alert)}
           </span>
           {/* Its own cell, held even when there is no line to draw, so the state stays in the third column. */}
           <span data-sparkline className="hidden w-24 sm:block lg:w-full">
-            <AlertSparkline recent={alert.recent} className="w-full" />
+            <AlertSparkline recent={alert.recent} unit={alert.unit} className="w-full" />
           </span>
           {/* The state alone in its badge; from sm a breach's start or a snooze's end on a muted line under it (below sm that line is the grid's third row). */}
           <span className="col-start-2 row-start-2 flex min-w-0 flex-col items-end gap-0.5 justify-self-end sm:col-start-auto sm:row-start-auto sm:w-36 lg:w-auto lg:items-start lg:justify-self-start">
@@ -65,9 +71,9 @@ function Row({ alert, to }: { alert: Alert; to: string }) {
 /** The list's column headings, from `lg` only, where the rows' figures sit in columns; hidden from screen readers, as each row's link says what its figures are. */
 function Header() {
   return (
-    <div aria-hidden className="hidden items-end gap-3 border-b px-1 pb-2 text-xs font-medium text-muted-foreground lg:flex">
+    <div aria-hidden className={`hidden items-end border-b px-1 pb-2 text-xs font-medium text-muted-foreground lg:flex ${LG_LEAD}`}>
       <span className="min-w-0 flex-1">Alert</span>
-      <span className={`grid shrink-0 gap-3 ${LG_COLUMNS}`}>
+      <span className={`grid shrink-0 ${LG_COLUMNS}`}>
         <span className="text-right">Last value</span>
         <span>Recent checks</span>
         <span>Status</span>

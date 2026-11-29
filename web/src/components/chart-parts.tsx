@@ -131,3 +131,23 @@ export function HoverCard({ at, heading, rows }: { at: { x: number; y: number };
     document.body
   )
 }
+
+/**
+ * A sparkline's tooltip, in the look of every chart's: one point's value
+ * (with a note after it, `Breached` in red) over a muted line saying when.
+ * On one line each, as a sparkline's box is narrower than the words.
+ */
+export function SparkTip({ value, note, alarm = false, when }: { value: string; note?: string; alarm?: boolean; when: string }) {
+  return (
+    <div
+      data-spark-tip
+      className="grid gap-1 rounded-lg border border-border/70 bg-popover/95 px-2.5 py-2 text-xs whitespace-nowrap text-popover-foreground shadow-lg backdrop-blur-sm"
+    >
+      <div className="font-medium tabular-nums">
+        {value}
+        {note && <span className={alarm ? 'text-destructive' : 'text-muted-foreground'}>{value ? ` · ${note}` : note}</span>}
+      </div>
+      <div className="text-muted-foreground tabular-nums">{when}</div>
+    </div>
+  )
+}

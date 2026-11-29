@@ -67,6 +67,14 @@ describe('AlertsList', () => {
     expect([...header.children].map((c) => c.textContent)).toEqual(['Last value', 'Recent checks', 'Status'])
     expect(header.closest('[aria-hidden]')).toHaveClass('hidden', 'lg:flex')
     expect(screen.getByRole('list', { name: 'Alerts' })).not.toContainElement(header)
+    // Room between the columns, and more before the first, the same in the header and the rows so the headings stay over their figures.
+    expect(header).toHaveClass('lg:gap-x-8')
+    expect(columns).toHaveClass('lg:gap-x-8')
+    expect(header.parentElement).toHaveClass('lg:gap-x-10')
+    expect(link).toHaveClass('lg:gap-x-10')
+    // From sm, where the figures sit in a row at the right, some room too; a phone keeps its tight grid.
+    expect(link).toHaveClass('gap-x-3', 'sm:gap-x-6')
+    expect(columns).toHaveClass('sm:gap-5')
     // The state alone in its badge at every width; the snooze's end on a muted line of its own (under the name's column on a phone, under the badge from sm).
     const badge = within(link).getByText('Snoozed')
     expect(badge).toHaveTextContent(/^Snoozed$/)
