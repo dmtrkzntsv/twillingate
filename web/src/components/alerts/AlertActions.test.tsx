@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { toast } from 'sonner'
@@ -20,6 +20,20 @@ beforeEach(() => {
   vi.spyOn(endpoints, 'previewAlert').mockResolvedValue({ days: [], gaps: [], fired: 0 })
   vi.mocked(toast.error).mockClear()
 })
+
+/** Opens More actions and picks the item named `name`. */
+async function menu(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(await screen.findByRole('button', { name: 'More actions' }))
+  await user.click(await screen.findByRole('menuitem', { name }))
+}
+
+/** The items More actions holds, in order. */
+async function menuItems(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: 'More actions' }))
+  const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent)
+  await user.keyboard('{Escape}')
+  return items
+}
 
 function renderPage(alertId = '7') {
   return renderWithProviders(
@@ -76,18 +90,36 @@ describe('AlertActions', () => {
     expect(check).not.toHaveBeenCalled()
   })
 
-  it('offers Resume and Wake, and no Snooze, on a paused or a snoozed alert', async () => {
+  it('offers Edit alert first, and the snoozes, Pause and Archive under More actions', async () => {
+    serveOne(alert({ id: 7 }))
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Edit alert' })).toBeInTheDocument()
+    expect(await menuItems(user)).toEqual(['Snooze for 1 hour', 'Snooze for 1 day', 'Snooze for 1 week', 'Pause', 'Archive'])
+  })
+
+  it('promotes Resume on a paused alert and Wake on a snoozed one, Edit alert moving into the menu with no snooze', async () => {
     serveOne(alert({ id: 7, paused: true, state: 'paused' }))
+    const user = userEvent.setup()
     const { unmount } = renderPage()
     expect(await screen.findByRole('button', { name: 'Resume' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Snooze' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit alert' })).toBeNull()
+    expect(await menuItems(user)).toEqual(['Edit alert', 'Archive'])
     unmount()
     serveOne(alert({ id: 7, state: 'snoozed', snoozed_until: '2026-12-01T00:00:00Z' }))
     renderPage()
     expect(await screen.findByRole('button', { name: 'Wake' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Snooze' })).toBeNull()
+    expect(screen.getByText(/^Snoozed until /)).toBeInTheDocument()
+    expect(await menuItems(user)).toEqual(['Edit alert', 'Pause', 'Archive'])
+  })
+
+  it('opens Edit alert from the menu of a paused alert', async () => {
+    serveOne(alert({ id: 7, paused: true, state: 'paused' }))
+    const user = userEvent.setup()
+    renderPage()
+    await menu(user, 'Edit alert')
+    const dialog = await screen.findByRole('dialog', { name: 'Edit alert' })
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Signups')
   })
 
   it('checks now: Checking… while the list says pending, then Check now again and a toast of the state', async () => {
@@ -250,7 +282,7 @@ describe('AlertActions', () => {
     renderPage()
     await user.click(await screen.findByRole('button', { name: 'Check now' }))
     await screen.findByRole('button', { name: 'Checking…' })
-    await user.click(screen.getByRole('button', { name: 'Pause' }))
+    await menu(user, 'Pause')
     expect(await screen.findByRole('button', { name: 'Resume' })).toBeInTheDocument()
     await vi.waitFor(() => expect(endpoints.alerts).toHaveBeenCalledTimes(3))
     expect(toast).not.toHaveBeenCalled()
@@ -260,9 +292,9 @@ describe('AlertActions', () => {
     const { update } = serveOne(alert({ id: 7 }))
     const user = userEvent.setup()
     renderPage()
-    await user.click(await screen.findByRole('button', { name: 'Snooze' }))
+    await user.click(await screen.findByRole('button', { name: 'More actions' }))
     const before = Date.now()
-    await user.click(await screen.findByRole('menuitem', { name: '1 day' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Snooze for 1 day' }))
     const after = Date.now()
     expect(update).toHaveBeenCalledTimes(1)
     const [projectId, id, patch] = update.mock.calls[0]
@@ -285,7 +317,7 @@ describe('AlertActions', () => {
     const { update } = serveOne(alert({ id: 7 }))
     const user = userEvent.setup()
     renderPage()
-    await user.click(await screen.findByRole('button', { name: 'Pause' }))
+    await menu(user, 'Pause')
     expect(update).toHaveBeenCalledWith(1, 7, { paused: true })
     await user.click(await screen.findByRole('button', { name: 'Resume' }))
     expect(update).toHaveBeenLastCalledWith(1, 7, { paused: false })
@@ -307,7 +339,7 @@ describe('AlertActions', () => {
     })
     const user = userEvent.setup()
     renderPage()
-    await user.click(await screen.findByRole('button', { name: 'Archive' }))
+    await menu(user, 'Archive')
     expect(endpoints.archiveAlert).toHaveBeenCalledWith(1, 7)
     expect(await screen.findByRole('button', { name: 'Restore' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull()
@@ -316,29 +348,28 @@ describe('AlertActions', () => {
     expect(await screen.findByRole('button', { name: 'Check now' })).toBeInTheDocument()
   })
 
-  it('drops unsaved edits when the alert is archived, so Restore shows it as saved', async () => {
+  it('closes Edit alert, dropping what was typed, when the alert is archived elsewhere; Restore shows it as saved', async () => {
     const live = alert({ id: 7 })
     const archived = alert({ id: 7, archived_at: '2026-11-26T10:00:00Z' })
     const { lists } = serveAlerts([live])
-    vi.spyOn(endpoints, 'archiveAlert').mockImplementation(async () => {
-      lists.live = []
-      lists.archived = [archived]
-      return archived
-    })
     vi.spyOn(endpoints, 'restoreAlert').mockImplementation(async () => {
       lists.live = [live]
       lists.archived = []
       return live
     })
     const user = userEvent.setup()
-    renderPage()
-    const name = await screen.findByLabelText('Name')
-    await user.type(name, ' edited')
-    expect(screen.getByLabelText('Name')).toHaveValue('Signups edited')
-    await user.click(screen.getByRole('button', { name: 'Archive' }))
+    const { client } = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Edit alert' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit alert' })
+    await user.type(within(dialog).getByLabelText('Name'), ' edited')
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Signups edited')
+    lists.live = []
+    lists.archived = [archived]
+    await client.invalidateQueries({ queryKey: ['alerts', 1] })
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await user.click(await screen.findByRole('button', { name: 'Restore' }))
-    expect(await screen.findByLabelText('Name')).toHaveValue('Signups')
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await user.click(await screen.findByRole('button', { name: 'Edit alert' }))
+    expect(within(await screen.findByRole('dialog', { name: 'Edit alert' })).getByLabelText('Name')).toHaveValue('Signups')
   })
 
   it("toasts the server's refusal and reads the list again", async () => {
@@ -346,12 +377,12 @@ describe('AlertActions', () => {
     vi.spyOn(endpoints, 'updateAlert').mockRejectedValue(new ApiError(409, 'the alert changed meanwhile', 'conflict'))
     const user = userEvent.setup()
     renderPage()
-    const pause = await screen.findByRole('button', { name: 'Pause' })
+    await screen.findByRole('button', { name: 'More actions' })
     const reads = spy.mock.calls.length
-    await user.click(pause)
+    await menu(user, 'Pause')
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith('the alert changed meanwhile'))
     // A refusal says the page is stale: the list is read again.
     await vi.waitFor(() => expect(spy.mock.calls.length).toBeGreaterThan(reads))
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit alert' })).toBeInTheDocument()
   })
 })

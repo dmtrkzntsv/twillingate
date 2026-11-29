@@ -1,30 +1,55 @@
-import { useId } from 'react'
-import { describeSource } from '@/lib/alerts'
+import { useId, useState } from 'react'
+import { ChevronDownIcon } from 'lucide-react'
+import { describeSource, ruleSentence } from '@/lib/alerts'
 import type { Alert } from '@/lib/api'
 
+/** Whether an alert's query is worth showing: one no template made (an agent's), or a broken one's, whatever made it, since its template line would describe what no longer holds. */
+export function showsQuery(alert: Alert): boolean {
+  return !alert.template || alert.kind === ''
+}
+
 /**
- * What an alert watches: the source in words, and for an alert no template
- * made, its query as JSON under a closed **Query** (a silence alert's event
- * filters), read-only. The JSON scrolls inside its own box, never the page.
- * A template alert's source line stands alone; its fields are the editor's.
- * A broken alert (no kind) shows its stored query whatever made it, since
- * its template line would describe what no longer holds.
+ * **View query**, a closed disclosure holding an alert's stored query as
+ * JSON (a silence alert's event filters), read-only; the JSON scrolls
+ * inside its own box, never the page.
  */
-export default function AlertDefinition({ alert }: { alert: Alert }) {
-  const headingId = useId()
+export function ViewQuery({ alert }: { alert: Alert }) {
+  const id = useId()
+  const [open, setOpen] = useState(false)
   const query = alert.kind === 'silence' ? (alert.where ?? []) : alert.query
   return (
-    <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
-      <h3 id={headingId} className="text-base font-semibold">
-        Watches
-      </h3>
-      <p className="text-sm break-words">{describeSource(alert)}</p>
-      {(!alert.template || alert.kind === '') && (
-        <details className="min-w-0 text-sm">
-          <summary className="text-muted-foreground">Query</summary>
-          <pre className="mt-2 max-w-full overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">{JSON.stringify(query, null, 2)}</pre>
-        </details>
+    <div className="flex min-w-0 flex-col gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`${id}-query`}
+        onClick={() => setOpen(!open)}
+        className="-mx-1 flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-sm text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+      >
+        <ChevronDownIcon aria-hidden className={`size-4 transition-transform ${open ? '' : '-rotate-90'}`} />
+        View query
+      </button>
+      {open && (
+        <pre id={`${id}-query`} className="max-h-80 max-w-full overflow-auto rounded-md bg-muted p-3 font-mono text-xs">
+          {JSON.stringify(query, null, 2)}
+        </pre>
       )}
+    </div>
+  )
+}
+
+/**
+ * The **Rule** of an alert, read-only: one sentence (`Alert when visitor
+ * conversion from signup to activated is below 50% over 7 days.`), or for a
+ * broken alert that its definition no longer holds; then, for an alert no
+ * template made or a broken one, **View query**.
+ */
+export default function AlertDefinition({ alert }: { alert: Alert }) {
+  const sentence = ruleSentence(alert) || describeSource(alert)
+  return (
+    <section aria-label="Rule" className="flex min-w-0 flex-col gap-2">
+      <p className="text-base [overflow-wrap:anywhere] text-foreground">{sentence}</p>
+      {showsQuery(alert) && <ViewQuery alert={alert} />}
     </section>
   )
 }

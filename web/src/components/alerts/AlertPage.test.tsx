@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { toast } from 'sonner'
 import { ApiError, endpoints, type Project } from '@/lib/api'
@@ -29,39 +30,51 @@ function renderPage(alertId: string) {
   )
 }
 
-const facts = () => screen.getByTestId('alert-facts')
+const status = () => within(screen.getByRole('region', { name: 'Status' }))
+const meta = () => screen.getByTestId('alert-meta')
 
 describe('AlertPage', () => {
-  it('finds a live alert and shows its state, facts, actions and definition', async () => {
+  it('finds a live alert and shows its name, actions and status card: state, value, rule, days read, when checked, Check now', async () => {
     const checked = new Date(Date.now() - 3 * 3_600_000).toISOString()
     const a = alert({ id: 7, name: 'Signups', window_days: 7, last_day: '2026-11-24', last_value_text: '120', last_evaluated_at: checked })
     const { spy } = serveAlerts([alert({ id: 3, name: 'Other' }), a])
     renderPage('7')
     expect(await screen.findByRole('heading', { level: 2, name: 'Signups' })).toBeInTheDocument()
-    expect(screen.getByText('OK')).toBeInTheDocument()
-    expect(facts()).toHaveTextContent('Last value 120 · checked 3 h ago · days 2026-11-18 to 2026-11-24')
-    expect(screen.getByRole('button', { name: 'Check now' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Snooze' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Archive' })).toBeInTheDocument()
-    const watches = screen.getByRole('region', { name: 'Watches' })
-    expect(within(watches).getByText('count of a stat query')).toBeInTheDocument()
-    expect(watches.querySelector('pre')?.textContent).toBe(JSON.stringify(a.query, null, 2))
+    expect(screen.getByRole('button', { name: 'Edit alert' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'More actions' })).toBeInTheDocument()
+    expect(status().getByText('OK')).toBeInTheDocument()
+    expect(status().getByTestId('alert-value')).toHaveTextContent('120')
+    expect(within(screen.getByRole('region', { name: 'Rule' })).getByText('Alert when the count of a stat query is below 50 over 7 days.')).toBeInTheDocument()
+    expect(meta()).toHaveTextContent('Nov 18–24 UTC · Checked 3 h ago')
+    expect(status().getByRole('button', { name: 'Check now' })).toBeInTheDocument()
     // The live list had it: the archived one is not asked for.
     expect(spy).toHaveBeenCalledWith(1, false)
     expect(spy).not.toHaveBeenCalledWith(1, true)
   })
 
-  it('finds an archived alert the live list lacks, with only Restore', async () => {
+  it("shows an agent-made alert's query under View query, closed until asked", async () => {
+    const a = alert({ id: 7 })
+    serveAlerts([a])
+    const user = userEvent.setup()
+    renderPage('7')
+    const rule = await screen.findByRole('region', { name: 'Rule' })
+    const view = within(rule).getByRole('button', { name: 'View query' })
+    expect(view).toHaveAttribute('aria-expanded', 'false')
+    expect(rule.querySelector('pre')).toBeNull()
+    await user.click(view)
+    expect(view).toHaveAttribute('aria-expanded', 'true')
+    expect(rule.querySelector('pre')?.textContent).toBe(JSON.stringify(a.query, null, 2))
+  })
+
+  it('finds an archived alert the live list lacks: Restore alone, the archive date, the rule and the checks, no backtest', async () => {
     serveAlerts([alert({ id: 3, name: 'Other' })], [alert({ id: 7, name: 'Old signups', archived_at: '2026-11-20T10:00:00Z' })])
     renderPage('7')
     expect(await screen.findByRole('heading', { level: 2, name: 'Old signups' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Snooze' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
-    expect(facts()).toHaveTextContent('Archived 2026-11-20')
+    for (const name of ['Check now', 'Edit alert', 'More actions', 'Backtest']) expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(meta()).toHaveTextContent('Archived Nov 20, 2026')
+    expect(screen.getByText('Alert when the count of a stat query is below 50 a day.')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Recent checks' })).toBeInTheDocument()
   })
 
   it('says no alert is there when neither list has it, with a way to the alerts', async () => {
@@ -83,24 +96,29 @@ describe('AlertPage', () => {
     const query = { type: 'funnel', steps: [{ event: 'checkout' }, { event: 'paid' }] }
     serveAlerts([brokenAlert({ id: 9, query })])
     renderPage('9')
+    const user = userEvent.setup()
     expect(await screen.findByRole('heading', { level: 2, name: 'Old funnel' })).toBeInTheDocument()
-    expect(screen.getByText('Broken')).toBeInTheDocument()
-    expect(screen.getByText('A rule renamed checkout to purchase')).toBeInTheDocument()
-    const watches = screen.getByRole('region', { name: 'Watches' })
-    expect(within(watches).getByText('A definition that no longer holds')).toBeInTheDocument()
-    expect(watches.querySelector('pre')?.textContent).toBe(JSON.stringify(query, null, 2))
-    // No window to read days from.
-    expect(facts()).not.toHaveTextContent(/days .+ to /)
+    expect(status().getByText('Broken')).toBeInTheDocument()
+    expect(status().getByText('A rule renamed checkout to purchase')).toBeInTheDocument()
+    const rule = screen.getByRole('region', { name: 'Rule' })
+    expect(within(rule).getByText('A definition that no longer holds')).toBeInTheDocument()
+    await user.click(within(rule).getByRole('button', { name: 'View query' }))
+    expect(rule.querySelector('pre')?.textContent).toBe(JSON.stringify(query, null, 2))
+    // No window to read days from, and no backtest to run.
+    expect(meta()).not.toHaveTextContent('UTC')
+    expect(screen.queryByRole('button', { name: 'Backtest' })).toBeNull()
   })
 
   it('shows a broken alert made from a template as broken, with its stored query, not the template line', async () => {
     const query = { type: 'stat', event: 'checkout', metric: 'count' }
     serveAlerts([brokenAlert({ id: 9, query, template: 'event_count', fields: { event: 'checkout' } })])
+    const user = userEvent.setup()
     renderPage('9')
-    const watches = await screen.findByRole('region', { name: 'Watches' })
-    expect(within(watches).getByText('A definition that no longer holds')).toBeInTheDocument()
-    expect(within(watches).queryByText('Count of checkout')).toBeNull()
-    expect(watches.querySelector('pre')?.textContent).toBe(JSON.stringify(query, null, 2))
+    const rule = await screen.findByRole('region', { name: 'Rule' })
+    expect(within(rule).getByText('A definition that no longer holds')).toBeInTheDocument()
+    expect(within(rule).queryByText(/checkout/)).toBeNull()
+    await user.click(within(rule).getByRole('button', { name: 'View query' }))
+    expect(rule.querySelector('pre')?.textContent).toBe(JSON.stringify(query, null, 2))
   })
 
   it("shows a broken alert's history, with the error that broke it", async () => {
@@ -109,43 +127,105 @@ describe('AlertPage', () => {
       evaluations: [{ id: 1, at: '2026-11-25T06:00:00Z', from: '', to: '', value: 4.5, compare: null, volume: null, outcome: 'broken', error: 'unknown event purchase' }],
     })
     renderPage('9')
-    const region = await screen.findByRole('region', { name: 'History' })
+    const region = await screen.findByRole('region', { name: 'Recent checks' })
     expect(history).toHaveBeenCalledWith(1, 9, undefined)
     expect(await within(region).findByText('unknown event purchase')).toBeInTheDocument()
     expect(within(region).getByText('4.5')).toBeInTheDocument()
   })
 
-  it("shows a no-data alert's reason, and no reason for an ok one", async () => {
-    serveAlerts([alert({ id: 7, state: 'no_data', reason: 'Under the minimum volume' }), alert({ id: 8, name: 'Fine', reason: 'stale' })])
+  it("shows a no-data alert's reason in its card, and no reason for an ok one", async () => {
+    serveAlerts([alert({ id: 7, state: 'no_data', reason: 'Under the minimum volume', last_value: null, last_value_text: '—' }), alert({ id: 8, name: 'Fine', reason: 'stale' })])
     const { unmount } = renderPage('7')
     expect(await screen.findByText('Under the minimum volume')).toBeInTheDocument()
+    expect(status().getByText('No data')).toBeInTheDocument()
+    expect(status().queryByTestId('alert-value')).toBeNull()
     unmount()
     renderPage('8')
     await screen.findByRole('heading', { level: 2, name: 'Fine' })
     expect(screen.queryByText('stale')).toBeNull()
   })
 
-  it("shows a silence alert's filters as its query, and no days", async () => {
+  it("shows a silence alert's event age at its last check, its filters as its query, and no days", async () => {
     const where = [{ field: 'event', op: 'eq', value: 'signup' }]
+    const checked = new Date(Date.now() - 21 * 60_000).toISOString()
     serveAlerts([
-      alert({ id: 7, kind: 'silence', unit: 'hours', where, condition: { type: 'silence', hours: 6 }, last_day: '', last_value: 2, last_value_text: 'last event 2h ago' }),
+      alert({ id: 7, kind: 'silence', unit: 'hours', where, condition: { type: 'silence', hours: 6 }, last_day: '', last_value: 7.4, last_value_text: 'last event 7h ago', last_evaluated_at: checked }),
     ])
+    const user = userEvent.setup()
     renderPage('7')
-    const watches = await screen.findByRole('region', { name: 'Watches' })
-    expect(within(watches).getByText('Events matching 1 filter')).toBeInTheDocument()
-    expect(watches.querySelector('pre')?.textContent).toBe(JSON.stringify(where, null, 2))
-    expect(facts()).toHaveTextContent(/^Last event 2h ago/)
-    expect(facts()).not.toHaveTextContent('Last value')
-    expect(facts()).not.toHaveTextContent(/days .+ to /)
+    expect(await screen.findByText('At last check, the latest event was 7 hours old')).toBeInTheDocument()
+    expect(meta()).toHaveTextContent(/^Checked 21 min ago$/)
+    const rule = screen.getByRole('region', { name: 'Rule' })
+    expect(within(rule).getByText('Alert when more than 6 hours pass without an event matching the filters.')).toBeInTheDocument()
+    await user.click(within(rule).getByRole('button', { name: 'View query' }))
+    expect(rule.querySelector('pre')?.textContent).toBe(JSON.stringify(where, null, 2))
   })
 
-  it('shows what a template alert watches, without its query', async () => {
+  it("says a silence alert's latest event was less than a minute old, never a negative age", async () => {
+    serveAlerts([alert({ id: 7, kind: 'silence', unit: 'hours', where: [], condition: { type: 'silence', hours: 6 }, last_day: '', last_value: -9.3 })])
+    renderPage('7')
+    expect(await screen.findByText('At last check, the latest event was less than a minute old')).toBeInTheDocument()
+  })
+
+  it('shows the rule of a template alert, without its query', async () => {
     serveAlerts([alert({ id: 7, template: 'event_count', fields: { event: 'signup' } })])
     renderPage('7')
-    const watches = await screen.findByRole('region', { name: 'Watches' })
-    expect(within(watches).getByText('Count of signup')).toBeInTheDocument()
-    expect(watches.querySelector('pre')).toBeNull()
-    expect(within(watches).queryByText('Query')).toBeNull()
+    const rule = await screen.findByRole('region', { name: 'Rule' })
+    expect(within(rule).getByText('Alert when the count of signup is below 50 a day.')).toBeInTheDocument()
+    expect(within(rule).queryByRole('button', { name: 'View query' })).toBeNull()
+  })
+
+  it('says a new alert waits for a check', async () => {
+    serveAlerts([alert({ id: 7, state: 'pending', last_value: null, last_value_text: '—', last_evaluated_at: '', last_day: '' })])
+    renderPage('7')
+    expect(await screen.findByText('Waiting for a check')).toBeInTheDocument()
+    expect(status().getByText('Pending')).toBeInTheDocument()
+    expect(meta()).toBeEmptyDOMElement()
+  })
+
+  it("shows a change rule's comparison from the check that gave its value, and none from a failed one", async () => {
+    const change = { condition: { type: 'change' as const, direction: 'drop' as const, percent: 30, against: 'previous' as const }, last_value: 1240, last_value_text: '1,240' }
+    serveAlerts([alert({ id: 7, ...change, last_evaluated_at: '2026-11-25T06:00:00Z' }), alert({ id: 8, ...change, last_evaluated_at: '2026-11-26T06:00:00Z' })])
+    vi.spyOn(endpoints, 'alertHistory').mockImplementation(async (_p, id) => ({
+      evaluations:
+        id === 7
+          ? [{ id: 2, at: '2026-11-25T06:00:00Z', from: '2026-11-24', to: '2026-11-24', value: 1240, compare: 1500, volume: 1500, outcome: 'ok', error: '' }]
+          : [{ id: 3, at: '2026-11-26T06:00:00Z', from: '2026-11-25', to: '2026-11-25', value: null, compare: 1500, volume: null, outcome: 'error', error: 'timed out' }],
+    }))
+    const { unmount } = renderPage('7')
+    expect(await screen.findByText('vs 1,500 the previous day')).toBeInTheDocument()
+    unmount()
+    renderPage('8')
+    expect(await screen.findByText('timed out')).toBeInTheDocument()
+    expect(screen.queryByText(/^vs /)).toBeNull()
+  })
+
+  it('reads the backtest only once it is opened', async () => {
+    serveAlerts([alert({ id: 7 })])
+    const preview = vi.mocked(endpoints.previewAlert).mockResolvedValue({ days: [{ day: '2026-11-24', value: 3, compare: null, volume: null, outcome: 'breached' }], gaps: [], fired: 1 })
+    const user = userEvent.setup()
+    renderPage('7')
+    const backtest = await screen.findByRole('button', { name: 'Backtest' })
+    expect(backtest).toHaveAttribute('aria-expanded', 'false')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(preview).not.toHaveBeenCalled()
+    await user.click(backtest)
+    expect(await screen.findByText('Breached on 1 of 1 days')).toBeInTheDocument()
+    expect(preview).toHaveBeenCalledWith(1, { id: 7 })
+  })
+
+  it('shows the latest three checks, then all of them with Show all checks', async () => {
+    serveAlerts([alert({ id: 7 })])
+    vi.spyOn(endpoints, 'alertHistory').mockResolvedValue({
+      evaluations: [5, 4, 3, 2, 1].map((n) => ({ id: n, at: `2026-11-2${n}T06:00:00Z`, from: '', to: '', value: n * 10, compare: null, volume: null, outcome: 'ok' as const, error: '' })),
+    })
+    const user = userEvent.setup()
+    renderPage('7')
+    const region = await screen.findByRole('region', { name: 'Recent checks' })
+    await within(region).findByText('50')
+    expect(within(region).getAllByRole('row')).toHaveLength(4)
+    await user.click(within(region).getByRole('button', { name: 'Show all checks' }))
+    expect(within(region).getAllByRole('row')).toHaveLength(6)
   })
 
   it('says why the alerts did not load, with Retry', async () => {

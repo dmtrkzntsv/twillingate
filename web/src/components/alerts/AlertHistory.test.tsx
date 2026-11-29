@@ -26,7 +26,10 @@ function evaluation(over: Partial<AlertEvaluation> = {}): AlertEvaluation {
   }
 }
 
-const rows = () => within(screen.getByRole('region', { name: 'History' })).getAllByRole('row').slice(1)
+const rows = () => within(screen.getByRole('region', { name: 'Recent checks' })).getAllByRole('row').slice(1)
+
+/** Shows all the loaded checks, with their details. */
+const expand = () => userEvent.click(screen.getByRole('button', { name: 'Show all checks' }))
 
 describe('AlertHistory', () => {
   it('lists the evaluations with values formatted by the alert unit', async () => {
@@ -37,9 +40,11 @@ describe('AlertHistory', () => {
       ],
     })
     renderWithProviders(<AlertHistory projectId={3} alert={alert({ id: 7, unit: 'count' })} />)
-    expect(screen.getByRole('heading', { name: 'History' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Recent checks' })).toBeInTheDocument()
     expect(await screen.findByText('Breached')).toBeInTheDocument()
     expect(spy).toHaveBeenCalledWith(3, 7, undefined)
+    expect(screen.queryByRole('columnheader', { name: 'Days' })).toBeNull()
+    await expand()
     const [first, second] = rows()
     expect(within(first).getByText('2026-11-24 to 2026-11-24')).toBeInTheDocument()
     expect(within(first).getByText('1,240')).toBeInTheDocument()
@@ -56,12 +61,25 @@ describe('AlertHistory', () => {
     expect(await screen.findByText('3.4%')).toBeInTheDocument()
   })
 
-  it('shows a dash for the days of a silence check', async () => {
+  it('has only the three core columns for silence checks, and no Show all checks for three of them', async () => {
     vi.spyOn(endpoints, 'alertHistory').mockResolvedValue({ evaluations: [evaluation({ from: '', to: '', value: 7, compare: null, volume: null })] })
     renderWithProviders(<AlertHistory projectId={3} alert={alert({ unit: 'hours' })} />)
     expect(await screen.findByText('7h')).toBeInTheDocument()
-    const days = within(rows()[0]).getAllByRole('cell')[1]
-    expect(days).toHaveTextContent('—')
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['When', 'Value', 'Outcome'])
+    expect(screen.queryByRole('button', { name: 'Show all checks' })).toBeNull()
+  })
+
+  it('shows the latest three checks, then every loaded one, and back', async () => {
+    vi.spyOn(endpoints, 'alertHistory').mockResolvedValue({ evaluations: [5, 4, 3, 2, 1].map((n) => evaluation({ id: n, value: n })) })
+    renderWithProviders(<AlertHistory projectId={3} alert={alert()} />)
+    await screen.findByText('5')
+    expect(rows()).toHaveLength(3)
+    const button = screen.getByRole('button', { name: 'Show all checks' })
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    await expand()
+    expect(rows()).toHaveLength(5)
+    await userEvent.click(screen.getByRole('button', { name: 'Show fewer checks' }))
+    expect(rows()).toHaveLength(3)
   })
 
   it('shows the error under an Error outcome and Broken in amber', async () => {
@@ -81,6 +99,8 @@ describe('AlertHistory', () => {
       .mockResolvedValueOnce({ evaluations: [evaluation({ id: 1, value: 20 })] })
     renderWithProviders(<AlertHistory projectId={3} alert={alert({ id: 7 })} />)
     await screen.findByText('10')
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    await expand()
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(await screen.findByText('20')).toBeInTheDocument()
     expect(spy).toHaveBeenLastCalledWith(3, 7, 'c1')
@@ -96,6 +116,7 @@ describe('AlertHistory', () => {
       .mockResolvedValueOnce({ evaluations: [evaluation({ id: 1, value: 20 })] })
     renderWithProviders(<AlertHistory projectId={3} alert={alert({ id: 7 })} />)
     await screen.findByText('10')
+    await expand()
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(await screen.findByText(/boom/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
@@ -115,13 +136,14 @@ describe('AlertHistory', () => {
   it('says so when it was never evaluated', async () => {
     vi.spyOn(endpoints, 'alertHistory').mockResolvedValue({ evaluations: [] })
     renderWithProviders(<AlertHistory projectId={3} alert={alert()} />)
-    expect(await screen.findByText('Not evaluated yet')).toBeInTheDocument()
+    expect(await screen.findByText('Not checked yet')).toBeInTheDocument()
   })
 
-  it('hides the Days, Compared with and Volume columns below sm', async () => {
+  it('hides the Days, Compared with and Volume columns below sm, folding them under the value', async () => {
     vi.spyOn(endpoints, 'alertHistory').mockResolvedValue({ evaluations: [evaluation()] })
     renderWithProviders(<AlertHistory projectId={3} alert={alert()} />)
     await screen.findByText('1,240')
+    await expand()
     for (const name of ['Days', 'Compared with', 'Volume']) {
       expect(screen.getByRole('columnheader', { name })).toHaveClass('hidden', 'sm:table-cell')
     }
@@ -130,6 +152,9 @@ describe('AlertHistory', () => {
     }
     const cells = within(rows()[0]).getAllByRole('cell')
     expect(cells.map((c) => c.classList.contains('hidden'))).toEqual([false, true, false, true, true, false])
+    const folded = cells[2].querySelector('[data-folded]')
+    expect(folded).toHaveTextContent('2026-11-24 to 2026-11-24 · vs 1,500 · volume 2,000')
+    expect(folded).toHaveClass('sm:hidden')
   })
 
   it('reads the history again when the alert was checked again', async () => {
@@ -164,12 +189,12 @@ describe('AlertHistory', () => {
     const { rerender } = render(tree('2026-11-25T06:00:00Z'))
     await screen.findByText('10')
     rerender(tree('2026-11-25T06:01:00Z'))
-    expect(await screen.findByText(/the latest history/)).toBeInTheDocument()
+    expect(await screen.findByText(/the latest checks/)).toBeInTheDocument()
     expect(screen.getByText(/boom/)).toBeInTheDocument()
     expect(screen.getByText('10')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('30')).toBeInTheDocument()
-    expect(screen.queryByText(/the latest history/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/the latest checks/)).not.toBeInTheDocument()
     expect(spy).toHaveBeenCalledTimes(3)
   })
 })

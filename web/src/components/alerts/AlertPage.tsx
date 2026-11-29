@@ -8,59 +8,22 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAlertActions } from '@/hooks/use-alert-actions'
 import { useNow } from '@/hooks/use-now'
-import { addEdits, draftWith, type DraftEdits } from '@/lib/alert-draft'
-import { describeCondition, stateLabel } from '@/lib/alerts'
+import { stateLabel } from '@/lib/alerts'
 import { endpoints, type Alert, type Project } from '@/lib/api'
 import { ALERTS_ID, rangeParams, tabPath } from '@/lib/project-tabs'
 import { alertsQuery } from '@/lib/queries'
-import { formatAgo } from '@/lib/units'
 import AlertActions from './AlertActions'
 import AlertBacktest from './AlertBacktest'
-import AlertDefinition from './AlertDefinition'
-import AlertEditor from './AlertEditor'
 import AlertHistory from './AlertHistory'
-import AlertStateBadge from './AlertStateBadge'
+import AlertStatus from './AlertStatus'
+import EditAlertDialog from './EditAlertDialog'
 
 /** How often the alert lists are read while the alert's check is pending: the runner serves one within a minute. */
 const CHECK_POLL_MS = 2_000
-const DAY_MS = 86_400_000
 /** The longest delay setTimeout takes (a 32-bit count of milliseconds); a longer wait is made in steps. */
 const MAX_TIMEOUT_MS = 2_147_483_647
 /** How long after a snooze ends the lists are read, so the server's clock is past it. */
 const SNOOZE_END_GRACE_MS = 1_000
-
-/** The first day of a window of `days` days that ends on `lastDay` (YYYY-MM-DD, UTC). */
-function firstDay(lastDay: string, days: number): string {
-  return new Date(Date.parse(`${lastDay}T00:00:00Z`) - (days - 1) * DAY_MS).toISOString().slice(0, 10)
-}
-
-/** The last value as the facts line opens: a silence alert's own text (`last event 7h ago`) capitalised, any other's (or a silence alert's none) after `Last value`. */
-function lastValue(a: Alert): string {
-  if (a.kind === 'silence' && a.last_value !== null) return a.last_value_text.charAt(0).toUpperCase() + a.last_value_text.slice(1)
-  return `Last value ${a.last_value_text}`
-}
-
-/** The muted line under the heading: the last value, when it was checked, the days it read, and when it was archived. */
-function facts(a: Alert, now: number): string {
-  const parts = [lastValue(a)]
-  if (a.last_evaluated_at) parts.push(`checked ${formatAgo(a.last_evaluated_at, new Date(now))}`)
-  // A silence alert reads hours, not days; a broken one has no window.
-  if (a.kind !== 'silence' && a.last_day && a.window_days >= 1) parts.push(`days ${firstDay(a.last_day, a.window_days)} to ${a.last_day}`)
-  if (a.archived_at) parts.push(`Archived ${a.archived_at.slice(0, 10)}`)
-  return parts.join(' · ')
-}
-
-/** An archived alert's settings, read-only: when it fired and the minimum volume it judged by. Restore makes them editable again. */
-function ArchivedSettings({ alert }: { alert: Alert }) {
-  const condition = describeCondition(alert)
-  return (
-    <section aria-label="Alert settings" className="flex min-w-0 flex-col gap-2">
-      <h3 className="text-base font-semibold">Alert settings</h3>
-      {condition && <p className="text-sm break-words">{condition}</p>}
-      {alert.min_volume > 0 && <p className="text-sm text-muted-foreground">{`Minimum volume ${alert.min_volume}`}</p>}
-    </section>
-  )
-}
 
 /**
  * Reads the project's alert lists every 2 s while alert `id`'s check is
@@ -121,8 +84,10 @@ function useCheckedToast(projectId: number, alert: Alert | undefined, asked: (id
 
 /**
  * One alert's page (`/projects/:id/alerts/:alertId`), a tab of the Alerts
- * page: its name and state (and why, when broken or without data), a line
- * of facts, the actions, and what it watches. No route reads a single
+ * page, read-only: its name with one primary action and **More actions**
+ * (AlertActions), the status card (state, last value, the rule, the days
+ * read, when it was checked, Check now), **Recent checks**, and a closed
+ * **Backtest**. **Edit alert** opens EditAlertDialog. No route reads a single
  * alert, so it is found in the live list, else in the archived one; in
  * neither (purged after archiving, or a wrong link) the page says so,
  * unless a list failed to load, which it says instead, with Retry. While a
@@ -142,14 +107,7 @@ export default function AlertPage({ project, alertId }: { project: Project; aler
   const archived = useQuery({ ...alertsQuery(projectId, true), enabled: lookArchived, refetchInterval: pollWhilePending(id) })
   const alert = inLive ?? (lookArchived ? archived.data?.alerts.find((a) => a.id === id) : undefined)
   useCheckedToast(projectId, alert, actions.asked, actions.forget)
-  // The inputs the editor touched (a template's fields key by key), on the
-  // alert they were touched on; the rest follow the saved alert, so a
-  // refetch that brings another edit shows it rather than a save sending the
-  // old value back.
-  const [edits, setEdits] = useState<{ id: number; touched: DraftEdits } | null>(null)
-  // An archive drops what was typed: the editor is gone, and a restore brings it back as saved.
-  const archivedAt = alert?.archived_at
-  useEffect(() => setEdits(null), [archivedAt])
+  const [editing, setEditing] = useState(false)
   // A snoozed alert left open reads the live list again when the snooze ends, so its badge and Check now follow the server.
   const client = useQueryClient()
   const snoozedUntil = alert && alert.archived_at === '' ? alert.snoozed_until : ''
@@ -171,7 +129,7 @@ export default function AlertPage({ project, alertId }: { project: Project; aler
     if (valid && live.error) return <LoadError what="the alert" error={live.error} onRetry={() => void live.refetch()} />
     if (lookArchived && archived.error) return <LoadError what="the alert" error={archived.error} onRetry={() => void archived.refetch()} />
     // Either list still on its way (a cached one being read afresh included) may yet hold it.
-    if (valid && (!live.data || !archived.data || live.isFetching || archived.isFetching)) return <Skeleton aria-hidden className="h-24 w-full max-w-4xl" />
+    if (valid && (!live.data || !archived.data || live.isFetching || archived.isFetching)) return <Skeleton aria-hidden className="h-24 w-full max-w-3xl" />
     return (
       <NotFound
         inPage
@@ -187,42 +145,21 @@ export default function AlertPage({ project, alertId }: { project: Project; aler
     )
   }
 
-  const draft = draftWith(alert, edits?.id === alert.id ? edits.touched : null)
   const isArchived = alert.archived_at !== ''
-  const showReason = (alert.state === 'broken' || alert.state === 'no_data') && alert.reason
+  // An archive (here or elsewhere) closes the editor, dropping what was typed: a restore brings the alert back as saved.
+  if (editing && isArchived) setEditing(false)
   return (
-    <div className="grid max-w-4xl min-w-0 grid-cols-1 gap-4">
-      <header className="flex min-w-0 flex-col gap-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <h2 className="min-w-0 truncate text-lg font-semibold">{alert.name}</h2>
-          <span className="shrink-0">
-            <AlertStateBadge alert={alert} />
-          </span>
+    <div className="grid max-w-3xl min-w-0 grid-cols-1 gap-6">
+      <header className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+        <h2 className="min-w-0 text-xl leading-tight font-semibold [overflow-wrap:anywhere]">{alert.name}</h2>
+        <div className="shrink-0">
+          <AlertActions alert={alert} actions={actions} onEdit={() => setEditing(true)} />
         </div>
-        {showReason && (
-          <p className={`text-sm break-words ${alert.state === 'broken' ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`}>{alert.reason}</p>
-        )}
       </header>
-      <p data-testid="alert-facts" className="text-sm break-words text-muted-foreground">
-        {facts(alert, now)}
-      </p>
-      <AlertActions alert={alert} actions={actions} projectArchived={Boolean(project.archived)} />
-      <AlertDefinition alert={alert} />
-      {isArchived ? (
-        <ArchivedSettings alert={alert} />
-      ) : (
-        <AlertEditor
-          key={alert.id}
-          projectId={projectId}
-          alert={alert}
-          actions={actions}
-          draft={draft}
-          onEdit={(patch) => setEdits((e) => ({ id: alert.id, touched: addEdits(e?.id === alert.id ? e.touched : {}, patch) }))}
-          onReset={() => setEdits(null)}
-        />
-      )}
-      {!isArchived && alert.kind !== '' && <AlertBacktest projectId={projectId} alert={alert} draft={draft} />}
+      <AlertStatus projectId={projectId} alert={alert} actions={actions} projectArchived={Boolean(project.archived)} now={now} />
       <AlertHistory projectId={projectId} alert={alert} />
+      {!isArchived && alert.kind !== '' && <AlertBacktest projectId={projectId} alert={alert} />}
+      {!isArchived && <EditAlertDialog open={editing} onOpenChange={setEditing} projectId={projectId} alert={alert} actions={actions} />}
     </div>
   )
 }
