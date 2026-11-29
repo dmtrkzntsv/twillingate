@@ -22,6 +22,7 @@ import {
   warningText,
   snoozeUntil,
   stateLabel,
+  minVolumeHint,
   takesMinVolume,
   thresholdToInput,
 } from './alerts'
@@ -471,6 +472,25 @@ describe('volumeFloorText', () => {
     // A threshold on a count: its value is what is watched.
     expect(volumeFloorText(alert({ min_volume: 25 }))).toBe('')
     expect(volumeFloorText(alert({ kind: 'silence', unit: 'hours', condition: { type: 'silence', hours: 6 }, min_volume: 25 }))).toBe('')
+  })
+})
+
+describe('minVolumeHint', () => {
+  it.each<[string, Alert['kind'], AlertCondition['type'], Alert['read'], string]>([
+    ['a funnel from its first step', 'funnel', 'threshold', { step: '2', from: 'start' }, 'Skip checks with fewer than this many people at the first step. 0 turns this off.'],
+    ['a funnel without a from', 'funnel', 'change', { step: '2' }, 'Skip checks with fewer than this many people at the first step. 0 turns this off.'],
+    ['a funnel against the step before', 'funnel', 'threshold', { step: '3', from: 'previous' }, 'Skip checks with fewer than this many people at the step before the one read. 0 turns this off.'],
+    ['a stat with a volume metric', 'stat', 'threshold', { metric: 'bounce_rate', volume: 'visits' }, 'Skip checks with fewer than this many visits in the window. 0 turns this off.'],
+    // The volume metric is what is measured even for a change, not the comparison.
+    ['a change on a stat with a volume metric', 'stat', 'change', { metric: 'bounce_rate', volume: 'visits' }, 'Skip checks with fewer than this many visits in the window. 0 turns this off.'],
+    ['a change on a count', 'stat', 'change', { metric: 'count' }, 'Applies to the comparison period. 0 turns this off.'],
+  ])('says what it counts for %s', (_what, kind, type, read, said) => {
+    expect(minVolumeHint(kind, type, read)).toBe(said)
+  })
+  it('says nothing where the server takes none', () => {
+    expect(minVolumeHint('stat', 'threshold', { metric: 'count' })).toBe('')
+    expect(minVolumeHint('silence', 'silence', {})).toBe('')
+    expect(minVolumeHint('', 'threshold', {})).toBe('')
   })
 })
 

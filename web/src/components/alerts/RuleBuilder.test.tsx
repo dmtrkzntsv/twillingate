@@ -54,6 +54,19 @@ describe('RuleBuilder', () => {
     expect(screen.getByText('to')).toHaveClass('hidden', 'sm:inline')
   })
 
+  it("hints the minimum volume as the server measures it: a stat's volume metric, a funnel's step before", async () => {
+    const user = userEvent.setup()
+    const { unmount } = renderWithProviders(
+      <RuleBuilder projectId={1} alert={alert({ unit: 'fraction', read: { metric: 'rate', volume: 'visits' } })} draft={{ ...draftOf(alert()), conditionType: 'change' }} errors={{}} onChange={vi.fn()} />
+    )
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    expect(screen.getByText('Skip checks with fewer than this many visits in the window. 0 turns this off.')).toBeInTheDocument()
+    unmount()
+    show(alert({ kind: 'funnel', unit: 'fraction', read: { step: 'paid', from: 'previous' }, condition: { type: 'threshold', op: 'below', value: 0.2 } }))
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    expect(screen.getByText('Skip checks with fewer than this many people at the step before the one read. 0 turns this off.')).toBeInTheDocument()
+  })
+
   it('keeps the condition with its number, unit and window, the number narrow', () => {
     show(conversion({ from_event: 'signup', to_event: 'paid' }))
     const value = screen.getByLabelText('Threshold')

@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { draftTakesMinVolume, type AlertDraft, type DraftEdits } from '@/lib/alert-draft'
 import { TEMPLATES } from '@/lib/alert-wizard'
-import { conditionTypes, describeSource, TEMPLATE_DEFAULTS } from '@/lib/alerts'
+import { conditionTypes, describeSource, minVolumeHint, TEMPLATE_DEFAULTS } from '@/lib/alerts'
 import type { Alert } from '@/lib/api'
 import { dashboardsQuery, eventNamesQuery } from '@/lib/queries'
 import { resolve } from '@/lib/ranges'
@@ -108,13 +108,6 @@ function Condition({ children, narrow = false }: { children: ReactNode; narrow?:
   // `narrow`: a threshold's `is below`/`is above` take a set width on a phone so the figure fits beside them.
   const width = narrow ? ' [&_[data-slot=native-select-wrapper]]:w-28 sm:[&_[data-slot=native-select-wrapper]]:w-fit' : ''
   return <span className={`inline-flex max-w-full min-w-0 flex-wrap items-center gap-2${width}`}>{children}</span>
-}
-
-/** The minimum volume's hint: what it counts for the alert's kind and condition. */
-function volumeHint(a: Alert, d: AlertDraft): string {
-  if (a.kind === 'funnel') return 'Skip checks with fewer than this many people at the first step. 0 turns this off.'
-  if (d.conditionType === 'change') return 'Applies to the comparison period. 0 turns this off.'
-  return 'Skip checks with less volume than this. 0 turns this off.'
 }
 
 interface Props {
@@ -394,7 +387,7 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
   if (alert.kind !== '' && draftTakesMinVolume(alert, draft)) {
     options.push(
       <div key="volume" className="min-w-0 sm:col-span-2">
-        <Field id={fid('minVolume')} label="Minimum volume" hint={volumeHint(alert, draft)} error={errors.minVolume}>
+        <Field id={fid('minVolume')} label="Minimum volume" hint={minVolumeHint(alert.kind, draft.conditionType, alert.read)} error={errors.minVolume}>
           <Input
             id={fid('minVolume')}
             name="minVolume"

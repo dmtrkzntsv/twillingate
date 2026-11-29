@@ -239,6 +239,23 @@ export function volumeFloorText(a: Alert): string {
   return `Under ${n} in the comparison period ${end}`
 }
 
+/**
+ * The minimum volume input's hint: what it counts, as the server measures
+ * it (internal/alerts/evaluate.go, volumeOf) for an alert of `kind` reading
+ * `read` under a condition of `type` (the draft's). A funnel's people at
+ * the step its read divides by (the first, or the step before); a stat's
+ * volume metric in the current window; a change on a stat without one, the
+ * comparison period. Empty where the server takes none.
+ */
+export function minVolumeHint(kind: Alert['kind'], type: AlertCondition['type'], read: AlertRead): string {
+  const off = '0 turns this off.'
+  if (kind === 'funnel') return `Skip checks with fewer than this many people at ${read.from === 'previous' ? 'the step before the one read' : 'the first step'}. ${off}`
+  if (kind !== 'stat') return ''
+  if (read.volume) return `Skip checks with fewer than this many ${read.volume} in the window. ${off}`
+  if (type === 'change') return `Applies to the comparison period. ${off}`
+  return ''
+}
+
 const utcDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 const utcDayYear = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 
