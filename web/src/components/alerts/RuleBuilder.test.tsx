@@ -40,16 +40,16 @@ describe('RuleBuilder', () => {
 
   it("labels a conversion's steps on a phone, where each takes a full-width line, and reads them into the sentence from sm", () => {
     show(conversion({ from_event: 'signup', to_event: 'paid' }))
-    for (const [label, word] of [
-      ['From event', 'from'],
-      ['To event', 'to'],
-    ]) {
+    for (const label of ['From event', 'To event']) {
       const select = screen.getByRole('combobox', { name: label })
       const step = select.closest('.sm\\:contents')!
       expect(step).toHaveClass('w-full')
       expect(within(step as HTMLElement).getByText(label, { selector: 'label' })).toHaveClass('sm:hidden')
-      expect(within(step as HTMLElement).getByText(word)).toHaveClass('hidden', 'sm:inline')
     }
+    // From sm, `from` ends the lead-in and `to` sits between the selects.
+    expect(screen.getByText('from')).toHaveClass('hidden', 'sm:inline')
+    expect(screen.getByText('Alert me when conversion')).toContainElement(screen.getByText('from'))
+    expect(screen.getByText('to')).toHaveClass('hidden', 'sm:inline')
   })
 
   it('keeps the condition with its number, unit and window, the number narrow', () => {

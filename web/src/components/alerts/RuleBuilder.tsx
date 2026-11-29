@@ -242,19 +242,22 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
       break
     case 'conversion': {
       // On a phone each step is a labelled, full-width select of its own line; from sm the sentence reads on: `from [signup] to [paid]`.
-      const step = (f: EventField, word: string) => (
+      const step = (f: EventField, word?: string) => (
         <div key={f.key} className="flex w-full min-w-0 flex-col gap-1.5 sm:contents [&_[data-slot=native-select-wrapper]]:w-full sm:[&_[data-slot=native-select-wrapper]]:w-fit">
           <Label htmlFor={fid(f.key)} className="sm:hidden">
             {f.label}
           </Label>
-          <span className="hidden sm:inline">{` ${word} `}</span>
+          {word && <span className="hidden sm:inline">{` ${word} `}</span>}
           {eventSelect(f)}
         </div>
       )
       subject = (
         <>
-          <Words>Alert me when conversion</Words>
-          {step(EVENT_FIELDS.conversion[0], 'from')}
+          {/* `from` ends the lead-in's own text, so it is spaced as a word, not as a control. */}
+          <Words>
+            Alert me when conversion<span className="hidden sm:inline"> from</span>
+          </Words>
+          {step(EVENT_FIELDS.conversion[0])}
           {step(EVENT_FIELDS.conversion[1], 'to')}
         </>
       )
