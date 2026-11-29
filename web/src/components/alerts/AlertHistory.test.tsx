@@ -28,8 +28,8 @@ function evaluation(over: Partial<AlertEvaluation> = {}): AlertEvaluation {
 
 const rows = () => within(screen.getByRole('region', { name: 'Recent checks' })).getAllByRole('row').slice(1)
 
-/** Shows all the loaded checks, with their details. */
-const expand = () => userEvent.click(screen.getByRole('button', { name: 'Show all checks' }))
+/** Shows all the loaded checks, with their details: Show all checks while there are more than three, Show check details when only the details are more. */
+const expand = () => userEvent.click(screen.getByRole('button', { name: /^Show (all checks|check details)$/ }))
 
 describe('AlertHistory', () => {
   it('lists the evaluations with values formatted by the alert unit', async () => {
@@ -61,12 +61,39 @@ describe('AlertHistory', () => {
     expect(await screen.findByText('3.4%')).toBeInTheDocument()
   })
 
-  it('has only the three core columns for silence checks, and no Show all checks for three of them', async () => {
-    vi.spyOn(endpoints, 'alertHistory').mockResolvedValue({ evaluations: [evaluation({ from: '', to: '', value: 7, compare: null, volume: null })] })
-    renderWithProviders(<AlertHistory projectId={3} alert={alert({ unit: 'hours' })} />)
-    expect(await screen.findByText('7h')).toBeInTheDocument()
-    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['When', 'Value', 'Outcome'])
+  it("has only the three core columns for silence checks, the value an event age as the card says it, and no toggle for three of them", async () => {
+    vi.spyOn(endpoints, 'alertHistory').mockResolvedValue({
+      evaluations: [evaluation({ id: 2, from: '', to: '', value: 7, compare: null, volume: null }), evaluation({ id: 1, from: '', to: '', value: -0.2, compare: null, volume: null })],
+    })
+    renderWithProviders(<AlertHistory projectId={3} alert={alert({ kind: 'silence', unit: 'hours' })} />)
+    expect(await screen.findByText('7 h')).toBeInTheDocument()
+    expect(screen.getByText('<1 min')).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['When (local)', 'Event age', 'Outcome'])
+    expect(screen.queryByRole('button', { name: /^Show / })).toBeNull()
+  })
+
+  it('heads the columns small and muted, the figures right-aligned, with the toggle beside the heading', async () => {
+    vi.spyOn(endpoints, 'alertHistory').mockResolvedValue({ evaluations: [5, 4, 3, 2].map((n) => evaluation({ id: n, value: n })) })
+    renderWithProviders(<AlertHistory projectId={3} alert={alert()} />)
+    await screen.findByText('5')
+    expect(screen.getByRole('columnheader', { name: 'When (local)' })).toHaveClass('text-xs', 'text-muted-foreground')
+    expect(screen.getByRole('columnheader', { name: 'Value' })).toHaveClass('text-right')
+    expect(screen.getByText('5')).toHaveClass('text-right', 'tabular-nums')
+    const heading = screen.getByRole('heading', { name: 'Recent checks' })
+    expect(heading.parentElement).toContainElement(screen.getByRole('button', { name: 'Show all checks' }))
+  })
+
+  it('says Show check details when the checks are all shown and only their details are more', async () => {
+    vi.spyOn(endpoints, 'alertHistory').mockResolvedValue({ evaluations: [evaluation()] })
+    renderWithProviders(<AlertHistory projectId={3} alert={alert()} />)
+    await screen.findByText('1,240')
     expect(screen.queryByRole('button', { name: 'Show all checks' })).toBeNull()
+    const button = screen.getByRole('button', { name: 'Show check details' })
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(button)
+    expect(screen.getByRole('columnheader', { name: 'Compared with' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Hide check details' }))
+    expect(screen.queryByRole('columnheader', { name: 'Compared with' })).toBeNull()
   })
 
   it('shows the latest three checks, then every loaded one, and back', async () => {
@@ -147,7 +174,7 @@ describe('AlertHistory', () => {
     for (const name of ['Days', 'Compared with', 'Volume']) {
       expect(screen.getByRole('columnheader', { name })).toHaveClass('hidden', 'sm:table-cell')
     }
-    for (const name of ['When', 'Value', 'Outcome']) {
+    for (const name of ['When (local)', 'Value', 'Outcome']) {
       expect(screen.getByRole('columnheader', { name })).not.toHaveClass('hidden')
     }
     const cells = within(rows()[0]).getAllByRole('cell')

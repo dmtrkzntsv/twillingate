@@ -16,6 +16,12 @@ const RECENT = 3
 /** The columns a 360px phone has no room for: their values fold under the value instead. */
 const WIDE = 'hidden sm:table-cell'
 
+/** A column heading: small and muted, so the readings carry the weight. */
+const HEAD = 'h-9 text-xs font-medium text-muted-foreground'
+
+/** A figure's column, heading and cells: right-aligned, so the digits line up. */
+const FIGURE = 'text-right tabular-nums'
+
 /** An outcome's text colour: red breached, amber broken, green ok, muted without data, as the state badge. */
 const OUTCOME_COLOURS: Record<AlertEvaluation['outcome'], string> = {
   ok: 'text-emerald-600 dark:text-emerald-400',
@@ -41,12 +47,14 @@ function columnsOf(rows: AlertEvaluation[]) {
 
 /**
  * **Recent checks**: the alert's latest three evaluations, newest first,
- * when each was made (the browser's time), its value and its outcome, with
- * the error under a failed one. **Show all checks** shows every loaded one
- * (offered while there are more, or more to say of them),
- * with **Load more** while there are older, and the days read, what was
- * compared with and the volume where the checks have them: as columns from
- * `sm`, under the value on a phone. A check served later (the alert's
+ * when each was made (the browser's time, which the heading says), its
+ * value (a silence alert's event age) and its outcome, with the error
+ * under a failed one. A quiet toggle beside the heading shows every loaded
+ * one, with **Load more** while there are older, and the days read, what
+ * was compared with and the volume where the checks have them: as columns
+ * from `sm`, under the value on a phone. It says **Show all checks** while
+ * there are more checks than the three, **Show check details** when only
+ * those columns would appear. A check served later (the alert's
  * `last_evaluated_at` moves) is read in.
  */
 export default function AlertHistory({ projectId, alert }: { projectId: number; alert: Alert }) {
@@ -65,14 +73,29 @@ export default function AlertHistory({ projectId, alert }: { projectId: number; 
 
   const loaded = history.data?.pages.flatMap((p) => p.evaluations)
   const rows = loaded && (all ? loaded : loaded.slice(0, RECENT))
-  // Show all checks while there are more than the recent ones, or more to say of them (the days, the comparison, the volume).
-  const more = loaded !== undefined && (loaded.length > RECENT || history.hasNextPage || Object.values(columnsOf(loaded)).some(Boolean))
+  // More checks than the recent ones (loaded or not), or only more to say of them (the days, the comparison, the volume).
+  const moreChecks = loaded !== undefined && (loaded.length > RECENT || history.hasNextPage)
+  const more = loaded !== undefined && (moreChecks || Object.values(columnsOf(loaded)).some(Boolean))
   const cols = all && rows ? columnsOf(rows) : { days: false, compare: false, volume: false }
+  const toggle = moreChecks ? (all ? 'Show fewer checks' : 'Show all checks') : all ? 'Hide check details' : 'Show check details'
   return (
     <section aria-labelledby={id + '-title'} className="flex min-w-0 flex-col gap-3">
-      <h3 id={id + '-title'} className="text-base font-semibold">
-        Recent checks
-      </h3>
+      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 id={id + '-title'} className="text-base font-semibold">
+          Recent checks
+        </h3>
+        {more && rows && rows.length > 0 && (
+          <button
+            type="button"
+            aria-expanded={all}
+            aria-controls={id + '-table'}
+            onClick={() => setAll(!all)}
+            className="-mx-1 rounded-md px-1 py-0.5 text-sm text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            {toggle}
+          </button>
+        )}
+      </div>
       {history.error && !history.data ? (
         <LoadError what="the checks" error={history.error} onRetry={() => void history.refetch()} />
       ) : !rows ? (
@@ -85,26 +108,26 @@ export default function AlertHistory({ projectId, alert }: { projectId: number; 
           <Table id={id + '-table'}>
             <TableHeader>
               <TableRow>
-                <TableHead>When</TableHead>
-                {cols.days && <TableHead className={WIDE}>Days</TableHead>}
-                <TableHead>Value</TableHead>
-                {cols.compare && <TableHead className={WIDE}>Compared with</TableHead>}
-                {cols.volume && <TableHead className={WIDE}>Volume</TableHead>}
-                <TableHead>Outcome</TableHead>
+                <TableHead className={HEAD}>When (local)</TableHead>
+                {cols.days && <TableHead className={HEAD + ' ' + WIDE}>Days</TableHead>}
+                <TableHead className={HEAD + ' ' + FIGURE}>{alert.unit === 'hours' ? 'Event age' : 'Value'}</TableHead>
+                {cols.compare && <TableHead className={HEAD + ' ' + FIGURE + ' ' + WIDE}>Compared with</TableHead>}
+                {cols.volume && <TableHead className={HEAD + ' ' + FIGURE + ' ' + WIDE}>Volume</TableHead>}
+                <TableHead className={HEAD}>Outcome</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.map((e) => {
                 const folded = [
                   cols.days && e.from ? days(e) : '',
-                  cols.compare && e.compare !== null ? `vs ${formatAlertValue(alert.unit, e.compare)}` : '',
-                  cols.volume && e.volume !== null ? `volume ${formatAlertValue('count', e.volume)}` : '',
+                  cols.compare && e.compare !== null ? 'vs ' + formatAlertValue(alert.unit, e.compare) : '',
+                  cols.volume && e.volume !== null ? 'volume ' + formatAlertValue('count', e.volume) : '',
                 ].filter(Boolean)
                 return (
                   <TableRow key={e.id}>
                     <TableCell className="whitespace-nowrap tabular-nums">{whenFormat.format(new Date(e.at))}</TableCell>
                     {cols.days && <TableCell className={WIDE + ' whitespace-nowrap tabular-nums'}>{days(e)}</TableCell>}
-                    <TableCell className="whitespace-normal tabular-nums">
+                    <TableCell className={FIGURE + ' whitespace-normal'}>
                       {formatAlertValue(alert.unit, e.value)}
                       {folded.length > 0 && (
                         <span data-folded className="block text-xs text-muted-foreground sm:hidden">
@@ -112,8 +135,8 @@ export default function AlertHistory({ projectId, alert }: { projectId: number; 
                         </span>
                       )}
                     </TableCell>
-                    {cols.compare && <TableCell className={WIDE + ' tabular-nums'}>{formatAlertValue(alert.unit, e.compare)}</TableCell>}
-                    {cols.volume && <TableCell className={WIDE + ' tabular-nums'}>{formatAlertValue('count', e.volume)}</TableCell>}
+                    {cols.compare && <TableCell className={WIDE + ' ' + FIGURE}>{formatAlertValue(alert.unit, e.compare)}</TableCell>}
+                    {cols.volume && <TableCell className={WIDE + ' ' + FIGURE}>{formatAlertValue('count', e.volume)}</TableCell>}
                     <TableCell className="whitespace-normal">
                       <span className={OUTCOME_COLOURS[e.outcome]}>{e.outcome === 'error' ? 'Error' : stateLabel(e.outcome)}</span>
                       {e.error && <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground">{e.error}</p>}
@@ -126,18 +149,11 @@ export default function AlertHistory({ projectId, alert }: { projectId: number; 
           {all && history.isFetchNextPageError && (
             <LoadError what="more of the checks" error={history.error!} onRetry={() => void history.fetchNextPage()} />
           )}
-          <div className="flex flex-wrap gap-2">
-            {more && (
-              <Button type="button" variant="outline" size="sm" aria-expanded={all} aria-controls={id + '-table'} onClick={() => setAll(!all)}>
-                {all ? 'Show fewer checks' : 'Show all checks'}
-              </Button>
-            )}
-            {all && history.hasNextPage && !history.isFetchNextPageError && (
-              <Button type="button" variant="outline" size="sm" disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>
-                Load more
-              </Button>
-            )}
-          </div>
+          {all && history.hasNextPage && !history.isFetchNextPageError && (
+            <Button type="button" variant="outline" size="sm" className="self-start" disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>
+              Load more
+            </Button>
+          )}
         </>
       )}
     </section>
