@@ -119,11 +119,12 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
     saving.current = true
     setNameRefusal('')
     setRefusal('')
-    const renaming = patch.name !== undefined
+    // A 409 is a taken name or an edit that landed first, and its message is no thing to match: only a save of the name alone is sure it means the name.
+    const renameOnly = patch.name !== undefined && Object.keys(patch).length === 1
     const saved = await actions.update(alert.id, patch, {
-      // A taken name (409 with a new name) is said under Name, back on the first screen; another refusal (an edit that landed first) under the screen.
+      // A refused rename alone is said under Name, focused; any other refusal (a definition with it included) under the screen, as the server says it.
       onRefusal: (err) => {
-        if (err instanceof ApiError && err.status === 409 && renaming) {
+        if (err instanceof ApiError && err.status === 409 && renameOnly) {
           setNameRefusal(err.message)
           setScreen('rule')
           setFocusName(true)
@@ -264,9 +265,10 @@ interface Props {
  * alone saves from the first screen (Save changes), and a broken alert's
  * name is all it edits (Save name). Save sends only what changed
  * (`patchOf`), toasts `Saved` and the events the project never sent, and
- * closes; a new definition asks for a check, which the page follows. A taken
- * name is said under Name; any other refusal under the screen, the edit
- * kept, and the alerts are read again. It does not close while the save
+ * closes; a new definition asks for a check, which the page follows. A 409
+ * to a change of the name alone is said under Name; any other refusal under
+ * the screen (a 409 may be a taken name or an edit that landed first), the
+ * edit kept, and the alerts are read again. It does not close while the save
  * runs. Full width on a phone, its body scrolling under a footer in view.
  */
 export default function EditAlertDialog({ open, onOpenChange, projectId, alert, actions }: Props) {

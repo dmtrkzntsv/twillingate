@@ -387,8 +387,9 @@ describe('EditAlertDialog', () => {
     await vi.waitFor(() => expect(f.getByLabelText('Window')).toHaveValue('7'))
   })
 
-  it('goes back to Name, focused, when the preview screen saves a taken name', async () => {
+  it('says a 409 to a new name with a new definition under the screen, as the server says it, the focus left alone', async () => {
     serveAlerts([alert({ id: 7 })])
+    // A 409 may be the name or an edit that landed first: with more than the name in the save, it is not said to be the name.
     vi.spyOn(endpoints, 'updateAlert').mockRejectedValue(new ApiError(409, 'a live alert is already named Paid'))
     const user = userEvent.setup()
     renderPage()
@@ -397,13 +398,13 @@ describe('EditAlertDialog', () => {
     await user.type(f.getByLabelText('Name'), 'Paid')
     await threshold(user, f, '40')
     await previewAndSave(user, f)
-    expect(await f.findByText('a live alert is already named Paid')).toBeInTheDocument()
-    expect(f.getByRole('heading', { name: 'Set the rule' })).toBeInTheDocument()
-    await vi.waitFor(() => expect(f.getByLabelText('Name')).toHaveFocus())
+    expect(await f.findByRole('alert')).toHaveTextContent('a live alert is already named Paid')
+    expect(f.getByRole('heading', { name: 'Historical preview' })).toBeInTheDocument()
+    expect(f.getByRole('button', { name: 'Save changes' })).toHaveFocus()
+    await user.click(f.getByRole('button', { name: 'Back' }))
+    expect(f.getByLabelText('Name')).not.toHaveAttribute('aria-invalid')
+    expect(f.getByLabelText('Name')).toHaveValue('Paid')
     expect(f.getByLabelText('Threshold')).toHaveValue('40')
-    // A new name clears the refusal.
-    await user.type(f.getByLabelText('Name'), ' 2')
-    expect(f.queryByText('a live alert is already named Paid')).toBeNull()
   })
 
   it('says a refusal of another kind (an edit that landed first) under the screen, not under Name', async () => {
