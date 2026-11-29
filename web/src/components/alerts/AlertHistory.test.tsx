@@ -46,7 +46,7 @@ describe('AlertHistory', () => {
     expect(screen.queryByRole('columnheader', { name: 'Days' })).toBeNull()
     await expand()
     const [first, second] = rows()
-    expect(within(first).getByText('2026-11-24 to 2026-11-24')).toBeInTheDocument()
+    expect(within(first).getByText('2026-11-24 to 2026-11-24', { selector: 'td' })).toBeInTheDocument()
     expect(within(first).getByText('1,240')).toBeInTheDocument()
     expect(within(first).getByText('1,500')).toBeInTheDocument()
     expect(within(first).getByText('2,000')).toBeInTheDocument()
@@ -182,6 +182,8 @@ describe('AlertHistory', () => {
     const folded = cells[2].querySelector('[data-folded]')
     expect(folded).toHaveTextContent('2026-11-24 to 2026-11-24 · vs 1,500 · volume 2,000')
     expect(folded).toHaveClass('sm:hidden')
+    // One fact a line on a phone.
+    expect([...folded!.children].map((c) => c.lastChild?.textContent)).toEqual(['2026-11-24 to 2026-11-24', 'vs 1,500', 'volume 2,000'])
   })
 
   it('reads the history again when the alert was checked again', async () => {

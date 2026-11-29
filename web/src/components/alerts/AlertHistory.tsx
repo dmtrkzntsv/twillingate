@@ -130,8 +130,14 @@ export default function AlertHistory({ projectId, alert }: { projectId: number; 
                     <TableCell className={FIGURE + ' whitespace-normal'}>
                       {formatAlertValue(alert.unit, e.value)}
                       {folded.length > 0 && (
+                        // One fact a line, so a narrow cell never breaks one in two; the separator is for screen readers.
                         <span data-folded className="block text-xs text-muted-foreground sm:hidden">
-                          {folded.join(' · ')}
+                          {folded.map((f, i) => (
+                            <span key={f} className="block">
+                              {i > 0 && <span className="sr-only"> · </span>}
+                              {f}
+                            </span>
+                          ))}
                         </span>
                       )}
                     </TableCell>
