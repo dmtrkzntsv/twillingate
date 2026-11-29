@@ -17,6 +17,7 @@ import {
   templateFieldErrors,
   type AlertDraft,
   type DraftEdits,
+  type PreviewBody,
 } from '@/lib/alert-draft'
 import { nameError as checkName } from '@/lib/alert-wizard'
 import { definitionKey, ruleSentence, warningsText } from '@/lib/alerts'
@@ -67,6 +68,8 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
   const saving = useRef(false)
   // Set once a save succeeded, before the dialog is told to close: it stays on the screen it saved from through its close animation.
   const closing = useRef(false)
+  // The preview body of the definition a save sends, from its start.
+  const sentBody = useRef<PreviewBody | null>(null)
   const mounted = useRef(false)
   useEffect(() => {
     mounted.current = true
@@ -102,7 +105,9 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
   const defChanged = !broken && definitionChanged(alert, draft)
   // The backtest of the definition a save would send; a changed definition saves only once it answered.
   const body = defChanged && !ruleInvalid ? previewBody(alert, draft) : null
-  const preview = useQuery({ ...alertDraftPreviewQuery(projectId, alert.id, body ?? { id: alert.id }), enabled: screen === 'preview' && body !== null })
+  // While its own save runs and the dialog closes, the saved alert (landing first) leaves nothing changed: the backtest shown stays the one saved.
+  const shownBody = body ?? (saving.current || closing.current ? sentBody.current : null)
+  const preview = useQuery({ ...alertDraftPreviewQuery(projectId, alert.id, shownBody ?? { id: alert.id }), enabled: screen === 'preview' && shownBody !== null })
   const previewed = !defChanged || (body !== null && preview.data !== undefined)
   // The saved alert moved under the draft until its definition is the draft's: nothing left to preview. Not
   // for this editor's own save, whose answer lands in the list before it resolves and the dialog closes.
@@ -117,6 +122,7 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
   const save = async () => {
     if (!changed || invalid || !previewed || saving.current) return
     saving.current = true
+    sentBody.current = body
     setNameRefusal('')
     setRefusal('')
     // A 409 is a taken name or an edit that landed first, and its message is no thing to match: only a save of the name alone is sure it means the name.

@@ -286,6 +286,7 @@ describe('EditAlertDialog', () => {
     const a = alert({ id: 7 })
     const { lists } = serveAlerts([a])
     serveUpdates(a, lists)
+    vi.mocked(endpoints.previewAlert).mockResolvedValue({ days: [day('breached')], gaps: [], fired: 1 })
     const onOpenChange = vi.fn()
     // Held open, as the dialog is through its close animation: the page's list holds the saved alert by then.
     function Held() {
@@ -300,6 +301,7 @@ describe('EditAlertDialog', () => {
     await previewAndSave(user, f)
     await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
     expect(f.getByRole('heading', { name: 'Historical preview' })).toBeInTheDocument()
+    expect(f.getByText('Breached on 1 of 1 days')).toBeInTheDocument()
     expect(f.queryByRole('button', { name: 'Preview changes' })).toBeNull()
   })
 
