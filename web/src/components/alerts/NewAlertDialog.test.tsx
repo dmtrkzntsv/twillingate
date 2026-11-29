@@ -106,7 +106,11 @@ describe('NewAlertDialog', () => {
     expect(d.getByLabelText('Threshold')).toHaveAttribute('placeholder', '10')
     expect(d.getByText('Checked daily using complete UTC days through yesterday.')).toBeInTheDocument()
     expect(d.getByRole('button', { name: 'More options' })).toHaveAttribute('aria-expanded', 'false')
-    expect(d.getByRole('button', { name: 'Preview alert' })).toBeDisabled()
+    // On, with nothing said yet of what the rule lacks.
+    expect(d.getByRole('button', { name: 'Preview alert' })).toBeEnabled()
+    expect(d.queryByText(/to preview\.$/)).toBeNull()
+    expect(d.getByLabelText('Event')).not.toHaveAttribute('aria-invalid')
+    expect(d.getByLabelText('Threshold')).not.toHaveAttribute('aria-invalid')
     expect(d.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
   })
 
@@ -128,9 +132,7 @@ describe('NewAlertDialog', () => {
     const preview = d.getByRole('button', { name: 'Preview alert' })
     await d.findByRole('option', { name: 'signup' })
     await user.selectOptions(d.getByLabelText('Event'), 'signup')
-    expect(preview).toBeDisabled()
     await user.type(d.getByLabelText('Threshold'), '5')
-    expect(preview).toBeEnabled()
     expect(endpoints.previewAlert).not.toHaveBeenCalled()
     await user.click(preview)
 
@@ -223,43 +225,95 @@ describe('NewAlertDialog', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('says what the rule lacks only once an input is changed or left', async () => {
+  it('says nothing of the empty inputs after a Watch change, though they are visited and left', async () => {
     const user = userEvent.setup()
     renderList()
     const d = await open(user)
     await user.selectOptions(d.getByLabelText('Watch'), 'conversion')
     await d.findAllByRole('option', { name: 'signup' })
-    expect(d.getByRole('button', { name: 'Preview alert' })).toBeDisabled()
-    expect(d.queryByText('Pick an event', { selector: 'p' })).toBeNull()
-    expect(d.queryByText('Enter a number')).toBeNull()
-    expect(d.getByLabelText('Threshold')).not.toHaveAttribute('aria-invalid')
+    // Tab through the sentence as a keyboard user would, to More options.
+    d.getByLabelText('Watch').focus()
+    for (let i = 0; i < 5; i++) await user.tab()
+    expect(d.getByRole('button', { name: 'More options' })).toHaveFocus()
+    expect(screen.getByRole('dialog', { name: 'New alert' }).querySelector('[aria-invalid="true"]')).toBeNull()
+    expect(d.queryByText(/to preview\.$/)).toBeNull()
+    expect(d.getByRole('button', { name: 'Preview alert' })).toBeEnabled()
+  })
 
-    // Left without a choice: its line shows, tied to it; the others still wait.
-    await user.click(d.getByLabelText('From event'))
-    await user.tab()
-    const from = d.getByLabelText('From event')
-    expect(from).toHaveAttribute('aria-invalid', 'true')
-    const line = d.getByText('Pick an event', { selector: 'p' })
-    expect(from.getAttribute('aria-describedby')).toBe(line.id)
-    expect(d.getByLabelText('To event')).not.toHaveAttribute('aria-invalid')
-    expect(d.queryByText('Enter a number')).toBeNull()
+  it('says what the rule lacks in one line only once Preview alert is clicked, sending nothing, and clears it as it is filled', async () => {
+    const user = userEvent.setup()
+    renderList()
+    const d = await open(user)
+    await user.selectOptions(d.getByLabelText('Watch'), 'conversion')
+    await d.findAllByRole('option', { name: 'signup' })
+    await user.click(d.getByRole('button', { name: 'Preview alert' }))
 
-    // Changed, then emptied: a typed threshold cleared says what it needs (and To event, which the tab left, now says its line too).
-    await user.type(d.getByLabelText('Threshold'), '5')
-    await user.clear(d.getByLabelText('Threshold'))
-    expect(d.getByText('Enter a number')).toBeInTheDocument()
-    expect(d.getAllByText('Pick an event', { selector: 'p' })).toHaveLength(2)
-    await user.selectOptions(d.getByLabelText('To event'), 'paid')
-    expect(d.getAllByText('Pick an event', { selector: 'p' })).toHaveLength(1)
-
-    // Enter submits nothing while Preview alert is off, and shows no more lines.
-    await user.type(d.getByLabelText('Threshold'), '{Enter}')
-    expect(d.getAllByText('Pick an event', { selector: 'p' })).toHaveLength(1)
+    expect(endpoints.previewAlert).not.toHaveBeenCalled()
     expect(d.getByRole('heading', { name: 'Set the rule' })).toBeInTheDocument()
+    const line = d.getByText('Pick both events and a threshold to preview.')
+    expect(d.getAllByText(/to preview\.$/)).toHaveLength(1)
+    const [from, to, value] = [d.getByLabelText('From event'), d.getByLabelText('To event'), d.getByLabelText('Threshold')]
+    for (const c of [from, to, value]) {
+      expect(c).toHaveAttribute('aria-invalid', 'true')
+      expect(c).toHaveAttribute('aria-describedby', line.id)
+    }
+    // The first input missing takes the focus.
+    expect(from).toHaveFocus()
 
-    // Another template starts clean.
+    await user.selectOptions(from, 'signup')
+    expect(from).not.toHaveAttribute('aria-invalid')
+    expect(d.getByText('Pick an event and a threshold to preview.')).toBeInTheDocument()
+    await user.selectOptions(to, 'paid')
+    expect(d.getByText('Enter a threshold to preview.')).toBeInTheDocument()
+    await user.type(value, '20')
+    expect(value).not.toHaveAttribute('aria-invalid')
+    expect(d.queryByText(/to preview\.$/)).toBeNull()
+
+    // Enter previews it, as the button does.
+    await user.type(value, '{Enter}')
+    expect(await d.findByRole('heading', { name: 'Historical preview' })).toHaveFocus()
+    expect(endpoints.previewAlert).toHaveBeenCalledTimes(1)
+  })
+
+  it('focuses the first input missing on each click, and starts another template clean', async () => {
+    const user = userEvent.setup()
+    renderList()
+    const d = await open(user)
+    await d.findByRole('option', { name: 'signup' })
+    await user.selectOptions(d.getByLabelText('Event'), 'signup')
+    await user.click(d.getByRole('button', { name: 'Preview alert' }))
+    expect(d.getByText('Enter a threshold to preview.')).toBeInTheDocument()
+    expect(d.getByLabelText('Threshold')).toHaveFocus()
+    await user.click(d.getByRole('button', { name: 'Preview alert' }))
+    expect(d.getByLabelText('Threshold')).toHaveFocus()
+
     await user.selectOptions(d.getByLabelText('Watch'), 'no_events')
-    expect(d.queryByText('Pick an event', { selector: 'p' })).toBeNull()
+    expect(d.queryByText(/to preview\.$/)).toBeNull()
+    await user.click(d.getByRole('button', { name: 'Preview alert' }))
+    expect(d.getByText('Pick an event to preview.')).toBeInTheDocument()
+    expect(d.getByLabelText('Event')).toHaveFocus()
+    await user.clear(d.getByLabelText('Hours without an event'))
+    expect(d.getByText('Pick an event and the hours to preview.')).toBeInTheDocument()
+  })
+
+  it('says a typed value that is no number once it is left, in one line, until it is one', async () => {
+    const user = userEvent.setup()
+    renderList()
+    const d = await open(user)
+    const value = d.getByLabelText('Threshold')
+    await user.type(value, 'abc')
+    expect(d.queryByText('Enter the threshold as a number.')).toBeNull()
+    expect(value).not.toHaveAttribute('aria-invalid')
+    await user.tab()
+    const line = d.getByText('Enter the threshold as a number.')
+    expect(value).toHaveAttribute('aria-invalid', 'true')
+    expect(value).toHaveAttribute('aria-describedby', line.id)
+    // The event, left empty, still says nothing.
+    expect(d.getByLabelText('Event')).not.toHaveAttribute('aria-invalid')
+    await user.clear(value)
+    await user.type(value, '5')
+    expect(d.queryByText('Enter the threshold as a number.')).toBeNull()
+    expect(value).not.toHaveAttribute('aria-invalid')
   })
 
   it('previews the new definition after Back, a change and Preview alert, reusing an unchanged one', async () => {
@@ -506,17 +560,45 @@ describe('NewAlertDialog', () => {
     })
   })
 
-  it('keeps More options open while a field in it is wrong', async () => {
+  it('says a wrong window under it once it is left, and keeps More options open while it is wrong', async () => {
     const user = userEvent.setup()
     renderList()
     const d = await open(user)
     await user.click(d.getByRole('button', { name: 'More options' }))
     await user.clear(d.getByLabelText('Window'))
     await user.type(d.getByLabelText('Window'), '31')
-    expect(d.getByText('Enter whole days from 1 to 30')).toBeInTheDocument()
+    expect(d.queryByText('Enter a whole number of days from 1 to 30.')).toBeNull()
+    // Leaving it for the toggle says why, and the close is ignored.
     await user.click(d.getByRole('button', { name: 'More options' }))
+    expect(d.getByText('Enter a whole number of days from 1 to 30.')).toBeInTheDocument()
     expect(d.getByRole('button', { name: 'More options' })).toHaveAttribute('aria-expanded', 'true')
     expect(d.getByLabelText('Window')).toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('opens More options when Preview alert finds an error inside, saying it under its field and focusing it', async () => {
+    const user = userEvent.setup()
+    renderList()
+    const d = await open(user)
+    await d.findByRole('option', { name: 'signup' })
+    await user.selectOptions(d.getByLabelText('Event'), 'signup')
+    await user.type(d.getByLabelText('Threshold'), '5')
+    const toggle = d.getByRole('button', { name: 'More options' })
+    await user.click(toggle)
+    // Emptied and left, which says nothing yet, so More options closes.
+    await user.clear(d.getByLabelText('Window'))
+    await user.tab()
+    expect(d.getByLabelText('Window')).not.toHaveAttribute('aria-invalid')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(d.getByRole('button', { name: 'Preview alert' }))
+    expect(endpoints.previewAlert).not.toHaveBeenCalled()
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const window = d.getByLabelText('Window')
+    expect(window).toHaveFocus()
+    expect(document.getElementById(window.getAttribute('aria-describedby')!)).toHaveTextContent('Enter a whole number of days from 1 to 30.')
+    // Nothing under the sentence: its inputs are fine.
+    expect(d.queryByText(/to preview\.$/)).toBeNull()
   })
 
   it('asks no_events for hours and an event alone, with no condition, window or More options', async () => {

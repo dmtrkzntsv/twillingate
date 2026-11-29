@@ -115,7 +115,7 @@ interface Props {
   /** The alert the rule is of: a saved one, or the wizard's blank with the draft's fields (`wizardAlert`). */
   alert: Alert
   draft: AlertDraft
-  /** The errors to show, by draft key (`value`, `windowDays`, …) or template field key (`event`, …); `name` and `fields` are not this component's. */
+  /** The errors to show, by draft key (`value`, `windowDays`, …) or template field key (`event`, …), as `shownIssues` gives them: the sentence's empty inputs all reading one line. */
   errors: Partial<Record<string, string>>
   /** Inputs as typed; a template's fields only the keys changed. */
   onChange: (patch: DraftEdits) => void
@@ -141,9 +141,12 @@ interface Props {
  * offer the names the project sent in the last 30 days, `$page_view` first
  * and the field's own value kept even when the list lacks it; a page path
  * narrows event_count and no_events only while the event is `$page_view`
- * (cleared when it changes away), and either conversion step always. Errors
- * of the sentence's controls show under it; More options stays open while
- * one of its fields has one. Each control's `name` is its draft or field key.
+ * (cleared when it changes away), and either conversion step always. The
+ * sentence's errors read as one line under it, the first control's in the
+ * sentence (every empty one sharing a line that names them all), each control
+ * with one outlined and those the line describes pointing at it; More
+ * options' read under their field, and it stays open while one has one.
+ * Each control's `name` is its draft or field key.
  */
 export default function RuleBuilder({ projectId, alert, draft, errors, onChange, watch }: Props) {
   const id = useId()
@@ -156,26 +159,28 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
   const setField = (changed: Record<string, string>) => onChange({ fields: changed })
   const [userOpen, setUserOpen] = useState(false)
 
-  /** The errors under the sentence, in its order, each with the control it describes. */
-  const lines: [string, string][] = []
-  const shownError = (key: string) => {
+  // The one line under the sentence: the error of its first control that has one, controls built in the sentence's order.
+  const lineId = fid('rule-error')
+  let line: string | undefined
+  /** A sentence control's error attributes: invalid while it has an error, described by the line when the line says it. */
+  const sentenceError = (key: string) => {
     const e = errors[key]
-    if (e) lines.push([fid(key), e])
-    return e
+    if (!e) return {}
+    line ??= e
+    return e === line ? { 'aria-invalid': true, 'aria-describedby': lineId } : { 'aria-invalid': true }
   }
 
   const eventSelect = (f: EventField) => {
     const value = fields[f.key] ?? ''
     const choices = [PAGE_VIEW, ...listed]
     if (value !== '' && !choices.includes(value)) choices.push(value)
-    const error = shownError(f.key)
     return (
       <NativeSelect
         key={f.key}
         id={fid(f.key)}
         name={f.key}
         aria-label={f.label}
-        {...errorProps(fid(f.key), error)}
+        {...sentenceError(f.key)}
         className="max-w-full"
         value={value}
         onChange={(e) => {
@@ -193,23 +198,21 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
     )
   }
 
-  const numberInput = (key: 'value' | 'percent' | 'hours', label: string, opts: { placeholder?: string; numeric?: boolean } = {}) => {
-    const error = shownError(key)
-    return (
-      <Input
-        id={fid(key)}
-        name={key}
-        aria-label={label}
-        inputMode={opts.numeric ? 'numeric' : 'decimal'}
-        placeholder={opts.placeholder}
-        autoComplete="off"
-        className="w-16 px-2.5"
-        value={draft[key]}
-        onChange={(e) => onChange({ [key]: e.target.value })}
-        {...errorProps(fid(key), error)}
-      />
-    )
-  }
+  const numberInput = (key: 'value' | 'percent' | 'hours', label: string, opts: { placeholder?: string; numeric?: boolean } = {}) => (
+    <Input
+      id={fid(key)}
+      name={key}
+      aria-label={label}
+      inputMode={opts.numeric ? 'numeric' : 'decimal'}
+      placeholder={opts.placeholder}
+      autoComplete="off"
+      // A placeholder is an example, lighter than a value would be.
+      className="w-16 px-2.5 placeholder:text-muted-foreground/60"
+      value={draft[key]}
+      onChange={(e) => onChange({ [key]: e.target.value })}
+      {...sentenceError(key)}
+    />
+  )
 
   const people = template ? PEOPLE_FIELDS[template] : undefined
   const who = people ? fields[people.key] || (TEMPLATE_DEFAULTS[template!]?.[people.key] ?? '') : ''
@@ -269,7 +272,7 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
 
   let sentence: ReactNode
   if (silence) {
-    // Built first, so its error line comes first, as the control does.
+    // Built first, so its error is the line's first, as the control is.
     const hours = numberInput('hours', 'Hours without an event', { numeric: true })
     const what =
       template === 'no_events' ? (
@@ -404,7 +407,7 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
     const v = Number(draft.minVolume)
     if (draft.minVolume.trim() !== '' && v > 0) summary.push(`minimum ${draft.minVolume.trim()}`)
   }
-  // An error inside keeps it open: Preview would be off with nothing saying why. A close asked meanwhile is ignored (it would collapse the panel under the input being fixed).
+  // An error inside opens it and keeps it open, so a preview asked for shows what stops it. A close asked meanwhile is ignored (it would collapse the panel under the input being fixed).
   const held = Boolean(errors.windowDays || errors.minVolume)
   const open = userOpen || held
 
@@ -437,11 +440,11 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
         >
           {sentence}
         </div>
-        {lines.map(([cid, text]) => (
-          <p key={cid} id={`${cid}-error`} className="text-sm [overflow-wrap:anywhere] text-destructive">
-            {text}
+        {line && (
+          <p id={lineId} className="text-sm [overflow-wrap:anywhere] text-destructive">
+            {line}
           </p>
-        ))}
+        )}
         <p className="text-sm text-muted-foreground">
           {silence ? 'Checked hourly using the time events reach the server.' : 'Checked daily using complete UTC days through yesterday.'}
         </p>

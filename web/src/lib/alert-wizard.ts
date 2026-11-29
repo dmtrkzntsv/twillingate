@@ -2,7 +2,7 @@
 // starts from, the name suggested for it and what a create sends
 // (docs/twillingate.md, Alerts: create_alert). Pure, so they are tested apart
 // from the dialog; the draft's own rules are alert-draft's.
-import { conditionOf, draftErrors, draftOf, previewBody, type AlertDraft, type DraftErrors } from './alert-draft'
+import { conditionOf, draftOf, previewBody, type AlertDraft } from './alert-draft'
 import { describeCondition, describeSource } from './alerts'
 import type { Alert, AlertCondition, AlertSource } from './api'
 
@@ -113,10 +113,4 @@ export function createBody(
   draft: AlertDraft,
 ): AlertSource & { name: string; condition: AlertCondition; window_days?: number; min_volume?: number } {
   return { name: draft.name.trim(), ...previewBody(blank, draft) }
-}
-
-/** What is wrong with the rule, by input: the draft's errors but the name's (the preview screen's); `fields` says a required event is missing. */
-export function ruleErrors(blank: Alert, draft: AlertDraft): DraftErrors {
-  const { name: _name, ...errs } = draftErrors(blank, draft)
-  return errs
 }

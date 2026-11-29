@@ -6,8 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useAlertActions, type AlertActions } from '@/hooks/use-alert-actions'
-import { conditionOf, previewBody, templateFieldErrors, type AlertDraft, type DraftEdits } from '@/lib/alert-draft'
-import { blankAlert, blankDraft, createBody, nameError as checkName, ruleErrors, suggestName, wizardAlert } from '@/lib/alert-wizard'
+import { conditionOf, draftIssues, previewBody, shownIssues, type AlertDraft, type DraftEdits } from '@/lib/alert-draft'
+import { blankAlert, blankDraft, createBody, nameError as checkName, suggestName, wizardAlert } from '@/lib/alert-wizard'
 import { definitionKey, warningsText } from '@/lib/alerts'
 import { ApiError, errorMessage, type Alert } from '@/lib/api'
 import { alertPath, rangeParams } from '@/lib/project-tabs'
@@ -23,8 +23,9 @@ const SCREEN_TITLES = { rule: 'Set the rule', preview: 'Historical preview' } as
 /**
  * The wizard, mounted only while the dialog is open, so closing it discards
  * what was entered. Two screens: **Set the rule** (Watch, which starts each
- * template from its blank, and the rule builder; Preview alert waits for a
- * rule with no errors) and **Historical preview** (the backtest of exactly
+ * template from its blank, and the rule builder; Preview alert with
+ * something missing or wrong sends nothing, says what in one line and
+ * focuses the first such input) and **Historical preview** (the backtest of exactly
  * that rule, and its name). The name is the suggestion, following the rule,
  * until the user types one in **Edit name**; Back keeps it and every value.
  * Create alert waits for the preview of the current definition to have
@@ -44,9 +45,12 @@ function Wizard({ projectId, actions, onClose }: { projectId: number; actions: A
   const [editingName, setEditingName] = useState(false)
   const [nameRefusal, setNameRefusal] = useState('')
   const [refusal, setRefusal] = useState('')
-  // The rule's inputs the user changed or left, by draft key or template field key (each input's `name`): only their errors show, so a template opens with none.
-  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set())
+  // The Preview alert clicks that found the rule incomplete since it was last fine (0: none, so an empty input says nothing); each moves the focus to the first input it marked.
+  const [tries, setTries] = useState(0)
+  // The rule's inputs the user left, by each input's `name`: a value the server would refuse says why once its input is left.
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set())
   const heading = useRef<HTMLHeadingElement>(null)
+  const ruleForm = useRef<HTMLFormElement>(null)
   // Set from the first click of Create alert until its answer, so a double click sends one create.
   const creating = useRef(false)
   // False once this wizard is gone (the dialog closed), so a create answered after that neither closes nor navigates.
@@ -66,8 +70,8 @@ function Wizard({ projectId, actions, onClose }: { projectId: number; actions: A
     heading.current?.focus()
   }, [screen])
 
-  const errors = ruleErrors(blank, draft)
-  const ready = Object.keys(errors).length === 0
+  const issues = draftIssues(blank, draft)
+  const ready = Object.keys(issues).length === 0
   // The backtest of the rule as a create would send it, run on the preview screen and cached by definition for five minutes.
   const body = previewBody(blank, draft)
   const preview = useQuery({ ...newAlertPreviewQuery(projectId, body), enabled: screen === 'preview' && ready })
@@ -84,25 +88,30 @@ function Wizard({ projectId, actions, onClose }: { projectId: number; actions: A
     const b = blankAlert(projectId, template)
     setBlank(b)
     setDraft(blankDraft(b))
-    setTouched(new Set())
+    setTries(0)
+    setLeft(new Set())
     setNameRefusal('')
   }
 
-  const touch = (keys: string[]) => setTouched((t) => (keys.every((k) => t.has(k)) ? t : new Set([...t, ...keys])))
-
   const edit = (patch: DraftEdits) => {
-    touch([...Object.keys(patch).filter((k) => k !== 'fields'), ...Object.keys(patch.fields ?? {})])
     setDraft((d) => ({ ...d, ...patch, fields: { ...d.fields, ...patch.fields } }))
   }
 
-  /** The errors of the inputs the user has touched. Preview alert stays off while there are any, and a form whose submit is disabled takes no Enter, so there is no try to show the rest on. */
-  const shown = Object.fromEntries(
-    Object.entries({ ...errors, ...(blank.template ? templateFieldErrors(blank.template, draft.fields) : {}) }).filter(([k]) => touched.has(k))
-  )
+  const shown = shownIssues(issues, tries > 0, left)
+
+  // A try that found something: the first input it marked takes the focus, once More options opened for one inside.
+  useEffect(() => {
+    if (tries > 0) ruleForm.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+  }, [tries])
 
   const toPreview = (e: FormEvent) => {
     e.preventDefault()
-    if (!ready) return
+    if (!ready) {
+      setTries((n) => n + 1)
+      return
+    }
+    // Back finds the rule as fine as it left: an input emptied then says nothing until the next Preview alert.
+    setTries(0)
     setScreen('preview')
   }
 
@@ -156,11 +165,12 @@ function Wizard({ projectId, actions, onClose }: { projectId: number; actions: A
       <div data-dialog-body className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-5 sm:px-6">
         {screen === 'rule' ? (
           <form
+            ref={ruleForm}
             id={`${id}-rule`}
             onSubmit={toPreview}
             onBlur={(e: FocusEvent<HTMLFormElement>) => {
               const key = e.target.getAttribute('name')
-              if (key) touch([key])
+              if (key && !left.has(key)) setLeft(new Set([...left, key]))
             }}
             className="min-w-0"
           >
@@ -223,7 +233,7 @@ function Wizard({ projectId, actions, onClose }: { projectId: number; actions: A
                 Cancel
               </Button>
             </DialogClose>
-            <Button type="submit" form={`${id}-rule`} disabled={!ready}>
+            <Button type="submit" form={`${id}-rule`}>
               Preview alert
             </Button>
           </>

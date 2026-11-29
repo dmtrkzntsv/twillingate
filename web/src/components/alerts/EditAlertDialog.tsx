@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FocusEvent, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -9,12 +9,12 @@ import {
   addEdits,
   conditionOf,
   definitionChanged,
-  draftErrors,
+  draftIssues,
   draftWith,
   patchOf,
   previewBody,
   savedAsPreviewed,
-  templateFieldErrors,
+  shownIssues,
   type AlertDraft,
   type DraftEdits,
   type PreviewBody,
@@ -51,7 +51,9 @@ interface EditorProps {
  * of an untouched input shows it, and a save never sends the old value
  * back. Two screens, as the New alert wizard's: **Set the rule** (Name,
  * then the rule builder, its source fixed) and **Historical preview** (the
- * backtest of exactly the definition a save would send, and the name).
+ * backtest of exactly the definition a save would send, and the name). Its
+ * button with something missing or wrong sends nothing: it says what, as
+ * the wizard does, and focuses the first such input.
  */
 function Editor({ projectId, alert, actions, onClose }: EditorProps) {
   const id = useId()
@@ -62,8 +64,13 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
   const [refusal, setRefusal] = useState('')
   // Set by a refusal of the name, so the Name input takes focus once the fieldset lets it.
   const [focusName, setFocusName] = useState(false)
+  // The clicks of the rule screen's button that found something missing or wrong since it was last fine (0: none, so an empty input says nothing); each moves the focus to the first input it marked.
+  const [tries, setTries] = useState(0)
+  // The inputs the user left, by each input's `name`: a value the server would refuse says why once its input is left.
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set())
   const heading = useRef<HTMLHeadingElement>(null)
   const nameInput = useRef<HTMLInputElement>(null)
+  const ruleForm = useRef<HTMLFormElement>(null)
   // Set from the first submit of a save until its answer, so a double click sends one update.
   const saving = useRef(false)
   // Set once a save succeeded, before the dialog is told to close: it stays on the screen it saved from through its close animation.
@@ -91,15 +98,21 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
     setFocusName(false)
     nameInput.current?.focus()
   }, [focusName, actions.pending])
+  useEffect(() => {
+    if (tries > 0) ruleForm.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+  }, [tries])
 
   const draft = draftWith(alert, edits)
   const broken = alert.kind === ''
-  const { name: _name, ...ruleErrs } = draftErrors(alert, draft)
-  const ruleInvalid = Object.keys(ruleErrs).length > 0
-  // Empty or longer than the server takes; else the server's refusal of it.
+  const issues = draftIssues(alert, draft)
+  const ruleInvalid = Object.keys(issues).length > 0
+  // Empty or longer than the server takes.
   const nameInvalid = checkName(draft.name)
-  const nameError = nameInvalid ?? (nameRefusal || undefined)
   const invalid = ruleInvalid || nameInvalid !== undefined
+  const nameIssue = nameInvalid && { name: { kind: draft.name.trim() === '' ? ('missing' as const) : ('invalid' as const), message: nameInvalid } }
+  const shown = shownIssues({ ...issues, ...nameIssue }, tries > 0, left)
+  // The server's refusal of the name, else what is wrong with it, once shown.
+  const nameError = nameRefusal || shown.name
   const patch = patchOf(alert, draft)
   const changed = Object.keys(patch).length > 0
   const defChanged = !broken && definitionChanged(alert, draft)
@@ -150,7 +163,13 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
 
   const submitRule = (e: FormEvent) => {
     e.preventDefault()
-    if (!changed || invalid) return
+    if (!changed) return
+    if (invalid) {
+      setTries((n) => n + 1)
+      return
+    }
+    // Back finds the rule as fine as it left: an input emptied then says nothing until the next try.
+    setTries(0)
     if (defChanged) setScreen('preview')
     else void save()
   }
@@ -184,13 +203,24 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
       {/* The one scrolling part: a phone check measures it (data-dialog-body), since the dialog itself clips. */}
       <div data-dialog-body className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-5 sm:px-6">
         {screen === 'rule' ? (
-          <form id={`${id}-rule`} aria-label="Alert settings" onSubmit={submitRule} className="flex min-w-0 flex-col gap-5">
+          <form
+            ref={ruleForm}
+            id={`${id}-rule`}
+            aria-label="Alert settings"
+            onSubmit={submitRule}
+            onBlur={(e: FocusEvent<HTMLFormElement>) => {
+              const key = e.target.getAttribute('name')
+              if (key && !left.has(key)) setLeft(new Set([...left, key]))
+            }}
+            className="flex min-w-0 flex-col gap-5"
+          >
             {/* Held while a save is on its way: what was typed meanwhile would not be sent. */}
             <fieldset disabled={actions.pending} className="contents">
               <Field id={`${id}-name`} label="Name" error={nameError}>
                 <Input
                   ref={nameInput}
                   id={`${id}-name`}
+                  name="name"
                   value={draft.name}
                   autoComplete="off"
                   onChange={(e) => edit({ name: e.target.value })}
@@ -205,7 +235,7 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
                     projectId={projectId}
                     alert={alert}
                     draft={draft}
-                    errors={{ ...ruleErrs, ...(alert.template ? templateFieldErrors(alert.template, draft.fields) : {}) }}
+                    errors={shown}
                     onChange={edit}
                   />
                   {showsQuery(alert) && <ViewQuery alert={alert} />}
@@ -235,7 +265,7 @@ function Editor({ projectId, alert, actions, onClose }: EditorProps) {
                 Cancel
               </Button>
             </DialogClose>
-            <Button type="submit" form={`${id}-rule`} disabled={!changed || invalid || actions.pending}>
+            <Button type="submit" form={`${id}-rule`} disabled={!changed || actions.pending}>
               {/* What it will do next: a broken alert saves its name; a change of the name alone saves; anything else (nothing changed yet included) goes to the preview. */}
               {broken ? 'Save name' : changed && !defChanged ? 'Save changes' : 'Preview changes'}
             </Button>

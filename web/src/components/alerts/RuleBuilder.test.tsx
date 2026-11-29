@@ -144,14 +144,43 @@ describe('RuleBuilder', () => {
     ])
   })
 
-  it('says each error under the sentence, tied to its control', () => {
-    show(conversion({ from_event: 'signup' }), { value: '' }, { to_event: 'Pick an event', value: 'Enter a number' })
+  it('says the empty inputs in one line under the sentence, each outlined and described by it', () => {
+    const line = 'Pick an event and a threshold to preview.'
+    show(conversion({ from_event: 'signup' }), { value: '' }, { to_event: line, value: line })
     const to = screen.getByLabelText('To event')
     const value = screen.getByLabelText('Threshold')
     expect(to).toHaveAttribute('aria-invalid', 'true')
-    expect(document.getElementById(to.getAttribute('aria-describedby')!)).toHaveTextContent('Pick an event')
-    expect(document.getElementById(value.getAttribute('aria-describedby')!)).toHaveTextContent('Enter a number')
+    expect(value).toHaveAttribute('aria-invalid', 'true')
+    const shown = screen.getByText(line)
+    expect(to).toHaveAttribute('aria-describedby', shown.id)
+    expect(value).toHaveAttribute('aria-describedby', shown.id)
     expect(screen.getByLabelText('From event')).not.toHaveAttribute('aria-invalid')
+    expect(screen.getAllByText(/to preview\.$/)).toHaveLength(1)
+  })
+
+  it("says only the first control's error when several have their own, outlining them all", () => {
+    show(conversion({ from_event: 'signup' }), { value: 'abc' }, { to_event: 'Pick an event to preview.', value: 'Enter the threshold as a number.' })
+    expect(screen.getByText('Pick an event to preview.')).toBeInTheDocument()
+    expect(screen.queryByText('Enter the threshold as a number.')).toBeNull()
+    const value = screen.getByLabelText('Threshold')
+    expect(value).toHaveAttribute('aria-invalid', 'true')
+    expect(value).not.toHaveAttribute('aria-describedby')
+  })
+
+  it("says a More options field's error under it, not under the sentence", () => {
+    show(alert(), { windowDays: '31' }, { windowDays: 'Enter a whole number of days from 1 to 30.' })
+    const window = screen.getByLabelText('Window')
+    expect(window).toHaveAttribute('aria-invalid', 'true')
+    expect(document.getElementById(window.getAttribute('aria-describedby')!)).toHaveTextContent('Enter a whole number of days from 1 to 30.')
+    expect(screen.getByRole('group', { name: 'Rule' }).parentElement!.querySelector('.text-destructive')).toBeNull()
+  })
+
+  it('shows the threshold placeholder as a muted hint, not outlined while empty and unmarked', () => {
+    show(conversion({ from_event: 'signup', to_event: 'paid' }), { value: '' })
+    const value = screen.getByLabelText('Threshold')
+    expect(value).toHaveAttribute('placeholder', '20')
+    expect(value).toHaveClass('placeholder:text-muted-foreground/60')
+    expect(value).not.toHaveAttribute('aria-invalid')
   })
 
   it('lists the active restrictions beside the closed More options', async () => {

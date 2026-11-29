@@ -102,6 +102,11 @@ test('an alert is created through the New alert wizard', async ({ page, request 
     const dialog = page.getByRole('dialog', { name: 'New alert' })
     await expect(dialog.getByRole('heading', { name: 'Set the rule' })).toBeVisible()
 
+    // Nothing filled: Preview alert stays on the rule and says what is missing, in one line.
+    await dialog.getByRole('button', { name: 'Preview alert' }).click()
+    await expect(dialog.getByText('Pick an event and a threshold to preview.')).toBeVisible()
+    await expect(dialog.getByLabel('Event', { exact: true })).toBeFocused()
+
     // Watch starts on Event count. The project has no events yet: `$page_view` is always offered first.
     await dialog.getByLabel('Event', { exact: true }).selectOption('$page_view')
     await dialog.getByLabel('Threshold', { exact: true }).fill('0.5')

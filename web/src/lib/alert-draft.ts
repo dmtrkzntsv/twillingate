@@ -19,7 +19,11 @@ export type AlertDraft = {
   fields: Record<string, string>
 }
 
-export type DraftErrors = Partial<Record<keyof AlertDraft, string>>
+/** What is wrong with one input of the rule: empty where the rule needs a value (`missing`), or holding one the server would refuse (`invalid`), with the line that says it. */
+export type DraftIssue = { kind: 'missing' | 'invalid'; message: string }
+
+/** The rule's issues, by draft key (`value`, `windowDays`, …) or template field key (`event`, `from_event`, …): what keeps a preview or a save from being sent. */
+export type DraftIssues = Partial<Record<string, DraftIssue>>
 
 /** The event fields of each template that are required; unique_people's is optional. */
 const REQUIRED_EVENTS: Record<NonNullable<Alert['template']>, string[]> = {
@@ -29,9 +33,41 @@ const REQUIRED_EVENTS: Record<NonNullable<Alert['template']>, string[]> = {
   no_events: ['event'],
 }
 
-/** The required event fields of a template that are empty, by field key, each with the line shown under it. */
-export function templateFieldErrors(template: Template, fields: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(REQUIRED_EVENTS[template].filter((k) => !fields[k]).map((k) => [k, 'Pick an event']))
+/** The sentence's numbers, as a line naming what is missing says each. */
+const SENTENCE_NUMBERS: Record<string, string> = { value: 'a threshold', percent: 'a percent', hours: 'the hours' }
+
+const EVENT_KEYS = new Set(Object.values(REQUIRED_EVENTS).flat())
+
+/** Whether an input is one of the rule's sentence (an event or its number), whose issues read as one line under it, rather than one of More options, whose issues read under their field. */
+export function inSentence(key: string): boolean {
+  return EVENT_KEYS.has(key) || key in SENTENCE_NUMBERS
+}
+
+/** The one line naming the sentence's empty inputs: `Pick both events and a threshold to preview.`, `Pick an event to preview.`, `Enter the hours to preview.` */
+export function missingLine(keys: string[]): string {
+  const events = keys.filter((k) => EVENT_KEYS.has(k)).length
+  const number = keys.map((k) => SENTENCE_NUMBERS[k]).find(Boolean)
+  const picked = events === 0 ? '' : events === 1 ? 'an event' : 'both events'
+  if (picked && number) return `Pick ${picked} and ${number} to preview.`
+  if (picked) return `Pick ${picked} to preview.`
+  return `Enter ${number ?? 'every value'} to preview.`
+}
+
+/**
+ * The issues the editor shows, as the line each input's error reads. An
+ * empty input says nothing until a preview was asked for (`tried`); then
+ * every empty one of the sentence reads the same line, naming them all
+ * (`missingLine`). A value the server would refuse says why once its input
+ * was left (`left`, by key) or a preview was asked for.
+ */
+export function shownIssues(issues: DraftIssues, tried: boolean, left: ReadonlySet<string>): Record<string, string> {
+  const missing = Object.entries(issues).filter(([k, i]) => i?.kind === 'missing' && inSentence(k)).map(([k]) => k)
+  const out: Record<string, string> = {}
+  for (const [k, i] of Object.entries(issues)) {
+    if (!i) continue
+    if (i.kind === 'missing' ? tried : tried || left.has(k)) out[k] = i.kind === 'missing' && inSentence(k) ? missingLine(missing) : i.message
+  }
+  return out
 }
 
 /** The number a text means; NaN for empty text, which `Number` would read as 0. */
@@ -106,7 +142,7 @@ export function addEdits(edits: DraftEdits, more: DraftEdits): DraftEdits {
   return next
 }
 
-/** The condition the draft means, in the alert's unit. Only meaningful once `draftErrors` has none for it. */
+/** The condition the draft means, in the alert's unit. Only meaningful once `draftIssues` has none for it. */
 export function conditionOf(a: Alert, d: AlertDraft): AlertCondition {
   switch (d.conditionType) {
     case 'threshold':
@@ -146,36 +182,42 @@ export function draftTakesMinVolume(a: Alert, d: AlertDraft): boolean {
   return a.kind !== '' && takesMinVolume(a.kind, conditionOf(a, d), a.read)
 }
 
-/** What is wrong with the draft, by input; only the inputs the alert shows are judged (a broken alert's name alone). */
-export function draftErrors(a: Alert, d: AlertDraft): DraftErrors {
-  const errs: DraftErrors = {}
-  if (d.name.trim() === '') errs.name = 'Enter a name'
-  if (a.kind === '') return errs
+/** What is wrong with the draft's rule, by input; only the inputs the alert shows are judged (a broken alert's none). The name is the editor's to judge (`nameError`). */
+export function draftIssues(a: Alert, d: AlertDraft): DraftIssues {
+  const issues: DraftIssues = {}
+  if (a.kind === '') return issues
+  const empty = (text: string) => text.trim() === ''
+  const missing = (message: string): DraftIssue => ({ kind: 'missing', message })
+  const invalid = (message: string): DraftIssue => ({ kind: 'invalid', message })
+  if (a.template) for (const k of REQUIRED_EVENTS[a.template]) if (!d.fields[k]) issues[k] = missing('Pick an event.')
   switch (d.conditionType) {
     case 'threshold':
-      if (inputToThreshold(a.unit, d.value) === null) errs.value = 'Enter a number'
+      if (empty(d.value)) issues.value = missing('Enter a threshold.')
+      else if (inputToThreshold(a.unit, d.value) === null) issues.value = invalid('Enter the threshold as a number.')
       break
     case 'change': {
       const p = num(d.percent)
-      if (!(p > 0 && p <= 1000)) errs.percent = 'Enter a percent above 0, at most 1000'
+      if (empty(d.percent)) issues.percent = missing('Enter a percent.')
+      else if (!(p > 0 && p <= 1000)) issues.percent = invalid('Enter a percent above 0, up to 1000.')
       break
     }
     case 'silence':
-      if (!whole(num(d.hours), 1, 720)) errs.hours = 'Enter whole hours from 1 to 720'
+      if (empty(d.hours)) issues.hours = missing('Enter the hours.')
+      else if (!whole(num(d.hours), 1, 720)) issues.hours = invalid('Enter a whole number of hours from 1 to 720.')
       break
   }
-  if (hasWindow(d) && !whole(num(d.windowDays), 1, 30)) errs.windowDays = 'Enter whole days from 1 to 30'
+  // More options' inputs, each said under its field: an emptied one with the line a wrong one has.
+  const days = 'Enter a whole number of days from 1 to 30.'
+  if (hasWindow(d) && empty(d.windowDays)) issues.windowDays = missing(days)
+  else if (hasWindow(d) && !whole(num(d.windowDays), 1, 30)) issues.windowDays = invalid(days)
   if (draftTakesMinVolume(a, d)) {
     const v = num(d.minVolume)
+    const volume = 'Enter 0 for none, or a number of at least 1.'
     // Infinity (`1e400` included) is at least 1, but a save would send it as null.
-    if (!(v === 0 || (Number.isFinite(v) && v >= 1))) errs.minVolume = '0 for none, or at least 1'
+    if (empty(d.minVolume)) issues.minVolume = missing(volume)
+    else if (!(v === 0 || (Number.isFinite(v) && v >= 1))) issues.minVolume = invalid(volume)
   }
-  if (a.template) {
-    // The editor shows each line under its field; this one says only that some field is wrong.
-    const [first] = Object.values(templateFieldErrors(a.template, d.fields))
-    if (first) errs.fields = first
-  }
-  return errs
+  return issues
 }
 
 /** update_alert's body for the draft: only what changed; the condition whole when any part did, the fields whole when any did. */

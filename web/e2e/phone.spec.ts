@@ -647,6 +647,13 @@ test("the New alert wizard's two screens fit a phone", async ({ page, request })
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeInViewport()
     await expect(dialog.getByRole('button', { name: 'Preview alert' })).toBeInViewport()
 
+    // Asked to preview with nothing picked: the line saying what is missing fits too.
+    await dialog.getByRole('button', { name: 'Preview alert' }).click()
+    await expect(dialog.getByText('Pick both events and a threshold to preview.')).toBeVisible()
+    await expect(dialog.getByLabel('From event', { exact: true })).toBeFocused()
+    await expect.poll(() => dialogOverflow(page), { message: 'conversion, what is missing' }).toEqual([])
+    expect(await sidewaysScroll(page), 'conversion, what is missing').toEqual([])
+
     await dialog.getByLabel('Watch', { exact: true }).selectOption('event_count')
     await dialog.getByLabel('Event', { exact: true }).selectOption('$page_view')
     await dialog.getByLabel('Threshold', { exact: true }).fill('0.5')

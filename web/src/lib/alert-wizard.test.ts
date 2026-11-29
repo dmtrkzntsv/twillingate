@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { blankAlert, blankDraft, createBody, nameError, ruleErrors, suggestName, TEMPLATES, wizardAlert } from './alert-wizard'
+import { draftIssues } from './alert-draft'
+import { blankAlert, blankDraft, createBody, nameError, suggestName, TEMPLATES, wizardAlert } from './alert-wizard'
 
 function drafted(template: Parameters<typeof blankAlert>[1], over: Record<string, unknown> = {}, fields: Record<string, string> = {}) {
   const blank = blankAlert(1, template)
@@ -125,12 +126,16 @@ describe('createBody', () => {
   })
 })
 
-describe('ruleErrors', () => {
-  it('ignores the name and flags missing events and an empty threshold', () => {
-    const { blank, draft } = drafted('event_count')
-    expect(Object.keys(ruleErrors(blank, draft)).sort()).toEqual(['fields', 'value'])
+describe('a blank rule', () => {
+  it('misses its events and threshold, its name aside', () => {
+    const { blank, draft } = drafted('conversion')
+    expect(Object.entries(draftIssues(blank, draft)).map(([k, i]) => [k, i?.kind])).toEqual([
+      ['from_event', 'missing'],
+      ['to_event', 'missing'],
+      ['value', 'missing'],
+    ])
     const ok = drafted('event_count', { value: '5' }, { event: 'signup' })
-    expect(ruleErrors(ok.blank, ok.draft)).toEqual({})
+    expect(draftIssues(ok.blank, ok.draft)).toEqual({})
   })
 })
 

@@ -297,7 +297,7 @@ test('the New alert wizard shows the pointer on both screens', async ({ page, re
     await dialog.getByLabel('Threshold', { exact: true }).fill('0.5')
     await dialog.getByRole('button', { name: 'More options' }).click()
     await expect(dialog.getByRole('button', { name: 'More options' })).toHaveAttribute('aria-expanded', 'true')
-    // Filled first: a disabled Preview alert is not checked.
+    // Filled first, so Preview alert goes on to the preview screen.
     await expect(dialog.getByRole('button', { name: 'Preview alert' })).toBeEnabled()
     expect(await withoutPointer(page), 'rule screen, more options open').toEqual([])
     await dialog.getByRole('button', { name: 'Preview alert' }).click()
