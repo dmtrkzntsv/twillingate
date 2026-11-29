@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { blankAlert, blankDraft, createBody, nameError, stepTwoErrors, suggestName, TEMPLATES, wizardAlert } from './alert-wizard'
+import { draftIssues } from './alert-draft'
+import { blankAlert, blankDraft, createBody, nameError, suggestName, TEMPLATES, wizardAlert } from './alert-wizard'
 
 function drafted(template: Parameters<typeof blankAlert>[1], over: Record<string, unknown> = {}, fields: Record<string, string> = {}) {
   const blank = blankAlert(1, template)
@@ -41,7 +42,11 @@ describe('wizardAlert', () => {
 describe('suggestName', () => {
   it('names each template', () => {
     let d = drafted('event_count', { value: '5' }, { event: 'signup' })
-    expect(suggestName(d.blank, d.draft)).toBe('Count of signup below 5 over 1 day')
+    expect(suggestName(d.blank, d.draft)).toBe('Count of signup below 5 a day')
+    d = drafted('event_count', { value: '5', windowDays: '7' }, { event: 'signup' })
+    expect(suggestName(d.blank, d.draft)).toBe('Count of signup below 5 over 7 days')
+    d = drafted('event_count', { conditionType: 'change', percent: '30' }, { event: 'signup' })
+    expect(suggestName(d.blank, d.draft)).toBe('Count of signup drops 30% against the day before')
     d = drafted('conversion', { value: '3', windowDays: '7' }, { from_event: 'signup_start', to_event: 'signup_done' })
     expect(suggestName(d.blank, d.draft)).toBe('Conversion from signup_start to signup_done below 3% over 7 days')
     d = drafted('no_events', {}, { event: 'heartbeat' })
@@ -52,12 +57,12 @@ describe('suggestName', () => {
 
   it('keeps a fractional count threshold', () => {
     const d = drafted('event_count', { value: '0.5' }, { event: '$page_view' })
-    expect(suggestName(d.blank, d.draft)).toBe('Count of $page_view below 0.5 over 1 day')
+    expect(suggestName(d.blank, d.draft)).toBe('Count of $page_view below 0.5 a day')
   })
 
   it('names an above threshold', () => {
     const d = drafted('unique_people', { op: 'above', value: '100' }, { event: 'signup' })
-    expect(suggestName(d.blank, d.draft)).toBe('Visitors doing signup above 100 over 1 day')
+    expect(suggestName(d.blank, d.draft)).toBe('Visitors doing signup above 100 a day')
   })
 
   it('caps at 100 characters at a word boundary', () => {
@@ -121,12 +126,16 @@ describe('createBody', () => {
   })
 })
 
-describe('stepTwoErrors', () => {
-  it('ignores the name and flags missing events and an empty threshold', () => {
-    const { blank, draft } = drafted('event_count')
-    expect(Object.keys(stepTwoErrors(blank, draft)).sort()).toEqual(['fields', 'value'])
+describe('a blank rule', () => {
+  it('misses its events and threshold, its name aside', () => {
+    const { blank, draft } = drafted('conversion')
+    expect(Object.entries(draftIssues(blank, draft)).map(([k, i]) => [k, i?.kind])).toEqual([
+      ['from_event', 'missing'],
+      ['to_event', 'missing'],
+      ['value', 'missing'],
+    ])
     const ok = drafted('event_count', { value: '5' }, { event: 'signup' })
-    expect(stepTwoErrors(ok.blank, ok.draft)).toEqual({})
+    expect(draftIssues(ok.blank, ok.draft)).toEqual({})
   })
 })
 

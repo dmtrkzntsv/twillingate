@@ -2,7 +2,7 @@
 // starts from, the name suggested for it and what a create sends
 // (docs/twillingate.md, Alerts: create_alert). Pure, so they are tested apart
 // from the dialog; the draft's own rules are alert-draft's.
-import { conditionOf, draftErrors, draftOf, previewBody, type AlertDraft, type DraftErrors } from './alert-draft'
+import { conditionOf, draftOf, previewBody, type AlertDraft } from './alert-draft'
 import { describeCondition, describeSource } from './alerts'
 import type { Alert, AlertCondition, AlertSource } from './api'
 
@@ -14,12 +14,12 @@ const NAME_LIMIT = 100
 /** The fewest characters a name cut at a word boundary keeps; a shorter one is cut hard instead. */
 const NAME_KEEP = 60
 
-/** The templates a new alert starts from, in the order the wizard offers them. */
-export const TEMPLATES: { id: Template; title: string; description: string }[] = [
-  { id: 'event_count', title: 'Event count', description: 'How many times an event happens a day, or over a few days.' },
-  { id: 'unique_people', title: 'Unique people', description: 'How many visitors or signed-in users do something.' },
-  { id: 'conversion', title: 'Conversion', description: 'The share of people who do one event and then another.' },
-  { id: 'no_events', title: 'No events', description: 'An event stops arriving for some hours.' },
+/** The templates a new alert starts from, in the order the wizard's Watch select offers them. */
+export const TEMPLATES: { id: Template; title: string }[] = [
+  { id: 'event_count', title: 'Event count' },
+  { id: 'unique_people', title: 'Unique people' },
+  { id: 'conversion', title: 'Conversion' },
+  { id: 'no_events', title: 'No events' },
 ]
 
 /** The alert a template starts from, for the draft helpers to read: id 0 (no saved alert), the template's kind, unit and read, and its default condition (a threshold below, its value left to the draft). */
@@ -84,7 +84,7 @@ function capName(name: string): string {
   return (space >= NAME_KEEP ? cut.slice(0, space) : cut.slice(0, NAME_LIMIT)).join('').trimEnd()
 }
 
-/** The name the wizard offers: what the alert watches and its condition (`Count of signup below 5 over 1 day`), or for no_events `No heartbeat for 6 hours`. */
+/** The name the wizard offers: what the alert watches and its condition (`Count of signup below 5 a day`, `… below 5 over 7 days`), or for no_events `No heartbeat for 6 hours`. */
 export function suggestName(blank: Alert, draft: AlertDraft): string {
   const w = wizardAlert(blank, draft)
   const f = w.fields ?? {}
@@ -94,7 +94,9 @@ export function suggestName(blank: Alert, draft: AlertDraft): string {
     return capName(`No ${f.event ?? ''}${f.path ? ` on ${f.path}` : ''} for ${hours} hour${hours === 1 ? '' : 's'}`)
   }
   const window = Number(draft.windowDays)
-  return capName(`${describeSource(w)} ${describeCondition({ condition, unit: blank.unit, window_days: window })}`)
+  // A one-day threshold reads as the rule builder's sentence does: `a day`.
+  const when = describeCondition({ condition, unit: blank.unit, window_days: window }).replace(/ over 1 day$/, ' a day')
+  return capName(`${describeSource(w)} ${when}`)
 }
 
 /** What is wrong with a name the wizard would send, before the server is asked: none (`Enter a name`), or more characters than the server takes (code points, as it counts, once trimmed); undefined when it may be sent. */
@@ -111,10 +113,4 @@ export function createBody(
   draft: AlertDraft,
 ): AlertSource & { name: string; condition: AlertCondition; window_days?: number; min_volume?: number } {
   return { name: draft.name.trim(), ...previewBody(blank, draft) }
-}
-
-/** What is wrong with step 2's inputs, by input: the draft's errors but the name's (step 3's); `fields` says a required event is missing. */
-export function stepTwoErrors(blank: Alert, draft: AlertDraft): DraftErrors {
-  const { name: _name, ...errs } = draftErrors(blank, draft)
-  return errs
 }

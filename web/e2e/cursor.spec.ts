@@ -251,8 +251,8 @@ test("a dashboard's selector and its checklist show the pointer", async ({ page,
   }
 })
 
-test("the Alerts pages show the pointer: the list, an alert's page and its snooze menu", async ({ page, request }) => {
-  // A template alert, so its page shows the template's fields and their selects beside the condition.
+test("the Alerts pages show the pointer: the list, an alert's page, its menu and its edit dialog", async ({ page, request }) => {
+  // A template alert, so its page shows the template's rule and the edit dialog its fields.
   const project = await createProject(request, `cursor-alerts-${Date.now()}`, [])
   const { id: alertId } = await createAlert(request, project.id, {
     name: 'Page views',
@@ -266,19 +266,25 @@ test("the Alerts pages show the pointer: the list, an alert's page and its snooz
     await expect(page.getByRole('list', { name: 'Alerts' }).getByRole('link', { name: /^Page views/ })).toBeVisible()
     expect(await withoutPointer(page), 'alerts list').toEqual([])
     await page.goto(`/app/projects/${project.id}/alerts/${alertId}`)
-    await expect(page.getByRole('form', { name: 'Alert settings' }).getByLabel('Threshold', { exact: true })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Backtest' })).toBeVisible()
-    expect(await withoutPointer(page), 'alert page').toEqual([])
-    await page.getByRole('button', { name: 'Snooze' }).click()
+    await expect(page.getByRole('region', { name: 'Rule' })).toBeVisible()
+    await page.getByRole('button', { name: 'Backtest' }).click()
+    expect(await withoutPointer(page), 'alert page, read mode').toEqual([])
+    await page.getByRole('button', { name: 'More actions' }).click()
     await expect(page.getByRole('menuitem').first()).toBeVisible()
-    expect(await withoutPointer(page), 'snooze menu').toEqual([])
+    expect(await withoutPointer(page), 'more actions menu').toEqual([])
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menuitem')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Edit alert', exact: true }).click()
+    const editor = page.getByRole('dialog', { name: 'Edit alert' })
+    await expect(editor.getByLabel('Threshold', { exact: true })).toBeVisible()
+    expect(await withoutPointer(page), 'edit alert dialog').toEqual([])
     await page.keyboard.press('Escape')
   } finally {
     await request.post(`/api/projects/${project.id}/archive`, { headers: { Authorization: `Bearer ${TOKEN}` } })
   }
 })
 
-test('the New alert wizard shows the pointer on every step', async ({ page, request }) => {
+test('the New alert wizard shows the pointer on both screens', async ({ page, request }) => {
   test.setTimeout(90_000)
   const project = await createProject(request, `cursor-wizard-${Date.now()}`, [])
   try {
@@ -286,19 +292,19 @@ test('the New alert wizard shows the pointer on every step', async ({ page, requ
     await page.goto(`/app/projects/${project.id}/alerts`)
     await page.getByRole('button', { name: 'New alert' }).click()
     const dialog = page.getByRole('dialog', { name: 'New alert' })
-    await expect(dialog.getByText('Step 1 of 3')).toBeVisible()
-    expect(await withoutPointer(page), 'step 1: templates and Cancel').toEqual([])
-    await dialog.getByRole('button', { name: /^Event count/ }).click()
-    await expect(dialog.getByText('Step 2 of 3')).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: 'Set the rule' })).toBeVisible()
     await dialog.getByLabel('Event', { exact: true }).selectOption('$page_view')
     await dialog.getByLabel('Threshold', { exact: true }).fill('0.5')
-    // Filled first: a disabled Next is not checked.
-    await expect(dialog.getByRole('button', { name: 'Next' })).toBeEnabled()
-    expect(await withoutPointer(page), 'step 2: Back and Next').toEqual([])
-    await dialog.getByRole('button', { name: 'Next' }).click()
-    await expect(dialog.getByText('Step 3 of 3')).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Create alert' })).toBeEnabled()
-    expect(await withoutPointer(page), 'step 3: Back and Create alert').toEqual([])
+    await dialog.getByRole('button', { name: 'More options' }).click()
+    await expect(dialog.getByRole('button', { name: 'More options' })).toHaveAttribute('aria-expanded', 'true')
+    // Filled first, so Preview alert goes on to the preview screen.
+    await expect(dialog.getByRole('button', { name: 'Preview alert' })).toBeEnabled()
+    expect(await withoutPointer(page), 'rule screen, more options open').toEqual([])
+    await dialog.getByRole('button', { name: 'Preview alert' }).click()
+    await expect(dialog.getByRole('heading', { name: 'Historical preview' })).toBeVisible()
+    // Create alert is enabled once the preview has answered.
+    await expect(dialog.getByRole('button', { name: 'Create alert' })).toBeEnabled({ timeout: 30_000 })
+    expect(await withoutPointer(page), 'preview screen: Edit name, Back and Create alert').toEqual([])
     await page.keyboard.press('Escape')
   } finally {
     await request.post(`/api/projects/${project.id}/archive`, { headers: { Authorization: `Bearer ${TOKEN}` } })

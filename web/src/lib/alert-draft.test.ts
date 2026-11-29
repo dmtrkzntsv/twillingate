@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { alert, brokenAlert } from '@/test/alerts'
-import { addEdits, definitionChanged, draftErrors, draftOf, draftWith, patchOf, previewBody, templateFieldErrors } from './alert-draft'
+import { addEdits, definitionChanged, draftIssues, draftOf, draftWith, missingLine, patchOf, previewBody, savedAsPreviewed, shownIssues } from './alert-draft'
 
 const rate = () =>
   alert({ unit: 'fraction', read: { metric: 'rate', volume: 'count' }, condition: { type: 'threshold', op: 'below', value: 0.03 }, window_days: 7, min_volume: 100 })
@@ -187,86 +187,154 @@ describe('previewBody', () => {
   })
 })
 
-describe('draftErrors', () => {
+describe('draftIssues', () => {
   it('has none for a saved alert', () => {
-    expect(draftErrors(alert(), draftOf(alert()))).toEqual({})
-    expect(draftErrors(rate(), draftOf(rate()))).toEqual({})
+    expect(draftIssues(alert(), draftOf(alert()))).toEqual({})
+    expect(draftIssues(rate(), draftOf(rate()))).toEqual({})
   })
 
-  it('refuses an empty name and a threshold that is not a number', () => {
+  it('leaves the name to the editor', () => {
     const a = alert()
-    expect(draftErrors(a, { ...draftOf(a), name: '  ' })).toHaveProperty('name')
-    expect(draftErrors(a, { ...draftOf(a), value: 'abc' })).toHaveProperty('value')
-    expect(draftErrors(a, { ...draftOf(a), value: '' })).toHaveProperty('value')
+    expect(draftIssues(a, { ...draftOf(a), name: '  ' })).toEqual({})
   })
 
-  it('refuses a percent of 0 or over 1000', () => {
+  it('tells an empty threshold (missing) from one that is not a number (invalid)', () => {
+    const a = alert()
+    expect(draftIssues(a, { ...draftOf(a), value: '' })).toEqual({ value: { kind: 'missing', message: 'Enter a threshold.' } })
+    expect(draftIssues(a, { ...draftOf(a), value: 'abc' })).toEqual({ value: { kind: 'invalid', message: 'Enter the threshold as a number.' } })
+  })
+
+  it('refuses a percent of 0 or over 1000, and misses an empty one', () => {
     const a = alert({ condition: { type: 'change', direction: 'drop', percent: 30, against: 'previous' } })
-    expect(draftErrors(a, { ...draftOf(a), percent: '0' })).toHaveProperty('percent')
-    expect(draftErrors(a, { ...draftOf(a), percent: '1001' })).toHaveProperty('percent')
-    expect(draftErrors(a, { ...draftOf(a), percent: '1000' })).toEqual({})
+    expect(draftIssues(a, { ...draftOf(a), percent: '0' }).percent).toEqual({ kind: 'invalid', message: 'Enter a percent above 0, up to 1000.' })
+    expect(draftIssues(a, { ...draftOf(a), percent: '1001' }).percent?.kind).toBe('invalid')
+    expect(draftIssues(a, { ...draftOf(a), percent: '' }).percent?.kind).toBe('missing')
+    expect(draftIssues(a, { ...draftOf(a), percent: '1000' })).toEqual({})
   })
 
-  it('refuses hours past 720, or not whole', () => {
+  it('refuses hours past 720, or not whole, and misses empty ones', () => {
     const a = alert({ kind: 'silence', unit: 'hours', condition: { type: 'silence', hours: 6 }, window_days: 0 })
-    expect(draftErrors(a, { ...draftOf(a), hours: '721' })).toHaveProperty('hours')
-    expect(draftErrors(a, { ...draftOf(a), hours: '1.5' })).toHaveProperty('hours')
+    expect(draftIssues(a, { ...draftOf(a), hours: '721' }).hours).toEqual({ kind: 'invalid', message: 'Enter a whole number of hours from 1 to 720.' })
+    expect(draftIssues(a, { ...draftOf(a), hours: '1.5' }).hours?.kind).toBe('invalid')
+    expect(draftIssues(a, { ...draftOf(a), hours: ' ' }).hours?.kind).toBe('missing')
     // No window to judge for silence, even a stored 0.
-    expect(draftErrors(a, draftOf(a))).toEqual({})
+    expect(draftIssues(a, draftOf(a))).toEqual({})
   })
 
-  it('refuses a window of 31 days', () => {
-    expect(draftErrors(alert(), { ...draftOf(alert()), windowDays: '31' })).toHaveProperty('windowDays')
-    expect(draftErrors(alert(), { ...draftOf(alert()), windowDays: '0' })).toHaveProperty('windowDays')
+  it('refuses a window of 31 days, and misses an emptied one, with the same line', () => {
+    const message = 'Enter a whole number of days from 1 to 30.'
+    expect(draftIssues(alert(), { ...draftOf(alert()), windowDays: '31' })).toEqual({ windowDays: { kind: 'invalid', message } })
+    expect(draftIssues(alert(), { ...draftOf(alert()), windowDays: '0' })).toEqual({ windowDays: { kind: 'invalid', message } })
+    expect(draftIssues(alert(), { ...draftOf(alert()), windowDays: '' })).toEqual({ windowDays: { kind: 'missing', message } })
   })
 
   it('refuses a minimum volume between 0 and 1, where one is taken', () => {
-    expect(draftErrors(rate(), { ...draftOf(rate()), minVolume: '0.5' })).toHaveProperty('minVolume')
-    expect(draftErrors(rate(), { ...draftOf(rate()), minVolume: '0' })).toEqual({})
+    expect(draftIssues(rate(), { ...draftOf(rate()), minVolume: '0.5' })).toEqual({ minVolume: { kind: 'invalid', message: 'Enter 0 for none, or a number of at least 1.' } })
+    expect(draftIssues(rate(), { ...draftOf(rate()), minVolume: '0' })).toEqual({})
+    expect(draftIssues(rate(), { ...draftOf(rate()), minVolume: '' }).minVolume?.kind).toBe('missing')
     // A stat threshold without volume does not take one.
-    expect(draftErrors(alert(), { ...draftOf(alert()), minVolume: '0.5' })).toEqual({})
+    expect(draftIssues(alert(), { ...draftOf(alert()), minVolume: '0.5' })).toEqual({})
   })
 
   it.each(['Infinity', '1e400', '-Infinity'])('refuses %s in every numeric input, which a save would send as null', (text) => {
     const change = alert({ condition: { type: 'change', direction: 'drop', percent: 30, against: 'previous' } })
     const silence = alert({ kind: 'silence', unit: 'hours', condition: { type: 'silence', hours: 6 }, window_days: 0 })
-    expect(draftErrors(rate(), { ...draftOf(rate()), minVolume: text })).toHaveProperty('minVolume')
-    expect(draftErrors(rate(), { ...draftOf(rate()), value: text })).toHaveProperty('value')
-    expect(draftErrors(change, { ...draftOf(change), percent: text })).toHaveProperty('percent')
-    expect(draftErrors(silence, { ...draftOf(silence), hours: text })).toHaveProperty('hours')
-    expect(draftErrors(alert(), { ...draftOf(alert()), windowDays: text })).toHaveProperty('windowDays')
+    expect(draftIssues(rate(), { ...draftOf(rate()), minVolume: text }).minVolume?.kind).toBe('invalid')
+    expect(draftIssues(rate(), { ...draftOf(rate()), value: text }).value?.kind).toBe('invalid')
+    expect(draftIssues(change, { ...draftOf(change), percent: text }).percent?.kind).toBe('invalid')
+    expect(draftIssues(silence, { ...draftOf(silence), hours: text }).hours?.kind).toBe('invalid')
+    expect(draftIssues(alert(), { ...draftOf(alert()), windowDays: text }).windowDays?.kind).toBe('invalid')
   })
 
-  it("refuses a template's missing event", () => {
+  it("misses each required event of a template, by its key", () => {
     const a = template()
-    expect(draftErrors(a, { ...draftOf(a), fields: { event: '' } })).toHaveProperty('fields')
+    expect(draftIssues(a, { ...draftOf(a), fields: { event: '' } })).toEqual({ event: { kind: 'missing', message: 'Pick an event.' } })
+    const c = alert({ kind: 'funnel', unit: 'fraction', template: 'conversion', fields: { from_event: 'visit' }, condition: { type: 'threshold', op: 'below', value: 0.2 } })
+    expect(Object.keys(draftIssues(c, draftOf(c)))).toEqual(['to_event'])
+    expect(Object.keys(draftIssues(c, { ...draftOf(c), fields: {} }))).toEqual(['from_event', 'to_event'])
     const u = alert({ template: 'unique_people', fields: {} })
-    expect(draftErrors(u, draftOf(u))).toEqual({})
+    expect(draftIssues(u, draftOf(u))).toEqual({})
   })
 
-  it("judges only a broken alert's name", () => {
+  it('judges nothing of a broken alert', () => {
     const a = brokenAlert()
-    expect(draftErrors(a, draftOf(a))).toEqual({})
-    expect(draftErrors(a, { ...draftOf(a), name: '' })).toHaveProperty('name')
+    expect(draftIssues(a, { ...draftOf(a), name: '' })).toEqual({})
   })
 })
 
-describe('templateFieldErrors', () => {
-  it('names each required event field left empty, by its key', () => {
-    expect(templateFieldErrors('event_count', {})).toEqual({ event: 'Pick an event' })
-    expect(templateFieldErrors('conversion', { from_event: 'visit' })).toEqual({ to_event: 'Pick an event' })
-    expect(templateFieldErrors('conversion', {})).toEqual({ from_event: 'Pick an event', to_event: 'Pick an event' })
-    expect(templateFieldErrors('no_events', { event: '' })).toEqual({ event: 'Pick an event' })
+describe('missingLine', () => {
+  it('names what the sentence lacks in one line', () => {
+    expect(missingLine(['from_event', 'to_event', 'value'])).toBe('Pick both events and a threshold to preview.')
+    expect(missingLine(['event'])).toBe('Pick an event to preview.')
+    expect(missingLine(['to_event', 'value'])).toBe('Pick an event and a threshold to preview.')
+    expect(missingLine(['value'])).toBe('Enter a threshold to preview.')
+    expect(missingLine(['percent'])).toBe('Enter a percent to preview.')
+    expect(missingLine(['hours'])).toBe('Enter the hours to preview.')
+  })
+})
+
+describe('shownIssues', () => {
+  const issues = {
+    from_event: { kind: 'missing', message: 'Pick an event.' },
+    to_event: { kind: 'missing', message: 'Pick an event.' },
+    value: { kind: 'missing', message: 'Enter a threshold.' },
+    windowDays: { kind: 'invalid', message: 'Enter a whole number of days from 1 to 30.' },
+  } as const
+
+  it('says nothing of an empty input, even one left, until a preview was asked for', () => {
+    expect(shownIssues(issues, false, new Set(['from_event', 'to_event', 'value']))).toEqual({})
   })
 
-  it('finds none when the required fields are filled or the template requires none', () => {
-    expect(templateFieldErrors('event_count', { event: 'signup' })).toEqual({})
-    expect(templateFieldErrors('unique_people', {})).toEqual({})
+  it("says a refused value once its input was left", () => {
+    expect(shownIssues(issues, false, new Set(['windowDays']))).toEqual({ windowDays: 'Enter a whole number of days from 1 to 30.' })
   })
 
-  it('is what draftErrors reports for the template, under fields', () => {
-    const a = alert({ template: 'event_count', fields: { event: 'signup' } })
-    expect(draftErrors(a, { ...draftOf(a), fields: {} }).fields).toBe('Pick an event')
-    expect(draftErrors(a, draftOf(a)).fields).toBeUndefined()
+  it("gives every empty input of the sentence one line naming them all once a preview was asked for, the rest their own", () => {
+    const line = 'Pick both events and a threshold to preview.'
+    expect(shownIssues(issues, true, new Set())).toEqual({ from_event: line, to_event: line, value: line, windowDays: 'Enter a whole number of days from 1 to 30.' })
+    expect(shownIssues({ value: issues.value, hours: { kind: 'invalid', message: 'x' } }, true, new Set())).toEqual({ value: 'Enter a threshold to preview.', hours: 'x' })
+    // An empty input of More options reads its own line, under its field.
+    expect(shownIssues({ windowDays: { kind: 'missing', message: 'w' } }, false, new Set(['windowDays']))).toEqual({})
+    expect(shownIssues({ windowDays: { kind: 'missing', message: 'w' } }, true, new Set())).toEqual({ windowDays: 'w' })
+  })
+})
+
+describe('savedAsPreviewed', () => {
+  it('holds for the alert the patch made of the one previewed', () => {
+    const a = alert()
+    const d = { ...draftOf(a), value: '40' }
+    expect(savedAsPreviewed({ ...a, ...patchOf(a, d) } as typeof a, previewBody(a, d))).toBe(true)
+  })
+
+  it('reads the condition field by field, in any order', () => {
+    const a = alert()
+    const d = { ...draftOf(a), value: '40' }
+    expect(savedAsPreviewed({ ...a, condition: { value: 40, op: 'below', type: 'threshold' } }, previewBody(a, d))).toBe(true)
+  })
+
+  it('fails when another edit landed first: a window, a minimum volume, a condition', () => {
+    const a = alert()
+    const d = { ...draftOf(a), value: '40' }
+    const body = previewBody(a, d)
+    const saved = { ...a, ...patchOf(a, d) } as typeof a
+    expect(savedAsPreviewed({ ...saved, window_days: 7 }, body)).toBe(false)
+    expect(savedAsPreviewed({ ...saved, min_volume: 25 }, body)).toBe(false)
+    expect(savedAsPreviewed({ ...saved, condition: { type: 'threshold', op: 'above', value: 40 } }, body)).toBe(false)
+  })
+
+  it("reads a template alert's fields as the server does, its rebuilt query aside", () => {
+    const a = template()
+    const d = { ...draftOf(a), fields: { event: 'paid' } }
+    const body = previewBody(a, d)
+    expect(savedAsPreviewed({ ...a, fields: { event: 'paid' }, query: { type: 'stat', event: 'paid', rebuilt: true } }, body)).toBe(true)
+    expect(savedAsPreviewed({ ...a, fields: { event: 'other' } }, body)).toBe(false)
+  })
+
+  it("compares a silence alert's where, with no window", () => {
+    const where = [{ field: 'event', op: 'eq', value: 'signup' }]
+    const a = alert({ kind: 'silence', unit: 'hours', where, condition: { type: 'silence', hours: 6 }, window_days: 0 })
+    const body = previewBody(a, { ...draftOf(a), hours: '12' })
+    expect(savedAsPreviewed({ ...a, condition: { type: 'silence', hours: 12 } }, body)).toBe(true)
+    expect(savedAsPreviewed({ ...a, condition: { type: 'silence', hours: 12 }, where: [] }, body)).toBe(false)
   })
 })

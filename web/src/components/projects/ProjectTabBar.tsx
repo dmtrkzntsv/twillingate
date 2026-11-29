@@ -53,7 +53,8 @@ interface Props {
  *
  * On Settings the row holds the Settings tabs instead (project settings
  * tabs), on Forms the project's forms (`FormTabs`), and on Alerts its Live
- * and Archived lists (`AlertTabs`): the page's title goes back to the
+ * and Archived lists, or on an alert's page one back link to its list
+ * (`AlertTabs`): the page's title goes back to the
  * dashboards there (ProjectBackHeader), as the highlighted gear does on
  * Settings.
  */

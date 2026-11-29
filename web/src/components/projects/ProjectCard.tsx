@@ -33,11 +33,12 @@ export default function ProjectCard({ project, stats, keys, statsFailed, activit
   const live = last !== null && last !== undefined && Date.now() - new Date(last).getTime() < DAY
   const total = stats ? Math.round(eventCount(stats.totals)) : undefined
   const active = keys?.filter((k) => k.state === 'active').length
+  const href = `/projects/${project.project_id}`
   return (
     <Card role="article" aria-label={project.name} className="relative gap-3 py-4 transition-colors hover:border-primary/40">
       <CardHeader className="flex flex-row items-start justify-between gap-2 px-4">
         <CardTitle className="truncate text-base">
-          <Link to={`/projects/${project.project_id}`} className="underline-offset-2 after:absolute after:inset-0 hover:underline">{project.name}</Link>
+          <Link to={href} className="underline-offset-2 after:absolute after:inset-0 hover:underline">{project.name}</Link>
         </CardTitle>
         <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
           <span className={cn('size-2 rounded-full', live ? 'bg-emerald-500' : 'bg-muted-foreground/40')} />
@@ -45,7 +46,14 @@ export default function ProjectCard({ project, stats, keys, statsFailed, activit
         </span>
       </CardHeader>
       <CardContent className="flex flex-col gap-2 px-4">
-        {stats ? <Sparkline series={stats.series} /> : !statsFailed && <Skeleton className="h-10 w-full" />}
+        {stats ? (
+          // Its own link to the project, over the card's: the chart takes the pointer for its tooltip, so a click there still goes to the project. Out of the tab order and hidden from screen readers, as the title's link is the card's.
+          <Link to={href} tabIndex={-1} aria-hidden className="relative z-10 block">
+            <Sparkline series={stats.series} />
+          </Link>
+        ) : (
+          !statsFailed && <Skeleton className="h-10 w-full" />
+        )}
         <p className="text-sm">
           <span className="font-medium">{total === undefined ? '—' : `${formatValue(total)} events`}</span>
           <span className="text-muted-foreground"> · 30 days</span>

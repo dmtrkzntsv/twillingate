@@ -151,6 +151,13 @@ export const newAlertPreviewQuery = (projectId: number, body: Parameters<typeof 
   staleTime: 5 * 60_000,
 })
 
+/** The backtest of a saved alert's unsaved changes (the Edit alert dialog's): preview_alert of the draft's definition, keyed on it, so a changed one (an edit here, or the saved alert moving under the draft) runs again and an unchanged one is read from the cache for five minutes. */
+export const alertDraftPreviewQuery = (projectId: number, id: number, body: Parameters<typeof endpoints.previewAlert>[1]) => ({
+  queryKey: ['alert-preview-draft', projectId, id, JSON.stringify(body)] as const,
+  queryFn: () => endpoints.previewAlert(projectId, body),
+  staleTime: 5 * 60_000,
+})
+
 /** A project's forms, the active ones or the archived ones. */
 export const formsQuery = (projectId: number, archived = false) => ({
   queryKey: ['forms', projectId, archived ? 'archived' : 'active'] as const,

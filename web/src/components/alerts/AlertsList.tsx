@@ -6,37 +6,79 @@ import LoadError from '@/components/projects/LoadError'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { describeCondition } from '@/lib/alerts'
+import { listValueText, shortCondition } from '@/lib/alerts'
 import type { Alert } from '@/lib/api'
 import { alertPath, rangeParams } from '@/lib/project-tabs'
 import { alertsQuery } from '@/lib/queries'
 import AlertSparkline from './AlertSparkline'
-import AlertStateBadge from './AlertStateBadge'
+import AlertStateBadge, { stateDetail } from './AlertStateBadge'
 import NewAlertDialog from './NewAlertDialog'
 
-/** One alert's row, a link to its page: the name over what it watches (and why a broken one is), then its last value, recent values and state. */
+/** The list's three right-hand columns from `lg` (last value, recent checks, state) and the room between them, shared by the header and every row so they line up. */
+const LG_COLUMNS = 'lg:grid-cols-[7rem_5.5rem_9rem] lg:gap-x-8'
+
+/** The room between the name's column and the figures from `lg`, the same in the header and every row. */
+const LG_LEAD = 'lg:gap-x-10'
+
+/**
+ * One alert's row, a link to its page. Below `sm` a grid: the name (up to
+ * two lines) beside the last value, then what it watches (in short) beside a compact
+ * state (a breach's start or a snooze's end on a muted line right under the badge). From `sm` the name
+ * and condition stack at the left, the value, recent values and state in a
+ * row at the right; from `lg` those three sit in the header's columns.
+ * A broken alert says why under its name.
+ */
 function Row({ alert, to }: { alert: Alert; to: string }) {
-  const condition = describeCondition(alert)
+  const condition = shortCondition(alert)
+  // A breach's start or a snooze's end, on a muted line under the state.
+  const detail = stateDetail(alert)
   return (
     <li className="border-b last:border-b-0">
-      <Link to={to} className="flex min-w-0 items-center gap-3 rounded-md px-1 py-3 hover:bg-accent/50">
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate font-medium">{alert.name}</span>
+      <Link
+        to={to}
+        className={`grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 rounded-md px-1 py-3 hover:bg-accent/50 sm:flex sm:items-center sm:gap-x-6 ${LG_LEAD}`}
+      >
+        {/* Its children are the grid's cells below sm (display: contents), a column from sm. */}
+        <span className="contents sm:flex sm:min-w-0 sm:flex-1 sm:flex-col sm:gap-0.5">
+          <span className="col-start-1 row-start-1 line-clamp-2 font-medium [overflow-wrap:anywhere] sm:line-clamp-1">{alert.name}</span>
           {condition && (
-            <span data-condition className="truncate text-sm text-muted-foreground">
+            <span data-condition className="col-start-1 row-start-2 truncate text-sm text-muted-foreground">
               {condition}
             </span>
           )}
-          {alert.state === 'broken' && alert.reason && <span className="text-sm break-words text-amber-600 dark:text-amber-400">{alert.reason}</span>}
+          {alert.state === 'broken' && alert.reason && <span className="col-span-2 text-sm break-words text-amber-600 dark:text-amber-400">{alert.reason}</span>}
+          {detail && <span className="col-start-2 row-start-3 justify-self-end text-right text-xs text-muted-foreground tabular-nums first-letter:uppercase sm:hidden">{detail}</span>}
         </span>
-        {/* Stacked on phones, so a long value or a snooze's end never pushes the row wider than the screen. */}
-        <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
-          <span className="text-sm whitespace-nowrap tabular-nums">{alert.last_value_text}</span>
-          <AlertSparkline recent={alert.recent} className="hidden w-24 sm:block" />
-          <AlertStateBadge alert={alert} />
+        <span className={`contents sm:flex sm:shrink-0 sm:items-center sm:gap-5 lg:grid ${LG_COLUMNS}`}>
+          <span className="col-start-2 row-start-1 justify-self-end text-sm whitespace-nowrap tabular-nums sm:col-start-auto sm:row-start-auto lg:text-right lg:whitespace-normal">
+            {listValueText(alert)}
+          </span>
+          {/* Its own cell, held even when there is no line to draw, so the state stays in the third column. */}
+          <span data-sparkline className="hidden w-24 sm:block lg:w-full">
+            <AlertSparkline recent={alert.recent} unit={alert.unit} className="w-full" />
+          </span>
+          {/* The state alone in its badge; from sm a breach's start or a snooze's end on a muted line under it (below sm that line is the grid's third row). */}
+          <span className="col-start-2 row-start-2 flex min-w-0 flex-col items-end gap-0.5 justify-self-end sm:col-start-auto sm:row-start-auto sm:w-36 lg:w-auto lg:items-start lg:justify-self-start">
+            <AlertStateBadge alert={alert} compact />
+            {detail && <span className="hidden text-xs text-muted-foreground tabular-nums first-letter:uppercase sm:block">{detail}</span>}
+          </span>
         </span>
       </Link>
     </li>
+  )
+}
+
+/** The list's column headings, from `lg` only, where the rows' figures sit in columns; hidden from screen readers, as each row's link says what its figures are. */
+function Header() {
+  return (
+    <div aria-hidden className={`hidden items-end border-b px-1 pb-2 text-xs font-medium text-muted-foreground lg:flex ${LG_LEAD}`}>
+      <span className="min-w-0 flex-1">Alert</span>
+      <span className={`grid shrink-0 ${LG_COLUMNS}`}>
+        <span className="text-right">Last value</span>
+        <span>Recent checks</span>
+        <span>Status</span>
+      </span>
+    </div>
   )
 }
 
@@ -69,9 +111,9 @@ function NewAlertButton({ maxLive, full, onClick }: { maxLive: number; full: boo
  * alerts, or its archived ones with `?show=archived`, in the server's
  * order (by name), each row a link to the alert's page keeping the range.
  * The live list (empty or not) has a New alert button, which opens the
- * wizard (NewAlertDialog); an agent over MCP makes alerts too, which the
- * empty list says. An archived project, which the server keeps from
- * new alerts, has no button, and its empty list says to restore it.
+ * wizard (NewAlertDialog); the empty list says what an alert is for. An
+ * archived project, which the server keeps from new alerts, has no
+ * button, and its empty list says to restore it.
  */
 export default function AlertsList({ projectId, projectArchived = false }: { projectId: number; projectArchived?: boolean }) {
   const [url] = useSearchParams()
@@ -97,7 +139,7 @@ export default function AlertsList({ projectId, projectArchived = false }: { pro
         <h3 className="text-base font-semibold">No alerts yet</h3>
         <p className="max-w-prose text-sm text-muted-foreground">
           {canCreate
-            ? 'Create one from a template, or ask an agent connected over MCP: for example, to alert you when signups drop 30% against the week before.'
+            ? 'Get notified when conversion drops or an expected event stops arriving.'
             : 'An archived project takes no new alerts: restore it to create one.'}
         </p>
         {newAlert}
@@ -105,8 +147,8 @@ export default function AlertsList({ projectId, projectArchived = false }: { pro
     )
   } else {
     body = (
-      <div className="flex max-w-4xl min-w-0 flex-col gap-2">
-        {newAlert && <div className="flex justify-end">{newAlert}</div>}
+      <div className="flex max-w-4xl min-w-0 flex-col">
+        <Header />
         <ul aria-label="Alerts" className="flex min-w-0 flex-col">
           {alerts.map((a) => (
             <Row key={a.id} alert={a} to={alertPath(projectId, a.id, search)} />
@@ -117,7 +159,13 @@ export default function AlertsList({ projectId, projectArchived = false }: { pro
   }
   return (
     <>
-      {body}
+      <div className="flex max-w-4xl min-w-0 flex-col gap-3">
+        <div className="flex min-h-8 min-w-0 flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold">{archived ? 'Archived alerts' : 'Alerts'}</h2>
+          {alerts && alerts.length > 0 && newAlert}
+        </div>
+        {body}
+      </div>
       {/* Outside the branches, so a refetch that turns the empty list into a list leaves an open wizard as it is. */}
       {canCreate && <NewAlertDialog open={creating} onOpenChange={setCreating} projectId={projectId} />}
     </>

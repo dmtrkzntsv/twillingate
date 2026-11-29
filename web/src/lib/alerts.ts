@@ -12,7 +12,23 @@ function percentPoints(fraction: number): number {
   return Number((fraction * 100).toPrecision(12))
 }
 
-/** A value as its unit reads it: `1,240`, `3.4%`, `2.5`, `7h` or `45m` (the bare age of a silence alert); `—` for none. */
+/**
+ * An age in hours as the console says one everywhere (a silence alert's
+ * event age on its card, in the list and in its checks, a backtest's gap):
+ * `<1 min`, `45 min`, `7 h`, `3 days` from 48 hours, each whole unit
+ * rounded down. Floored at 0 as the server floors it, so a clock ahead of
+ * the check never reads negative.
+ */
+export function formatAge(hours: number): string {
+  // The epsilon keeps a whole minute whole: 0.35 h is 21 min, not 20.999….
+  const minutes = Math.floor(Math.max(hours, 0) * 60 + 1e-9)
+  if (minutes < 1) return '<1 min'
+  if (minutes < 60) return `${minutes} min`
+  const h = Math.floor(minutes / 60)
+  return h < 48 ? `${h} h` : `${Math.floor(h / 24)} days`
+}
+
+/** A value as its unit reads it: `1,240`, `3.4%`, `2.5`, or an age (`formatAge`: `7 h`, `<1 min`); `—` for none. */
 export function formatAlertValue(unit: AlertUnit, v: number | null): string {
   if (v === null) return NONE
   switch (unit) {
@@ -21,10 +37,16 @@ export function formatAlertValue(unit: AlertUnit, v: number | null): string {
     case 'count':
       return grouped.format(v)
     case 'hours':
-      return v < 1 ? `${Math.floor(v * 60)}m` : `${Math.floor(v)}h`
+      return formatAge(v)
     default:
       return twoDecimals.format(v)
   }
+}
+
+/** An alert's last value as its row in the list says it: a silence alert's event age at its last check (`<1 min at check`), any other as the server words it. */
+export function listValueText(a: Pick<Alert, 'kind' | 'last_value' | 'last_value_text'>): string {
+  if (a.kind === 'silence') return a.last_value === null ? NONE : `${formatAge(a.last_value)} at check`
+  return a.last_value_text
 }
 
 /** A threshold as the editor's input shows it: a percent for a fraction, otherwise the number. */
@@ -46,7 +68,7 @@ function plural(n: number, word: string): string {
 }
 
 /** A threshold as words: a fraction's percent with trailing zeros trimmed, a count or number with up to two decimals (a typed 0.5 stays 0.5), otherwise as the unit reads it. */
-function thresholdText(unit: AlertUnit, value: number): string {
+export function thresholdText(unit: AlertUnit, value: number): string {
   if (unit === 'fraction') return `${percentPoints(value)}%`
   if (unit === 'count' || unit === 'number') return twoDecimals.format(value)
   return formatAlertValue(unit, value)
@@ -70,6 +92,16 @@ export function describeCondition(a: Pick<Alert, 'condition' | 'unit' | 'window_
     default:
       return ''
   }
+}
+
+/** `describeCondition` for the list, where a line is short: `drops ≥30% vs 7 days earlier`, `rises ≥30% vs the day before`; a threshold or silence rule reads as in full. */
+export function shortCondition(a: Pick<Alert, 'condition' | 'unit' | 'window_days'>): string {
+  const c = a.condition
+  if (c.type !== 'change') return describeCondition(a)
+  const verb = c.direction === 'drop' ? 'drops' : c.direction === 'rise' ? 'rises' : 'moves'
+  const days = a.window_days
+  const against = c.against === 'previous' ? (days === 1 ? 'the day before' : `the ${days} days before`) : 'a week earlier'
+  return `${verb} ≥${c.percent}% vs ${against}`
 }
 
 /** The value a template's field takes when it is absent (docs/twillingate.md, Templates): the people a template counts. */
@@ -114,6 +146,129 @@ export function describeSource(a: Alert): string {
     default:
       return 'A definition that no longer holds'
   }
+}
+
+/** A threshold's window as the rule sentence ends: `a day`, `over 7 days`. */
+function windowPhrase(days: number): string {
+  return days === 1 ? 'a day' : `over ${days} days`
+}
+
+/** The part of the rule sentence after its subject, as its lead-in, the condition itself and its end: `is `, `below 50%`, ` over 7 days`; `drops by at least 30%`, ` compared with the previous day`; null for a silence condition or one of no known type. */
+function conditionParts(a: Pick<Alert, 'condition' | 'unit' | 'window_days'>): [string, string, string] | null {
+  const c = a.condition
+  switch (c.type) {
+    case 'threshold':
+      return ['is ', `${c.op} ${thresholdText(a.unit, c.value)}`, ` ${windowPhrase(a.window_days)}`]
+    case 'change': {
+      const verb = c.direction === 'drop' ? 'drops' : c.direction === 'rise' ? 'rises' : 'changes'
+      const span = a.window_days === 1 ? 'day' : `${a.window_days} days`
+      const against = c.against === 'previous' ? `the previous ${span}` : `the same ${span} a week earlier`
+      return ['', `${verb} by at least ${c.percent}%`, ` compared with ${against}`]
+    }
+    default:
+      return null
+  }
+}
+
+/** What a metric alert's rule sentence watches, mid-sentence: `the count of signup`, `visitor conversion from signup to paid`, `the count of a stat query`. */
+function ruleSubject(a: Alert): string {
+  const f = { ...(a.template ? TEMPLATE_DEFAULTS[a.template] : {}), ...(a.fields ?? {}) }
+  const on = (event: string | undefined, path: string | undefined) => (path ? `${event} on ${path}` : `${event}`)
+  switch (a.template) {
+    case 'event_count':
+      return `the count of ${on(f.event, f.path)}`
+    case 'unique_people': {
+      const who = f.who === 'users' ? 'signed-in users' : 'visitors'
+      return f.event ? `the number of ${who} doing ${f.event}` : `the number of ${who}`
+    }
+    case 'conversion':
+      return `${f.people === 'user' ? 'signed-in user' : 'visitor'} conversion from ${on(f.from_event, f.from_path)} to ${on(f.to_event, f.to_path)}`
+  }
+  const source = describeSource(a)
+  return `the ${source.charAt(0).toLowerCase()}${source.slice(1)}`
+}
+
+/**
+ * An alert's whole rule as one sentence in three parts, the middle one the
+ * condition the page sets in bold: `Alert when visitor conversion from
+ * signup to activated is ` `below 50%` ` over 7 days.`, `Alert when `
+ * `more than 6 hours` ` pass without a signup event.`; null for a broken
+ * alert, whose definition no longer holds.
+ */
+export function ruleSentenceParts(a: Alert): [string, string, string] | null {
+  if (a.kind === '') return null
+  const c = a.condition
+  if (c.type === 'silence') {
+    const f = a.fields ?? {}
+    const pass = c.hours === 1 ? 'passes' : 'pass'
+    const what = a.template === 'no_events' ? `a ${f.event} event${f.path ? ` on ${f.path}` : ''}` : a.where?.length ? 'an event matching the filters' : 'any event'
+    return ['Alert when ', `more than ${plural(c.hours, 'hour')}`, ` ${pass} without ${what}.`]
+  }
+  const parts = conditionParts(a)
+  if (!parts) return null
+  const [lead, condition, tail] = parts
+  return [`Alert when ${ruleSubject(a)} ${lead}`, condition, `${tail}.`]
+}
+
+/** An alert's whole rule as one sentence, as its page shows it (`ruleSentenceParts` joined); empty for a broken alert. */
+export function ruleSentence(a: Alert): string {
+  return ruleSentenceParts(a)?.join('') ?? ''
+}
+
+/**
+ * What an alert's minimum volume does, as its page says it under the rule:
+ * `Fewer than 25 visitors at signup gives a No data result.` for a
+ * conversion, the first step (or the step before) for another funnel, the
+ * volume metric for a stat with one, the comparison period for a change on
+ * a stat without; empty when the alert has none or it means nothing to the
+ * server (docs/twillingate.md, Alerts: min_volume).
+ */
+export function volumeFloorText(a: Alert): string {
+  if (a.kind === '' || !(a.min_volume > 0) || !takesMinVolume(a.kind, a.condition, a.read)) return ''
+  const n = grouped.format(a.min_volume)
+  const end = 'gives a No data result.'
+  if (a.kind === 'funnel') {
+    if (a.template === 'conversion') {
+      const f = { ...TEMPLATE_DEFAULTS.conversion, ...(a.fields ?? {}) }
+      const who = f.people === 'user' ? 'signed-in users' : 'visitors'
+      return `Fewer than ${n} ${who} at ${f.from_event}${f.from_path ? ` on ${f.from_path}` : ''} ${end}`
+    }
+    return `Fewer than ${n} people at ${a.read.from === 'previous' ? 'the step before' : 'the first step'} ${end}`
+  }
+  if (a.read.volume) return `A ${a.read.volume} under ${n} ${end}`
+  return `Under ${n} in the comparison period ${end}`
+}
+
+/**
+ * The minimum volume input's hint: what it counts, as the server measures
+ * it (internal/alerts/evaluate.go, volumeOf) for an alert of `kind` reading
+ * `read` under a condition of `type` (the draft's). A funnel's people at
+ * the step its read divides by (the first, or the step before); a stat's
+ * volume metric in the current window; a change on a stat without one, the
+ * comparison period. Empty where the server takes none.
+ */
+export function minVolumeHint(kind: Alert['kind'], type: AlertCondition['type'], read: AlertRead): string {
+  const off = '0 turns this off.'
+  if (kind === 'funnel') return `Skip checks with fewer than this many people at ${read.from === 'previous' ? 'the step before the one read' : 'the first step'}. ${off}`
+  if (kind !== 'stat') return ''
+  if (read.volume) return `Skip checks with fewer than this many ${read.volume} in the window. ${off}`
+  if (type === 'change') return `Applies to the comparison period. ${off}`
+  return ''
+}
+
+const utcDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+const utcDayYear = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+
+/** The UTC days a metric check read, ending on `lastDay` (YYYY-MM-DD): `Nov 28 UTC`, `Nov 22–28 UTC`, `Oct 30 – Nov 5 UTC`, the years said when they differ; empty without a last day or a window. */
+export function windowText(lastDay: string, days: number): string {
+  if (!lastDay || !(days >= 1)) return ''
+  const end = new Date(`${lastDay}T00:00:00Z`)
+  if (Number.isNaN(end.getTime())) return ''
+  const start = new Date(end.getTime() - (days - 1) * 86_400_000)
+  if (days === 1) return `${utcDay.format(end)} UTC`
+  if (start.getUTCFullYear() !== end.getUTCFullYear()) return `${utcDayYear.format(start)} – ${utcDayYear.format(end)} UTC`
+  if (start.getUTCMonth() !== end.getUTCMonth()) return `${utcDay.format(start)} – ${utcDay.format(end)} UTC`
+  return `${utcDay.format(start)}–${end.getUTCDate()} UTC`
 }
 
 /** The one source a preview or save body carries: the template's, else a silence alert's `where`, else `query` with `read`. list_alerts returns `query` beside the others, and the server refuses two. */
@@ -204,4 +359,48 @@ export function warningsText(warnings: string[]): string[] {
   const names = warnings.map(neverSentEvent).filter((n): n is string => n !== null)
   const others = warnings.filter((w) => neverSentEvent(w) === null)
   return names.length > 0 ? [`Never sent yet: ${names.join(', ')}`, ...others] : others
+}
+
+/** The status card's line of recent values (`recentSeries`). */
+export interface RecentSeries {
+  /** Oldest first; a null value breaks the line (a check with no value, a failed or a broken one). */
+  points: { value: number | null; breached: boolean }[]
+  /** The index of the newest point with a value: the one reading marked. */
+  latest: number
+  /** A threshold rule's value, drawn as a dashed line; null for a change rule, which is said against a comparison. */
+  threshold: number | null
+  /** The threshold's label: `50% threshold`; empty without one. */
+  thresholdLabel: string
+  /** The vertical scale: the values and the threshold, with a little room above and below (never under 0 for values that are not). */
+  domain: [number, number]
+}
+
+/**
+ * A metric alert's recent values for its status card, from `recent`
+ * (newest first, at most 14) turned oldest first; null for a silence or a
+ * broken alert, and with fewer than two readings to join.
+ */
+export function recentSeries(a: Alert): RecentSeries | null {
+  if (a.kind !== 'stat' && a.kind !== 'funnel') return null
+  // Reversed into a copy: `recent` is the query cache's.
+  const points = [...a.recent].reverse().map((e) => ({
+    value: e.value !== null && e.outcome !== 'error' && e.outcome !== 'broken' ? e.value : null,
+    breached: e.outcome === 'breached',
+  }))
+  const values = points.flatMap((p) => (p.value === null ? [] : [p.value]))
+  if (values.length < 2) return null
+  const latest = points.findLastIndex((p) => p.value !== null)
+  const c = a.condition
+  const threshold = c.type === 'threshold' ? c.value : null
+  const scaled = threshold === null ? values : [...values, threshold]
+  const lo = Math.min(...scaled)
+  const hi = Math.max(...scaled)
+  const pad = hi > lo ? (hi - lo) * 0.15 : Math.abs(hi) * 0.1 || 1
+  return {
+    points,
+    latest,
+    threshold,
+    thresholdLabel: threshold === null ? '' : `${thresholdText(a.unit, threshold)} threshold`,
+    domain: [lo >= 0 ? Math.max(0, lo - pad) : lo - pad, hi + pad],
+  }
 }

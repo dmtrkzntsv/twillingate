@@ -36,12 +36,15 @@ test('an alert is listed, edited, checked, snoozed, woken, archived and restored
   await row.click()
   await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/alerts/${alertId}$`))
   await expect(page.getByRole('heading', { name: 'Page views' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Watches' })).toContainText('Count of $page_view')
+  await expect(page.getByRole('region', { name: 'Rule' })).toContainText('the count of $page_view')
 
   // A new threshold is a new definition: saving it asks for a check.
-  const settings = page.getByRole('form', { name: 'Alert settings' })
-  await settings.getByLabel('Threshold', { exact: true }).fill('5')
-  await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.getByRole('button', { name: 'Edit alert', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: 'Edit alert' })
+  await editor.getByLabel('Threshold', { exact: true }).fill('5')
+  await editor.getByRole('button', { name: 'Preview changes' }).click()
+  // Saving a new definition waits for its historical preview to answer.
+  await editor.getByRole('button', { name: 'Save changes' }).click({ timeout: 30_000 })
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   // The runner serves it on its next tick, within a minute; whatever it
   // finds, the check is then no longer pending. Read from the server, since
@@ -60,31 +63,31 @@ test('an alert is listed, edited, checked, snoozed, woken, archived and restored
   const checkNow = page.getByRole('button', { name: 'Check now' })
   await expect(checkNow).toBeVisible({ timeout: 10_000 })
   await expect(checkNow).not.toHaveAttribute('aria-disabled', 'true')
-  await expect(page.getByRole('region', { name: 'History' }).locator('tbody tr').first()).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByRole('region', { name: 'Recent checks' }).locator('tbody tr').first()).toBeVisible({ timeout: 10_000 })
 
   // Snooze for a day, then wake.
-  await page.getByRole('button', { name: 'Snooze', exact: true }).click()
-  await page.getByRole('menuitem', { name: '1 day' }).click()
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Snooze for 1 day' }).click()
   await expect(page.getByText(/^Snoozed until /)).toBeVisible()
   await page.getByRole('button', { name: 'Wake', exact: true }).click()
   await expect(page.getByText(/^Snoozed until /)).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Snooze', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Edit alert', exact: true })).toBeVisible()
 
   // Archive: the page stays, with Restore, and the alert moves to the Archived list.
-  await page.getByRole('button', { name: 'Archive', exact: true }).click()
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Archive', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Restore', exact: true })).toBeVisible()
-  const lists = page.getByRole('navigation', { name: 'Alert lists' })
-  await expect(lists.getByRole('link', { name: 'Archived' })).toHaveAttribute('aria-current', 'page')
-  await lists.getByRole('link', { name: 'Archived' }).click()
+  await expect(page.getByRole('navigation', { name: 'Alert lists' })).toHaveCount(0)
+  await page.getByRole('link', { name: 'Back to archived alerts' }).click()
   await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/alerts\\?show=archived$`))
   await page.getByRole('list', { name: 'Alerts' }).getByRole('link', { name: /^Page views/ }).click()
   await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/alerts/${alertId}`))
 
   // Restore: live again, with its actions back.
   await page.getByRole('button', { name: 'Restore', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Archive', exact: true })).toBeVisible()
-  await expect(lists.getByRole('link', { name: 'Live' })).toHaveAttribute('aria-current', 'page')
-  await lists.getByRole('link', { name: 'Live' }).click()
+  await expect(page.getByRole('button', { name: 'Edit alert', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Back to alerts' }).click()
+  await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/alerts$`))
   await expect(page.getByRole('list', { name: 'Alerts' }).getByRole('link', { name: /^Page views/ })).toBeVisible()
 })
 
@@ -97,27 +100,31 @@ test('an alert is created through the New alert wizard', async ({ page, request 
 
     await page.getByRole('button', { name: 'New alert' }).click()
     const dialog = page.getByRole('dialog', { name: 'New alert' })
-    await expect(dialog.getByText('Step 1 of 3')).toBeVisible()
-    await dialog.getByRole('button', { name: /^Event count/ }).click()
+    await expect(dialog.getByRole('heading', { name: 'Set the rule' })).toBeVisible()
 
-    // Choosing a template goes on to step 2. The project has no events yet: `$page_view` is always offered first.
-    await expect(dialog.getByText('Step 2 of 3')).toBeVisible()
+    // Nothing filled: Preview alert stays on the rule and says what is missing, in one line.
+    await dialog.getByRole('button', { name: 'Preview alert' }).click()
+    await expect(dialog.getByText('Pick an event and a threshold to preview.')).toBeVisible()
+    await expect(dialog.getByLabel('Event', { exact: true })).toBeFocused()
+
+    // Watch starts on Event count. The project has no events yet: `$page_view` is always offered first.
     await dialog.getByLabel('Event', { exact: true }).selectOption('$page_view')
     await dialog.getByLabel('Threshold', { exact: true }).fill('0.5')
-    await dialog.getByRole('button', { name: 'Next' }).click()
+    await dialog.getByRole('button', { name: 'Preview alert' }).click()
 
     // The backtest answers with its sentence, whatever it found, and the name is suggested.
-    await expect(dialog.getByText('Step 3 of 3')).toBeVisible()
-    await expect(dialog.getByText(/^Would (not )?have fired/)).toBeVisible({ timeout: 30_000 })
+    await expect(dialog.getByRole('heading', { name: 'Historical preview' })).toBeVisible()
+    await expect(dialog.getByText(/^(Breached on \d+ of \d+ days|No data for any of the last \d+ days)$/)).toBeVisible({ timeout: 30_000 })
+    await dialog.getByRole('button', { name: 'Edit name' }).click()
     const name = await dialog.getByLabel('Name', { exact: true }).inputValue()
     expect(name).toMatch(/^Count of \$page_view below /)
 
-    await dialog.getByRole('button', { name: 'Create alert' }).click()
+    await dialog.getByRole('button', { name: 'Create alert' }).click({ timeout: 30_000 })
     await expect(page.getByText('Alert created', { exact: true })).toBeVisible()
     await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/alerts/\\d+`))
     await expect(dialog).toHaveCount(0)
     await expect(page.getByRole('heading', { name })).toBeVisible()
-    await expect(page.getByRole('region', { name: 'Watches' })).toContainText('Count of $page_view')
+    await expect(page.getByRole('region', { name: 'Rule' })).toContainText('the count of $page_view')
 
     // The live list has its row.
     await page.goto(`/app/projects/${id}/alerts`)

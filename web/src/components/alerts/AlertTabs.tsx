@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { ArrowLeftIcon } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 import { linkTab } from '@/components/projects/SettingsTabs'
 import { ALERTS_ID, tabPath } from '@/lib/project-tabs'
@@ -19,15 +20,17 @@ function listPath(projectId: number, archived: boolean, search: string): string 
 }
 
 /**
- * The Alerts page's tab row: Live and Archived, the project's two lists of
- * alerts, as links shown as tabs (as `SettingsTabs` are), so each always
- * opens its list, the current one included from an alert's page. Two short
- * words, they fit a phone's row as they are. On a list the current tab is
- * the one `?show` picks; on an alert's page it is the list the alert is
- * in, read from the lists the alert's page reads (their cache shared): Live
- * while the live list holds it, Archived once the archived list (read only
- * when the live one lacks it) does, and none while they load or when
- * neither holds it (a purged alert, a wrong link).
+ * The Alerts page's tab row. On a list it holds Live and Archived, the
+ * project's two lists of alerts, as links shown as tabs (as `SettingsTabs`
+ * are), each always opening its list, the current one included: the one
+ * `?show` picks is current. Two short words, they fit a phone's row as they
+ * are. On an alert's page (the Edit alert dialog opens there too) the row
+ * holds no tabs but one quiet back link, "← Alerts" to the live list or
+ * "← Archived alerts" to `?show=archived`, keeping the range. The list is
+ * the one the alert is in, read from the lists the alert's page reads (their
+ * cache shared): the archived one once it (read only when the live one lacks
+ * the alert) holds it, else the live one, also while they load and when
+ * neither holds the alert (a purged alert, a wrong link).
  */
 export default function AlertTabs({ projectId, alertId, search }: Props) {
   const [url] = useSearchParams()
@@ -38,11 +41,23 @@ export default function AlertTabs({ projectId, alertId, search }: Props) {
   const live = useQuery({ ...alertsQuery(projectId, false), enabled: id !== null })
   const inLive = live.data?.alerts.some((a) => a.id === id) ?? false
   const archived = useQuery({ ...alertsQuery(projectId, true), enabled: id !== null && live.data !== undefined && !inLive })
-  let current: 'live' | 'archived' | null
-  if (!onAlert) current = url.get('show') === 'archived' ? 'archived' : 'live'
-  else if (inLive) current = 'live'
-  else if (archived.data?.alerts.some((a) => a.id === id)) current = 'archived'
-  else current = null
+
+  if (onAlert) {
+    const inArchived = !inLive && (archived.data?.alerts.some((a) => a.id === id) ?? false)
+    return (
+      <div className="flex h-full min-w-0 items-center">
+        <Link
+          to={listPath(projectId, inArchived, search)}
+          aria-label={inArchived ? 'Back to archived alerts' : 'Back to alerts'}
+          className="inline-flex h-[calc(100%-1px)] min-w-0 items-center gap-1.5 rounded-md border border-transparent px-3 py-1 text-sm font-medium whitespace-nowrap text-foreground/60 transition-all hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring dark:text-muted-foreground dark:hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0"
+        >
+          <ArrowLeftIcon aria-hidden />
+          {inArchived ? 'Archived alerts' : 'Alerts'}
+        </Link>
+      </div>
+    )
+  }
+  const current: 'live' | 'archived' = url.get('show') === 'archived' ? 'archived' : 'live'
 
   const tabs = [
     { id: 'live', title: 'Live', to: listPath(projectId, false, search) },
