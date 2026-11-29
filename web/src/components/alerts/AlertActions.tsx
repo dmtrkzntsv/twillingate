@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { ArchiveRestoreIcon, BellIcon, MoreHorizontalIcon, PencilIcon, PlayIcon, RefreshCwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -55,6 +56,8 @@ export function CheckNow({ alert, actions, projectArchived = false }: { alert: A
  */
 export default function AlertActions({ alert, actions, onEdit }: { alert: Alert; actions: Actions; onEdit: () => void }) {
   const { id } = alert
+  // Set by the menu's Edit alert until the menu has closed.
+  const editing = useRef(false)
   if (alert.archived_at !== '') {
     return (
       <Button type="button" size="sm" disabled={actions.pending} onClick={() => void actions.restore(id)}>
@@ -90,15 +93,24 @@ export default function AlertActions({ alert, actions, onEdit }: { alert: Alert;
   return (
     <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-end">
       {primary}
-      {/* Not modal, so Edit alert can open its dialog from here without the menu's focus trap in the way. */}
-      <DropdownMenu modal={false}>
+      <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="outline" size="icon-sm" aria-label="More actions" disabled={actions.pending}>
             <MoreHorizontalIcon />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-44">
-          {(paused || snoozed) && <DropdownMenuItem onSelect={onEdit}>Edit alert</DropdownMenuItem>}
+        <DropdownMenuContent
+          align="end"
+          className="min-w-44"
+          // Edit alert opens its dialog once the menu has closed, so the menu's focus return and pointer lock never fight the dialog's.
+          onCloseAutoFocus={(e) => {
+            if (!editing.current) return
+            editing.current = false
+            e.preventDefault()
+            onEdit()
+          }}
+        >
+          {(paused || snoozed) && <DropdownMenuItem onSelect={() => (editing.current = true)}>Edit alert</DropdownMenuItem>}
           {!paused &&
             !snoozed &&
             SNOOZES.map((s) => (
