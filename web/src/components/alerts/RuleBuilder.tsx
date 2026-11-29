@@ -98,14 +98,14 @@ function Words({ children }: { children: ReactNode }) {
   )
 }
 
-/** A number input with `%` after it, kept on one line so the sign never wraps away from its number. */
-function Percent({ children }: { children: ReactNode }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-      {children}
-      <span>%</span>
-    </span>
-  )
+/** A number input with what follows it (`%`, `over 7 days.`), kept on one line so a unit or the window never wraps away from its number. */
+function Figure({ children }: { children: ReactNode }) {
+  return <span className="inline-flex items-center gap-1.5 whitespace-nowrap">{children}</span>
+}
+
+/** The condition's selector and its figure, together on a line while they fit; a long selector takes its own line rather than leave its figure on the next. */
+function Condition({ children }: { children: ReactNode }) {
+  return <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-2">{children}</span>
 }
 
 /** The minimum volume's hint: what it counts for the alert's kind and condition. */
@@ -124,20 +124,24 @@ interface Props {
   errors: Partial<Record<string, string>>
   /** Inputs as typed; a template's fields only the keys changed. */
   onChange: (patch: DraftEdits) => void
-  /** The New alert wizard's **Watch** select; without it the source is fixed, and said as text. */
+  /** The New alert wizard's **Watch** select; without it the source is fixed, and said as the heading (`Conversion rule`). */
   watch?: (template: Template) => void
 }
 
 /**
  * The rule of an alert as one sentence with its controls inline (docs/twillingate.md,
  * Alerts and Templates), shared by the New alert wizard and the alert's editor:
- * **Watch** (the template; a select in the wizard, text otherwise), then
- * `Alert me when the count of [Event] [is below] [10] a day.`, a line saying
- * when it is checked, and **More options** (the people counted, the paths
- * narrowing an event, the window, the minimum volume where the server takes
- * one), whose active restrictions are listed beside it while it is closed.
- * One selector picks the condition: a threshold's comparison or a change's
- * direction, a change also saying what it is compared with. A silence rule
+ * **Watch** (the template; a select in the wizard, a heading such as
+ * `Conversion rule` otherwise), then `Alert me when the count of [Event]
+ * [is below] [10] a day.`, a line saying when it is checked, and **More
+ * options** (the people counted and the window, the paths narrowing an
+ * event, the minimum volume where the server takes one), whose active
+ * restrictions are listed beside it while it is closed. One selector picks
+ * the condition: a threshold's comparison or a change's direction, a change
+ * also saying what it is compared with; the selector and its number (with
+ * its unit and window) stay on one line while they fit, the selector taking
+ * a line of its own when they do not. On a phone a conversion's From event
+ * and To event are labelled, full-width selects. A silence rule
  * reads `More than [6] hours pass without a [Event] event.` Event pickers
  * offer the names the project sent in the last 30 days, `$page_view` first
  * and the field's own value kept even when the list lacks it; a page path
@@ -204,7 +208,7 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
         inputMode={opts.numeric ? 'numeric' : 'decimal'}
         placeholder={opts.placeholder}
         autoComplete="off"
-        className="w-24"
+        className="w-16 px-2.5"
         value={draft[key]}
         onChange={(e) => onChange({ [key]: e.target.value })}
         {...errorProps(fid(key), error)}
@@ -236,16 +240,26 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
         </>
       )
       break
-    case 'conversion':
+    case 'conversion': {
+      // On a phone each step is a labelled, full-width select of its own line; from sm the sentence reads on: `from [signup] to [paid]`.
+      const step = (f: EventField, word: string) => (
+        <div key={f.key} className="flex w-full min-w-0 flex-col gap-1.5 sm:contents [&_[data-slot=native-select-wrapper]]:w-full sm:[&_[data-slot=native-select-wrapper]]:w-fit">
+          <Label htmlFor={fid(f.key)} className="sm:hidden">
+            {f.label}
+          </Label>
+          <span className="hidden sm:inline">{` ${word} `}</span>
+          {eventSelect(f)}
+        </div>
+      )
       subject = (
         <>
-          <Words>Alert me when conversion from</Words>
-          {eventSelect(EVENT_FIELDS.conversion[0])}
-          <Words>to</Words>
-          {eventSelect(EVENT_FIELDS.conversion[1])}
+          <Words>Alert me when conversion</Words>
+          {step(EVENT_FIELDS.conversion[0], 'from')}
+          {step(EVENT_FIELDS.conversion[1], 'to')}
         </>
       )
       break
+    }
     case 'no_events':
       subject = null
       break
@@ -279,32 +293,39 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
     const fraction = alert.unit === 'fraction'
     const choice = choiceOf(draft)
     const against = againstLabels(draft.windowDays)
+    const operator =
+      types.length > 1 ? (
+        <NativeSelect id={fid('condition')} aria-label="Condition" value={choice} onChange={(e) => onChange(choicePatch(e.target.value as Choice))}>
+          {CHOICES.map(([v, label]) => (
+            <NativeSelectOption key={v} value={v}>
+              {label}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      ) : (
+        <Words>{draft.op === 'above' ? 'is above' : 'is below'}</Words>
+      )
     sentence = (
       <>
         {subject}
-        {types.length > 1 ? (
-          <NativeSelect id={fid('condition')} aria-label="Condition" value={choice} onChange={(e) => onChange(choicePatch(e.target.value as Choice))}>
-            {CHOICES.map(([v, label]) => (
-              <NativeSelectOption key={v} value={v}>
-                {label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        ) : (
-          <Words>{draft.op === 'above' ? 'is above' : 'is below'}</Words>
-        )}
         {draft.conditionType === 'threshold' ? (
-          <>
-            {fraction ? (
-              <Percent>{numberInput('value', 'Threshold', { placeholder: 'e.g. 20' })}</Percent>
-            ) : (
-              numberInput('value', 'Threshold', { placeholder: 'e.g. 10' })
-            )}
-            <Words>{`${windowPhrase(draft.windowDays)}.`}</Words>
-          </>
+          <Condition>
+            {operator}
+            <Figure>
+              {numberInput('value', 'Threshold', { placeholder: fraction ? '20' : '10' })}
+              {fraction && <span>%</span>}
+              <Words>{`${windowPhrase(draft.windowDays)}.`}</Words>
+            </Figure>
+          </Condition>
         ) : (
           <>
-            <Percent>{numberInput('percent', 'Percent')}</Percent>
+            <Condition>
+              {operator}
+              <Figure>
+                {numberInput('percent', 'Percent')}
+                <span>%</span>
+              </Figure>
+            </Condition>
             <Words>compared with</Words>
             <NativeSelect id={fid('against')} aria-label="Compared with" className="max-w-full" value={draft.against} onChange={(e) => onChange({ against: e.target.value as AlertDraft['against'] })}>
               <NativeSelectOption value="previous">{against.previous}</NativeSelectOption>
@@ -316,7 +337,7 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
     )
   }
 
-  // More options: the people, the paths, the window and the minimum volume, each only where the rule has it.
+  // More options, in pairs on two columns: the people and the window, the paths (a conversion's from and to side by side), then the minimum volume across both with its hint; each only where the rule has it.
   const options: ReactNode[] = []
   const summary: string[] = []
   if (people) {
@@ -332,17 +353,6 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
       </Field>
     )
     if (signedIn) summary.push('Signed-in users')
-  }
-  for (const f of template ? EVENT_FIELDS[template] : []) {
-    const p = f.path
-    if (!p || (p.viewsOnly && fields[f.key] !== PAGE_VIEW)) continue
-    const value = fields[p.key] ?? ''
-    options.push(
-      <Field key={p.key} id={fid(p.key)} label={p.label}>
-        <Input id={fid(p.key)} name={p.key} value={value} placeholder="Every page" autoComplete="off" onChange={(e) => setField({ [p.key]: e.target.value })} />
-      </Field>
-    )
-    if (value) summary.push(template === 'conversion' ? `${p.key === 'from_path' ? 'from' : 'to'} ${value}` : value)
   }
   if (!silence) {
     options.push(
@@ -363,20 +373,33 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
       </Field>
     )
   }
+  for (const f of template ? EVENT_FIELDS[template] : []) {
+    const p = f.path
+    if (!p || (p.viewsOnly && fields[f.key] !== PAGE_VIEW)) continue
+    const value = fields[p.key] ?? ''
+    options.push(
+      <Field key={p.key} id={fid(p.key)} label={p.label}>
+        <Input id={fid(p.key)} name={p.key} value={value} placeholder="Every page" autoComplete="off" onChange={(e) => setField({ [p.key]: e.target.value })} />
+      </Field>
+    )
+    if (value) summary.push(template === 'conversion' ? `${p.key === 'from_path' ? 'from' : 'to'} ${value}` : value)
+  }
   if (alert.kind !== '' && draftTakesMinVolume(alert, draft)) {
     options.push(
-      <Field key="volume" id={fid('minVolume')} label="Minimum volume" hint={volumeHint(alert, draft)} error={errors.minVolume}>
-        <Input
-          id={fid('minVolume')}
-          name="minVolume"
-          inputMode="numeric"
-          autoComplete="off"
-          className="w-24"
-          value={draft.minVolume}
-          onChange={(e) => onChange({ minVolume: e.target.value })}
-          {...errorProps(fid('minVolume'), errors.minVolume)}
-        />
-      </Field>
+      <div key="volume" className="min-w-0 sm:col-span-2">
+        <Field id={fid('minVolume')} label="Minimum volume" hint={volumeHint(alert, draft)} error={errors.minVolume}>
+          <Input
+            id={fid('minVolume')}
+            name="minVolume"
+            inputMode="numeric"
+            autoComplete="off"
+            className="w-24"
+            value={draft.minVolume}
+            onChange={(e) => onChange({ minVolume: e.target.value })}
+            {...errorProps(fid('minVolume'), errors.minVolume)}
+          />
+        </Field>
+      </div>
     )
     const v = Number(draft.minVolume)
     if (draft.minVolume.trim() !== '' && v > 0) summary.push(`minimum ${draft.minVolume.trim()}`)
@@ -401,9 +424,7 @@ export default function RuleBuilder({ projectId, alert, draft, errors, onChange,
         </div>
       ) : (
         source && (
-          <p className="text-sm">
-            <span className="font-medium">Watch</span> <span className="text-muted-foreground">{source}</span>
-          </p>
+          <h4 className="text-sm font-semibold">{source} rule</h4>
         )
       )}
       {template && names.error && !names.data && <LoadError what="the event names" error={names.error} onRetry={() => void names.refetch()} />}

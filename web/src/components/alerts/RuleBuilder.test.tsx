@@ -19,10 +19,10 @@ function show(a: Alert, over: Partial<AlertDraft> = {}, errors: Partial<Record<s
   return onChange
 }
 
-/** The rule's words, its controls left out (a select's options are text too). */
+/** The rule's words, its controls and a phone's labels left out (a select's options are text too). */
 function words() {
   const rule = screen.getByRole('group', { name: 'Rule' }).cloneNode(true) as HTMLElement
-  rule.querySelectorAll('select').forEach((el) => el.remove())
+  rule.querySelectorAll('select, label').forEach((el) => el.remove())
   return rule.textContent!.replace(/\s+/g, ' ').trim()
 }
 
@@ -33,9 +33,43 @@ describe('RuleBuilder', () => {
   it('reads a conversion rule as one sentence, its source fixed and said as text', () => {
     show(conversion({ from_event: 'signup', to_event: 'paid' }))
     expect(screen.queryByLabelText('Watch')).toBeNull()
-    expect(screen.getByText('Conversion')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Conversion rule' })).toBeInTheDocument()
     expect(words()).toBe('Alert me when conversion from to % over 7 days.')
     expect(screen.getByLabelText('Threshold')).toHaveValue('20')
+  })
+
+  it("labels a conversion's steps on a phone, where each takes a full-width line, and reads them into the sentence from sm", () => {
+    show(conversion({ from_event: 'signup', to_event: 'paid' }))
+    for (const [label, word] of [
+      ['From event', 'from'],
+      ['To event', 'to'],
+    ]) {
+      const select = screen.getByRole('combobox', { name: label })
+      const step = select.closest('.sm\\:contents')!
+      expect(step).toHaveClass('w-full')
+      expect(within(step as HTMLElement).getByText(label, { selector: 'label' })).toHaveClass('sm:hidden')
+      expect(within(step as HTMLElement).getByText(word)).toHaveClass('hidden', 'sm:inline')
+    }
+  })
+
+  it('keeps the condition with its number, unit and window, the number narrow', () => {
+    show(conversion({ from_event: 'signup', to_event: 'paid' }))
+    const value = screen.getByLabelText('Threshold')
+    expect(value).toHaveClass('w-16')
+    const figure = value.parentElement!
+    expect(figure).toHaveClass('whitespace-nowrap')
+    expect(figure).toHaveTextContent('% over 7 days.')
+    // The selector and the figure wrap as a pair, the selector taking its own line only when they do not fit.
+    expect(figure.parentElement).toContainElement(screen.getByLabelText('Condition'))
+    expect(figure.parentElement).toHaveClass('flex-wrap')
+  })
+
+  it('pairs More options: People and Window, the two paths, then Minimum volume across both columns', async () => {
+    show(conversion({ from_event: 'signup', to_event: 'paid' }))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'More options' }))
+    const labels = [...document.querySelectorAll('[data-slot=collapsible-content] label')].map((l) => l.textContent)
+    expect(labels).toEqual(['People', 'Window', 'From page path', 'To page path', 'Minimum volume'])
+    expect(screen.getByLabelText('Minimum volume').closest('.sm\\:col-span-2')).not.toBeNull()
   })
 
   it('maps the one condition selector onto a threshold or a change', async () => {
