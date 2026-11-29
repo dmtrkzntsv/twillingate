@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { ChevronDownIcon } from 'lucide-react'
-import { describeSource, ruleSentence } from '@/lib/alerts'
+import { describeSource, ruleSentenceParts, volumeFloorText } from '@/lib/alerts'
 import type { Alert } from '@/lib/api'
 
 /** Whether an alert's query is worth showing: one no template made (an agent's), or a broken one's, whatever made it, since its template line would describe what no longer holds. */
@@ -39,16 +39,29 @@ export function ViewQuery({ alert }: { alert: Alert }) {
 }
 
 /**
- * The **Rule** of an alert, read-only: one sentence (`Alert when visitor
- * conversion from signup to activated is below 50% over 7 days.`), or for a
- * broken alert that its definition no longer holds; then, for an alert no
- * template made or a broken one, **View query**.
+ * The **Rule** of an alert, read-only: one sentence, its condition in bold
+ * (`Alert when visitor conversion from signup to activated is **below
+ * 50%** over 7 days.`), or for a broken alert that its definition no
+ * longer holds; what its minimum volume does, when it has one; then, for
+ * an alert no template made or a broken one, **View query**.
  */
 export default function AlertDefinition({ alert }: { alert: Alert }) {
-  const sentence = ruleSentence(alert) || describeSource(alert)
+  const parts = ruleSentenceParts(alert)
+  const floor = volumeFloorText(alert)
   return (
-    <section aria-label="Rule" className="flex min-w-0 flex-col gap-2">
-      <p className="text-base [overflow-wrap:anywhere] text-foreground">{sentence}</p>
+    <section aria-label="Rule" className="flex w-full min-w-0 flex-col gap-2">
+      <p className="text-base [overflow-wrap:anywhere] text-foreground">
+        {parts ? (
+          <>
+            {parts[0]}
+            <strong className="font-semibold">{parts[1]}</strong>
+            {parts[2]}
+          </>
+        ) : (
+          describeSource(alert)
+        )}
+      </p>
+      {floor && <p className="text-sm text-muted-foreground">{floor}</p>}
       {showsQuery(alert) && <ViewQuery alert={alert} />}
     </section>
   )

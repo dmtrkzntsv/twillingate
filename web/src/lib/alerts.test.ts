@@ -10,8 +10,12 @@ import {
   describeSource,
   formatAlertValue,
   inputToThreshold,
+  formatAge,
+  listValueText,
+  recentSeries,
   ruleSentence,
-  silenceAgeText,
+  ruleSentenceParts,
+  volumeFloorText,
   windowText,
   warningsText,
   warningText,
@@ -59,12 +63,12 @@ describe('formatAlertValue', () => {
     expect(formatAlertValue('fraction', 0.034)).toBe('3.4%')
     expect(formatAlertValue('number', 2.5)).toBe('2.5')
     expect(formatAlertValue('number', 2.456)).toBe('2.46')
-    expect(formatAlertValue('hours', 7.9)).toBe('7h')
-    expect(formatAlertValue('hours', 0.75)).toBe('45m')
+    expect(formatAlertValue('hours', 7.9)).toBe('7 h')
+    expect(formatAlertValue('hours', 0.75)).toBe('45 min')
   })
   it('floors an age at 0, as the server does, so a clock ahead of the check never reads negative', () => {
-    expect(formatAlertValue('hours', -9.27)).toBe('0m')
-    expect(formatAlertValue('hours', -0.01)).toBe('0m')
+    expect(formatAlertValue('hours', -9.27)).toBe('<1 min')
+    expect(formatAlertValue('hours', -0.01)).toBe('<1 min')
   })
   it('says a dash for nothing', () => {
     for (const u of ['count', 'fraction', 'number', 'hours', ''] as const) expect(formatAlertValue(u, null)).toBe('—')
@@ -387,16 +391,123 @@ describe('windowText', () => {
   })
 })
 
-describe('silenceAgeText', () => {
-  it.each<[number | null, string]>([
-    [0, 'At last check, the latest event was less than a minute old'],
-    [-9.3, 'At last check, the latest event was less than a minute old'],
-    [1 / 60, 'At last check, the latest event was 1 minute old'],
-    [0.75, 'At last check, the latest event was 45 minutes old'],
-    [7.9, 'At last check, the latest event was 7 hours old'],
-    [1, 'At last check, the latest event was 1 hour old'],
-    [null, 'At last check, no matching event had been seen'],
-  ])('says an age of %s hours', (hours, said) => {
-    expect(silenceAgeText(hours)).toBe(said)
+describe('formatAge', () => {
+  it.each<[number, string]>([
+    [0, '<1 min'],
+    [0.01, '<1 min'],
+    [-9.3, '<1 min'],
+    [1 / 60, '1 min'],
+    [0.35, '21 min'],
+    [0.75, '45 min'],
+    [59.9 / 60, '59 min'],
+    [1, '1 h'],
+    [7.9, '7 h'],
+    [47.99, '47 h'],
+    [48, '2 days'],
+    [100, '4 days'],
+  ])('says an age of %s hours as %s', (hours, said) => {
+    expect(formatAge(hours)).toBe(said)
+  })
+})
+
+describe('listValueText', () => {
+  it("says a silence alert's event age at its check, with the formatter the card and the history use", () => {
+    expect(listValueText({ kind: 'silence', last_value: 0, last_value_text: 'last event 0m ago' })).toBe('<1 min at check')
+    expect(listValueText({ kind: 'silence', last_value: 7.4, last_value_text: 'last event 7h ago' })).toBe('7 h at check')
+    expect(listValueText({ kind: 'silence', last_value: null, last_value_text: '—' })).toBe('—')
+  })
+  it("says a metric alert's value as the server words it", () => {
+    expect(listValueText({ kind: 'funnel', last_value: 0.161, last_value_text: '16.1%' })).toBe('16.1%')
+  })
+})
+
+describe('ruleSentenceParts', () => {
+  it('sets apart the condition of a threshold, a change and a silence rule', () => {
+    const conversion = alert({ kind: 'funnel', unit: 'fraction', read: { step: '2', from: 'start' }, template: 'conversion', fields: { from_event: 'signup', to_event: 'activated' }, condition: { type: 'threshold', op: 'below', value: 0.5 }, window_days: 7 })
+    expect(ruleSentenceParts(conversion)).toEqual(['Alert when visitor conversion from signup to activated is ', 'below 50%', ' over 7 days.'])
+    const change = alert({ template: 'event_count', fields: { event: 'signup' }, condition: { type: 'change', direction: 'drop', percent: 30, against: 'previous' } })
+    expect(ruleSentenceParts(change)).toEqual(['Alert when the count of signup ', 'drops by at least 30%', ' compared with the previous day.'])
+    const silence = alert({ kind: 'silence', unit: 'hours', template: 'no_events', fields: { event: 'signup' }, condition: { type: 'silence', hours: 6 } })
+    expect(ruleSentenceParts(silence)).toEqual(['Alert when ', 'more than 6 hours', ' pass without a signup event.'])
+  })
+  it('has none for a broken alert', () => {
+    expect(ruleSentenceParts(alert({ kind: '', condition: { type: '' } as unknown as AlertCondition }))).toBeNull()
+  })
+})
+
+describe('volumeFloorText', () => {
+  const conversion = { kind: 'funnel' as const, unit: 'fraction' as const, read: { step: '2', from: 'start' as const }, template: 'conversion' as const, condition: below }
+  it.each<[string, Partial<Alert>, string]>([
+    ['a conversion', { ...conversion, fields: { from_event: 'signup', to_event: 'paid' }, min_volume: 25 }, 'Fewer than 25 visitors at signup gives a No data result.'],
+    [
+      'a conversion of signed-in users from a path',
+      { ...conversion, fields: { from_event: '$page_view', from_path: '/pricing', to_event: 'paid', people: 'user' }, min_volume: 1500 },
+      'Fewer than 1,500 signed-in users at $page_view on /pricing gives a No data result.',
+    ],
+    ['an agent funnel', { kind: 'funnel', unit: 'fraction', read: { step: '3', from: 'start' }, min_volume: 10 }, 'Fewer than 10 people at the first step gives a No data result.'],
+    ['an agent funnel against the step before', { kind: 'funnel', unit: 'fraction', read: { step: '3', from: 'previous' }, min_volume: 10 }, 'Fewer than 10 people at the step before gives a No data result.'],
+    ['a rate with a volume metric', { unit: 'fraction', read: { metric: 'bounce_rate', volume: 'visits' }, min_volume: 50 }, 'A visits under 50 gives a No data result.'],
+    ['a change on a count', { condition: { type: 'change', direction: 'drop', percent: 30, against: 'previous' }, min_volume: 20 }, 'Under 20 in the comparison period gives a No data result.'],
+  ])('says it for %s', (_what, over, said) => {
+    expect(volumeFloorText(alert(over))).toBe(said)
+  })
+  it('says nothing without one, or where the server takes none', () => {
+    expect(volumeFloorText(alert({ ...conversion, fields: { from_event: 'signup', to_event: 'paid' }, min_volume: 0 }))).toBe('')
+    // A threshold on a count: its value is what is watched.
+    expect(volumeFloorText(alert({ min_volume: 25 }))).toBe('')
+    expect(volumeFloorText(alert({ kind: 'silence', unit: 'hours', condition: { type: 'silence', hours: 6 }, min_volume: 25 }))).toBe('')
+  })
+})
+
+describe('recentSeries', () => {
+  const at = (i: number) => `2026-11-${String(28 - i).padStart(2, '0')}T06:00:00Z`
+  /** `recent` newest first, from values oldest first. */
+  const recent = (...rows: [number | null, Alert['recent'][number]['outcome']][]): Alert['recent'] =>
+    rows.map(([value, outcome], i) => ({ at: at(rows.length - 1 - i), value, outcome })).reverse()
+
+  it('turns the newest-first readings oldest first, marking the newest one, without reordering the cache', () => {
+    const r = recent([19.3, 'breached'], [19, 'breached'], [16.1, 'breached'])
+    const before = JSON.stringify(r)
+    const s = recentSeries(alert({ unit: 'number', recent: r, condition: { type: 'threshold', op: 'below', value: 50 } }))!
+    expect(s.points.map((p) => p.value)).toEqual([19.3, 19, 16.1])
+    expect(s.points.every((p) => p.breached)).toBe(true)
+    expect(s.latest).toBe(2)
+    expect(JSON.stringify(r)).toBe(before)
+  })
+
+  it('breaks the line at a check with no value, a failed and a broken one, and marks the newest reading', () => {
+    const s = recentSeries(alert({ recent: recent([5, 'ok'], [null, 'no_data'], [3, 'error'], [6, 'ok'], [2, 'broken'], [7, 'breached'], [null, 'error']) }))!
+    expect(s.points.map((p) => p.value)).toEqual([5, null, null, 6, null, 7, null])
+    expect(s.latest).toBe(5)
+    expect(s.points[5].breached).toBe(true)
+  })
+
+  it("scales a threshold rule to its threshold too, and labels it in the alert's unit", () => {
+    const s = recentSeries(alert({ unit: 'fraction', kind: 'funnel', read: { step: '2', from: 'start' }, recent: recent([0.19, 'breached'], [0.161, 'breached']), condition: { type: 'threshold', op: 'below', value: 0.5 } }))!
+    expect(s.threshold).toBe(0.5)
+    expect(s.thresholdLabel).toBe('50% threshold')
+    expect(s.domain[0]).toBeGreaterThanOrEqual(0)
+    expect(s.domain[0]).toBeLessThan(0.161)
+    expect(s.domain[1]).toBeGreaterThan(0.5)
+  })
+
+  it("draws a change rule's readings alone, its percent being of a comparison", () => {
+    const s = recentSeries(alert({ recent: recent([1500, 'ok'], [900, 'breached']), condition: { type: 'change', direction: 'drop', percent: 30, against: 'previous' } }))!
+    expect(s.threshold).toBeNull()
+    expect(s.thresholdLabel).toBe('')
+    expect(s.domain[0]).toBeLessThan(900)
+    expect(s.domain[1]).toBeGreaterThan(1500)
+  })
+
+  it('gives a flat line room above and below', () => {
+    const s = recentSeries(alert({ recent: recent([4, 'ok'], [4, 'ok']), condition: { type: 'change', direction: 'drop', percent: 30, against: 'previous' } }))!
+    expect(s.domain[0]).toBeLessThan(4)
+    expect(s.domain[1]).toBeGreaterThan(4)
+  })
+
+  it('draws nothing with fewer than two readings, nor for a silence or a broken alert', () => {
+    expect(recentSeries(alert({ recent: recent([5, 'ok'], [null, 'no_data'], [3, 'error']) }))).toBeNull()
+    expect(recentSeries(alert({ kind: 'silence', unit: 'hours', condition: { type: 'silence', hours: 6 }, recent: recent([1, 'ok'], [2, 'ok']) }))).toBeNull()
+    expect(recentSeries(alert({ kind: '', recent: recent([1, 'ok'], [2, 'ok']) }))).toBeNull()
   })
 })

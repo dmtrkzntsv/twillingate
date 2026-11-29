@@ -1,12 +1,13 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
 import type { AlertActions } from '@/hooks/use-alert-actions'
-import { formatAlertValue, silenceAgeText, windowText } from '@/lib/alerts'
+import { formatAge, formatAlertValue, windowText } from '@/lib/alerts'
 import type { Alert } from '@/lib/api'
 import { alertHistoryQuery } from '@/lib/queries'
 import { formatAgo } from '@/lib/units'
 import { CheckNow } from './AlertActions'
 import AlertDefinition from './AlertDefinition'
 import AlertStateBadge from './AlertStateBadge'
+import AlertTrend from './AlertTrend'
 
 const archivedFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 
@@ -32,19 +33,40 @@ function useComparison(projectId: number, a: Alert): string {
   return againstText(a, row.compare)
 }
 
-/** The card's answer: the last value large (with a change's comparison), a silence alert's age at its last check, or that it waits for one. */
+/**
+ * The card's answer: the last value large (with a change's comparison)
+ * beside a line of the recent values, a silence alert's event age at its
+ * last check under that label, or that it waits for one.
+ */
 function Value({ projectId, alert }: { projectId: number; alert: Alert }) {
   const comparison = useComparison(projectId, alert)
   if (alert.state === 'pending') return <p className="text-lg text-muted-foreground">Waiting for a check</p>
-  if (alert.kind === 'silence') return <p className="text-lg font-medium [overflow-wrap:anywhere]">{silenceAgeText(alert.last_value)}</p>
+  if (alert.kind === 'silence') {
+    return (
+      <div className="flex min-w-0 flex-col gap-1">
+        <p className="text-sm text-muted-foreground">Event age at last check</p>
+        {alert.last_value === null ? (
+          <p className="text-lg font-medium">No matching event seen</p>
+        ) : (
+          <p data-testid="alert-value" className="text-4xl leading-none font-semibold tracking-tight tabular-nums">
+            {formatAge(alert.last_value)}
+          </p>
+        )}
+      </div>
+    )
+  }
   if (alert.last_value === null) return null
   return (
-    <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-      <span data-testid="alert-value" className="text-4xl leading-none font-semibold tracking-tight tabular-nums">
-        {alert.last_value_text}
-      </span>
-      {comparison && <span className="text-sm text-muted-foreground tabular-nums">{comparison}</span>}
-    </p>
+    // The line wraps under the value when a long one leaves it no room (a phone).
+    <div className="flex w-full min-w-0 flex-wrap items-end justify-between gap-x-6 gap-y-3">
+      <p className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span data-testid="alert-value" className="text-4xl leading-none font-semibold tracking-tight tabular-nums">
+          {alert.last_value_text}
+        </span>
+        {comparison && <span className="text-sm text-muted-foreground tabular-nums">{comparison}</span>}
+      </p>
+      <AlertTrend alert={alert} />
+    </div>
   )
 }
 
@@ -58,11 +80,12 @@ interface Props {
 }
 
 /**
- * The alert page's anchor: its state, its answer (the last value large; a
- * silence alert's event age at the last check; `Waiting for a check`), why
- * it has no data or is broken, the rule in one sentence, then the UTC days
- * the last check read, when that was, and **Check now**. An archived
- * alert says when it was archived instead, and has no Check now.
+ * The alert page's anchor: its state, its answer (the last value large
+ * beside its recent values; a silence alert's event age at the last check;
+ * `Waiting for a check`), why it has no data or is broken, and the rule in
+ * one sentence close under it; then a footer with the UTC days the last
+ * check read over when that was, and **Check now** at the right. An
+ * archived alert says when it was archived instead, and has no Check now.
  */
 export default function AlertStatus({ projectId, alert, actions, projectArchived, now }: Props) {
   const archived = alert.archived_at !== ''
@@ -80,14 +103,24 @@ export default function AlertStatus({ projectId, alert, actions, projectArchived
         {reason && (
           <p className={`text-sm [overflow-wrap:anywhere] ${alert.state === 'broken' ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`}>{alert.reason}</p>
         )}
+        <AlertDefinition alert={alert} />
       </div>
-      <AlertDefinition alert={alert} />
       {(meta.length > 0 || !archived) && (
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t pt-4">
-          <p data-testid="alert-meta" className="min-w-0 text-sm text-muted-foreground tabular-nums">
-            {meta.join(' · ')}
+        <div className="flex min-w-0 items-center justify-between gap-4 border-t pt-4">
+          {/* One fact a line, so the button keeps its place at the right on a phone. */}
+          <p data-testid="alert-meta" className="flex min-w-0 flex-col text-sm text-muted-foreground tabular-nums">
+            {meta.map((m, i) => (
+              <span key={m}>
+                {m}
+                {i < meta.length - 1 && <span className="sr-only"> · </span>}
+              </span>
+            ))}
           </p>
-          {!archived && <CheckNow alert={alert} actions={actions} projectArchived={projectArchived} />}
+          {!archived && (
+            <div className="shrink-0">
+              <CheckNow alert={alert} actions={actions} projectArchived={projectArchived} />
+            </div>
+          )}
         </div>
       )}
     </section>

@@ -32,6 +32,8 @@ function renderPage(alertId: string) {
 
 const status = () => within(screen.getByRole('region', { name: 'Status' }))
 const meta = () => screen.getByTestId('alert-meta')
+/** The rule's sentence, its condition in bold. */
+const sentence = () => screen.getByRole('region', { name: 'Rule' }).querySelector('p')!
 
 describe('AlertPage', () => {
   it('finds a live alert and shows its name, actions and status card: state, value, rule, days read, when checked, Check now', async () => {
@@ -44,8 +46,11 @@ describe('AlertPage', () => {
     expect(screen.getByRole('button', { name: 'More actions' })).toBeInTheDocument()
     expect(status().getByText('OK')).toBeInTheDocument()
     expect(status().getByTestId('alert-value')).toHaveTextContent('120')
-    expect(within(screen.getByRole('region', { name: 'Rule' })).getByText('Alert when the count of a stat query is below 50 over 7 days.')).toBeInTheDocument()
+    expect(sentence()).toHaveTextContent('Alert when the count of a stat query is below 50 over 7 days.')
+    expect(within(sentence()).getByText('below 50').tagName).toBe('STRONG')
     expect(meta()).toHaveTextContent('Nov 18–24 UTC · Checked 3 h ago')
+    // One fact a line, the separator said only to screen readers, with Check now beside them.
+    expect([...meta().children].map((c) => c.firstChild?.textContent)).toEqual(['Nov 18–24 UTC', 'Checked 3 h ago'])
     expect(status().getByRole('button', { name: 'Check now' })).toBeInTheDocument()
     // The live list had it: the archived one is not asked for.
     expect(spy).toHaveBeenCalledWith(1, false)
@@ -73,7 +78,7 @@ describe('AlertPage', () => {
     expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
     for (const name of ['Check now', 'Edit alert', 'More actions', 'Backtest']) expect(screen.queryByRole('button', { name })).toBeNull()
     expect(meta()).toHaveTextContent('Archived Nov 20, 2026')
-    expect(screen.getByText('Alert when the count of a stat query is below 50 a day.')).toBeInTheDocument()
+    expect(sentence()).toHaveTextContent('Alert when the count of a stat query is below 50 a day.')
     expect(screen.getByRole('region', { name: 'Recent checks' })).toBeInTheDocument()
   })
 
@@ -153,10 +158,12 @@ describe('AlertPage', () => {
     ])
     const user = userEvent.setup()
     renderPage('7')
-    expect(await screen.findByText('At last check, the latest event was 7 hours old')).toBeInTheDocument()
+    expect(await screen.findByText('Event age at last check')).toBeInTheDocument()
+    expect(status().getByTestId('alert-value')).toHaveTextContent(/^7 h$/)
     expect(meta()).toHaveTextContent(/^Checked 21 min ago$/)
     const rule = screen.getByRole('region', { name: 'Rule' })
-    expect(within(rule).getByText('Alert when more than 6 hours pass without an event matching the filters.')).toBeInTheDocument()
+    expect(sentence()).toHaveTextContent('Alert when more than 6 hours pass without an event matching the filters.')
+    expect(within(sentence()).getByText('more than 6 hours').tagName).toBe('STRONG')
     await user.click(within(rule).getByRole('button', { name: 'View query' }))
     expect(rule.querySelector('pre')?.textContent).toBe(JSON.stringify(where, null, 2))
   })
@@ -164,15 +171,72 @@ describe('AlertPage', () => {
   it("says a silence alert's latest event was less than a minute old, never a negative age", async () => {
     serveAlerts([alert({ id: 7, kind: 'silence', unit: 'hours', where: [], condition: { type: 'silence', hours: 6 }, last_day: '', last_value: -9.3 })])
     renderPage('7')
-    expect(await screen.findByText('At last check, the latest event was less than a minute old')).toBeInTheDocument()
+    expect(await screen.findByText('Event age at last check')).toBeInTheDocument()
+    expect(status().getByTestId('alert-value')).toHaveTextContent(/^<1 min$/)
+  })
+
+  it('says when a silence alert had seen no matching event at its last check', async () => {
+    serveAlerts([alert({ id: 7, kind: 'silence', unit: 'hours', where: [], condition: { type: 'silence', hours: 6 }, last_day: '', last_value: null, last_evaluated_at: new Date().toISOString() })])
+    renderPage('7')
+    expect(await screen.findByText('No matching event seen')).toBeInTheDocument()
+    expect(status().queryByTestId('alert-value')).toBeNull()
   })
 
   it('shows the rule of a template alert, without its query', async () => {
     serveAlerts([alert({ id: 7, template: 'event_count', fields: { event: 'signup' } })])
     renderPage('7')
     const rule = await screen.findByRole('region', { name: 'Rule' })
-    expect(within(rule).getByText('Alert when the count of signup is below 50 a day.')).toBeInTheDocument()
+    expect(sentence()).toHaveTextContent('Alert when the count of signup is below 50 a day.')
     expect(within(rule).queryByRole('button', { name: 'View query' })).toBeNull()
+  })
+
+  it("says what a conversion's minimum volume does under its rule", async () => {
+    serveAlerts([
+      alert({
+        id: 7,
+        kind: 'funnel',
+        unit: 'fraction',
+        read: { step: '2', from: 'start' },
+        template: 'conversion',
+        fields: { from_event: 'signup', to_event: 'paid' },
+        condition: { type: 'threshold', op: 'below', value: 0.5 },
+        window_days: 7,
+        min_volume: 25,
+      }),
+    ])
+    renderPage('7')
+    const rule = await screen.findByRole('region', { name: 'Rule' })
+    expect(within(rule).getByText('Fewer than 25 visitors at signup gives a No data result.')).toBeInTheDocument()
+  })
+
+  it('draws the recent values beside the value, hidden from screen readers, with the threshold and a caption', async () => {
+    const recent = [0.161, 0.19, 0.193].map((value, i) => ({ at: new Date(Date.now() - i * 86_400_000).toISOString(), value, outcome: 'breached' as const }))
+    serveAlerts([
+      alert({ id: 7, kind: 'funnel', unit: 'fraction', read: { step: '2', from: 'start' }, condition: { type: 'threshold', op: 'below', value: 0.5 }, state: 'breached', last_value: 0.161, last_value_text: '16.1%', recent }),
+    ])
+    renderPage('7')
+    await screen.findByRole('region', { name: 'Status' })
+    const trend = screen.getByRole('region', { name: 'Status' }).querySelector('[data-trend]')!
+    expect(trend).toHaveAttribute('aria-hidden', 'true')
+    expect(trend).toHaveTextContent('Last 3 checks')
+    expect(trend.querySelector('circle[data-latest][data-breached]')).not.toBeNull()
+    expect(trend.querySelectorAll('circle[data-latest]')).toHaveLength(1)
+    expect(trend).toHaveTextContent('50% threshold')
+  })
+
+  it('draws no recent values for a silence alert, nor for one waiting for its check', async () => {
+    const recent = [1, 2, 3].map((value, i) => ({ at: new Date(Date.now() - i * 3_600_000).toISOString(), value, outcome: 'ok' as const }))
+    serveAlerts([
+      alert({ id: 7, kind: 'silence', unit: 'hours', where: [], condition: { type: 'silence', hours: 6 }, last_day: '', last_value: 1, recent }),
+      alert({ id: 8, name: 'New', state: 'pending', last_value: null, recent }),
+    ])
+    const { unmount } = renderPage('7')
+    await screen.findByText('Event age at last check')
+    expect(document.querySelector('[data-trend]')).toBeNull()
+    unmount()
+    renderPage('8')
+    await screen.findByText('Waiting for a check')
+    expect(document.querySelector('[data-trend]')).toBeNull()
   })
 
   it('says a new alert waits for a check', async () => {
