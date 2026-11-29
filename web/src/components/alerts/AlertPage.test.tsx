@@ -252,6 +252,27 @@ describe('AlertPage', () => {
     expect(document.querySelector('[data-trend]')).toBeNull()
   })
 
+  it('keeps the last reading while a check is requested (Check now clears only the check time)', async () => {
+    const pending = { check_pending: true, check_requested_at: '2026-11-26T10:00:00Z', last_evaluated_at: '' }
+    const change = { condition: { type: 'change' as const, direction: 'drop' as const, percent: 30, against: 'previous' as const }, last_value: 1240, last_value_text: '1,240' }
+    serveAlerts([
+      alert({ id: 7, kind: 'silence', unit: 'hours', where: [], condition: { type: 'silence', hours: 6 }, last_day: '', last_value: 3600, ...pending }),
+      alert({ id: 8, ...change, ...pending }),
+    ])
+    vi.spyOn(endpoints, 'alertHistory').mockResolvedValue({
+      evaluations: [{ id: 2, at: '2026-11-25T06:00:00Z', from: '2026-11-24', to: '2026-11-24', value: 1240, compare: 1500, volume: 1500, outcome: 'ok', error: '' }],
+    })
+    const { unmount } = renderPage('7')
+    expect(await screen.findByText('Event age at last check')).toBeInTheDocument()
+    expect(status().queryByText('Waiting for a check')).toBeNull()
+    expect(meta()).toHaveTextContent('Checking…')
+    unmount()
+    renderPage('8')
+    expect(await screen.findByText('vs 1,500 the previous day')).toBeInTheDocument()
+    expect(status().getByTestId('alert-value')).toHaveTextContent('1,240')
+    expect(meta()).toHaveTextContent('Checking…')
+  })
+
   it('says a new alert waits for a check', async () => {
     serveAlerts([alert({ id: 7, state: 'pending', last_value: null, last_value_text: '—', last_evaluated_at: '', last_day: '' })])
     renderPage('7')

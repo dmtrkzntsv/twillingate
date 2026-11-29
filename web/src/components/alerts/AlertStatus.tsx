@@ -23,14 +23,22 @@ function againstText(a: Alert, compare: number): string {
  * A change rule's comparison at its last check: the `compare` of the
  * history row that check wrote, read from the history the page loads
  * anyway. Only a row with the value the card shows (not a failed check's,
- * which leaves the last value as it was); none otherwise.
+ * which leaves the last value as it was); none otherwise. While a check
+ * is requested the card has no time to match (Check now clears it, keeping
+ * the reading), so the newest row with the shown value stands for it.
  */
 function useComparison(projectId: number, a: Alert): string {
   const history = useInfiniteQuery({ ...alertHistoryQuery(projectId, a.id), enabled: a.condition.type === 'change' })
-  if (a.condition.type !== 'change' || !a.last_evaluated_at) return ''
-  const row = history.data?.pages[0]?.evaluations.find((e) => e.at === a.last_evaluated_at)
+  if (a.condition.type !== 'change' || unchecked(a)) return ''
+  const rows = history.data?.pages[0]?.evaluations ?? []
+  const row = a.last_evaluated_at ? rows.find((e) => e.at === a.last_evaluated_at) : rows[0]
   if (!row || row.outcome === 'error' || row.value !== a.last_value || row.compare === null) return ''
   return againstText(a, row.compare)
+}
+
+/** Whether the alert has no reading to show: new, paused or snoozed. Not the same as an empty `last_evaluated_at`, which Check now also leaves while the last reading stands. */
+function unchecked(a: Alert): boolean {
+  return a.state === 'pending' || a.state === 'paused' || a.state === 'snoozed'
 }
 
 /** Why an alert has no check to show: paused or snoozed (either resets the alert, its last check gone with it), else waiting for one. */
@@ -45,7 +53,7 @@ function Value({ projectId, alert }: { projectId: number; alert: Alert }) {
   const comparison = useComparison(projectId, alert)
   if (alert.state === 'pending') return <p className="text-lg text-muted-foreground">Waiting for a check</p>
   if (alert.kind === 'silence') {
-    if (!alert.last_evaluated_at) return <p className="text-lg text-muted-foreground">{uncheckedText(alert)}</p>
+    if (unchecked(alert)) return <p className="text-lg text-muted-foreground">{uncheckedText(alert)}</p>
     return (
       <div className="flex min-w-0 flex-col gap-1">
         <p className="text-sm text-muted-foreground">Event age at last check</p>
@@ -95,7 +103,7 @@ export default function AlertStatus({ projectId, alert, actions, projectArchived
   const reason = (alert.state === 'broken' || alert.state === 'no_data') && alert.reason
   const meta = [
     alert.kind !== 'silence' && alert.kind !== '' ? windowText(alert.last_day, alert.window_days) : '',
-    alert.last_evaluated_at ? `Checked ${formatAgo(alert.last_evaluated_at, new Date(now))}` : '',
+    alert.last_evaluated_at ? `Checked ${formatAgo(alert.last_evaluated_at, new Date(now))}` : alert.check_pending ? 'Checking…' : '',
     archived ? `Archived ${archivedFormat.format(new Date(alert.archived_at))}` : '',
   ].filter(Boolean)
   return (
