@@ -108,6 +108,9 @@ async function dialogOverflow(page: Page): Promise<string[]> {
       const name = d.getAttribute('aria-label') ?? d.querySelector('h2')?.textContent ?? 'dialog'
       if (r.left < -0.5 || r.right > vw + 0.5) out.push(`"${name}": ${r.left}..${r.right} in ${vw}px`)
       if (d.scrollWidth > d.clientWidth + 1) out.push(`"${name}": ${d.scrollWidth}px of content in ${d.clientWidth}px`)
+      // The wizard's and the edit dialog's body scrolls (down only), and the dialog itself clips: measure the body too.
+      const body = d.querySelector<HTMLElement>('[data-dialog-body]')
+      if (body && body.scrollWidth > body.clientWidth + 1) out.push(`"${name}" body: ${body.scrollWidth}px of content in ${body.clientWidth}px`)
     }
     return out
   })
@@ -574,7 +577,7 @@ test("the Alerts tab's lists and an alert's page fit a phone", async ({ page, re
       expect(await sidewaysScroll(page), path).toEqual([])
     }
 
-    // The live alert's page once its first check is served, so History has a
+    // The live alert's page once its first check is served, so Recent checks has a
     // row: the table folds its wide columns away on the phone.
     await expect
       .poll(
@@ -589,14 +592,32 @@ test("the Alerts tab's lists and an alert's page fit a phone", async ({ page, re
     const path = `/app/projects/${id}/alerts/${alertId}`
     await check(page, path)
     await expect(page.getByRole('heading', { name: liveName })).toBeVisible()
-    await expect(page.getByRole('region', { name: 'History' }).locator('tbody tr').first()).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Recent checks' }).locator('tbody tr').first()).toBeVisible()
     expect(await sidewaysScroll(page), path).toEqual([])
+
+    // Every check shown, then the edit dialog on both screens: the body scrolls down only.
+    const more = page.getByRole('button', { name: 'Show all checks' })
+    if (await more.isVisible()) {
+      await more.click()
+      await expect(page.getByRole('button', { name: 'Show fewer checks' })).toBeVisible()
+      expect(await sidewaysScroll(page), 'all checks').toEqual([])
+    }
+    await page.getByRole('button', { name: 'Edit alert', exact: true }).click()
+    const editor = page.getByRole('dialog', { name: 'Edit alert' })
+    await expect(editor.getByRole('heading', { name: 'Set the rule' })).toBeVisible()
+    await expect.poll(() => dialogOverflow(page), { message: 'edit alert, rule screen' }).toEqual([])
+    await editor.getByLabel('Threshold', { exact: true }).fill('7')
+    await editor.getByRole('button', { name: 'Preview changes' }).click()
+    await expect(editor.getByRole('heading', { name: 'Historical preview' })).toBeVisible()
+    await expect(editor.getByRole('button', { name: 'Save changes' })).toBeEnabled({ timeout: 30_000 })
+    await expect.poll(() => dialogOverflow(page), { message: 'edit alert, preview screen' }).toEqual([])
+    expect(await sidewaysScroll(page), 'edit alert, preview screen').toEqual([])
   } finally {
     await request.post(`/api/projects/${id}/archive`, { headers: authHeaders() })
   }
 })
 
-test("the New alert wizard's three steps fit a phone", async ({ page, request }) => {
+test("the New alert wizard's two screens fit a phone", async ({ page, request }) => {
   test.setTimeout(90_000)
   const { id } = await createProject(request, `wizard-${Date.now()} - longer than a phone is wide on one line`, [
     'https://www.a-long-subdomain.example.com',
@@ -611,22 +632,32 @@ test("the New alert wizard's three steps fit a phone", async ({ page, request })
 
     await page.getByRole('button', { name: 'New alert' }).click()
     const dialog = page.getByRole('dialog', { name: 'New alert' })
-    await expect(dialog.getByText('Step 1 of 3')).toBeVisible()
-    await expect.poll(() => dialogOverflow(page), { message: 'step 1' }).toEqual([])
-    expect(await sidewaysScroll(page), 'step 1').toEqual([])
+    await expect(dialog.getByRole('heading', { name: 'Set the rule' })).toBeVisible()
+    await expect.poll(() => dialogOverflow(page), { message: 'rule screen' }).toEqual([])
+    expect(await sidewaysScroll(page), 'rule screen').toEqual([])
+    await expect(dialog.getByRole('button', { name: 'Preview alert' })).toBeInViewport()
 
-    await dialog.getByRole('button', { name: /^Event count/ }).click()
-    await expect(dialog.getByText('Step 2 of 3')).toBeVisible()
+    // The widest template, with its extra inputs open: the footer stays in view.
+    await dialog.getByLabel('Watch', { exact: true }).selectOption('conversion')
+    await dialog.getByRole('button', { name: 'More options' }).click()
+    await expect(dialog.getByRole('button', { name: 'More options' })).toHaveAttribute('aria-expanded', 'true')
+    await expect.poll(() => dialogOverflow(page), { message: 'conversion, more options' }).toEqual([])
+    expect(await sidewaysScroll(page), 'conversion, more options').toEqual([])
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeInViewport()
+    await expect(dialog.getByRole('button', { name: 'Preview alert' })).toBeInViewport()
+
+    await dialog.getByLabel('Watch', { exact: true }).selectOption('event_count')
     await dialog.getByLabel('Event', { exact: true }).selectOption('$page_view')
     await dialog.getByLabel('Threshold', { exact: true }).fill('0.5')
-    await expect.poll(() => dialogOverflow(page), { message: 'step 2' }).toEqual([])
-    expect(await sidewaysScroll(page), 'step 2').toEqual([])
+    await expect.poll(() => dialogOverflow(page), { message: 'event count' }).toEqual([])
+    expect(await sidewaysScroll(page), 'event count').toEqual([])
 
-    await dialog.getByRole('button', { name: 'Next' }).click()
-    await expect(dialog.getByText('Step 3 of 3')).toBeVisible()
-    await expect(dialog.getByText(/^Would (not )?have fired/)).toBeVisible({ timeout: 30_000 })
-    await expect.poll(() => dialogOverflow(page), { message: 'step 3' }).toEqual([])
-    expect(await sidewaysScroll(page), 'step 3').toEqual([])
+    await dialog.getByRole('button', { name: 'Preview alert' }).click()
+    await expect(dialog.getByRole('heading', { name: 'Historical preview' })).toBeVisible()
+    await expect(dialog.getByText(/^(Breached on \d+ of \d+ days|No data for any of the last \d+ days)$/)).toBeVisible({ timeout: 30_000 })
+    await expect.poll(() => dialogOverflow(page), { message: 'preview screen' }).toEqual([])
+    expect(await sidewaysScroll(page), 'preview screen').toEqual([])
+    await expect(dialog.getByRole('button', { name: 'Create alert' })).toBeInViewport()
 
     // A name already taken, as long as a name may be and one unbroken word: the
     // server's refusal under Name quotes it, a line that fits only by breaking inside it.
@@ -636,11 +667,12 @@ test("the New alert wizard's three steps fit a phone", async ({ page, request })
       data: { name: taken, template: 'event_count', fields: { event: '$page_view' }, condition: { type: 'threshold', op: 'below', value: 1 }, window_days: 1 },
     })
     expect(made.ok(), await made.text()).toBeTruthy()
+    await dialog.getByRole('button', { name: 'Edit name' }).click()
     await dialog.getByLabel('Name', { exact: true }).fill(taken)
     await dialog.getByRole('button', { name: 'Create alert' }).click()
     await expect(dialog.getByText(/already has a live alert named/)).toBeVisible()
-    await expect.poll(() => dialogOverflow(page), { message: 'step 3, a long name refused' }).toEqual([])
-    expect(await sidewaysScroll(page), 'step 3, a long name refused').toEqual([])
+    await expect.poll(() => dialogOverflow(page), { message: 'preview screen, a long name refused' }).toEqual([])
+    expect(await sidewaysScroll(page), 'preview screen, a long name refused').toEqual([])
   } finally {
     await request.post(`/api/projects/${id}/archive`, { headers: authHeaders() })
   }
