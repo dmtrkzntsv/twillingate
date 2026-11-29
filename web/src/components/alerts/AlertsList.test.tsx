@@ -47,6 +47,27 @@ describe('AlertsList', () => {
     expect(endpoints.alerts).toHaveBeenCalledWith(1, false)
   })
 
+  it('heads the list with Alerts and New alert in one row, and each row with its value, sparkline and state in fixed columns', async () => {
+    vi.spyOn(endpoints, 'alerts').mockResolvedValue({
+      max_live: 50,
+      alerts: [alert({ id: 3, name: 'Quiet', state: 'snoozed', snoozed_until: '2026-12-01T21:48:00Z' })],
+    })
+    renderList()
+    const button = await screen.findByRole('button', { name: 'New alert' })
+    expect(screen.getByRole('heading', { level: 2, name: 'Alerts' }).parentElement).toContainElement(button)
+    const link = screen.getByRole('link', { name: /^Quiet/ })
+    const columns = link.lastElementChild!
+    expect(columns).toHaveClass('sm:grid', 'sm:grid-cols-[7rem_5.5rem_9rem]')
+    expect(within(link).getByText(/^Snoozed until /)).toBeInTheDocument()
+  })
+
+  it('heads the archived list as such, without New alert', async () => {
+    vi.spyOn(endpoints, 'alerts').mockResolvedValue({ max_live: 50, alerts: [alert({ archived_at: '2026-11-20T10:00:00Z' })] })
+    renderList('/projects/1/alerts?show=archived')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Archived alerts' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'New alert' })).toBeNull()
+  })
+
   it('offers a template or an agent when the project has none', async () => {
     vi.spyOn(endpoints, 'alerts').mockResolvedValue({ max_live: 50, alerts: [] })
     renderList()

@@ -29,11 +29,13 @@ function Row({ alert, to }: { alert: Alert; to: string }) {
           )}
           {alert.state === 'broken' && alert.reason && <span className="text-sm break-words text-amber-600 dark:text-amber-400">{alert.reason}</span>}
         </span>
-        {/* Stacked on phones, so a long value or a snooze's end never pushes the row wider than the screen. */}
-        <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
-          <span className="text-sm whitespace-nowrap tabular-nums">{alert.last_value_text}</span>
-          <AlertSparkline recent={alert.recent} className="hidden w-24 sm:block" />
-          <AlertStateBadge alert={alert} />
+        {/* Stacked on phones, so a long value or a snooze's end never pushes the row wider than the screen; from sm, three columns of fixed widths, so every row's value, sparkline and state line up and a long badge wraps within its own. */}
+        <span className="flex shrink-0 flex-col items-end gap-1 sm:grid sm:w-[23rem] sm:grid-cols-[7rem_5.5rem_9rem] sm:items-center sm:gap-3">
+          <span className="text-sm whitespace-nowrap tabular-nums sm:text-right sm:whitespace-normal">{alert.last_value_text}</span>
+          <AlertSparkline recent={alert.recent} className="hidden w-full sm:block" />
+          <span className="flex min-w-0 sm:justify-start [&_[data-slot=badge]]:h-auto [&_[data-slot=badge]]:max-w-full sm:[&_[data-slot=badge]]:whitespace-normal">
+            <AlertStateBadge alert={alert} />
+          </span>
         </span>
       </Link>
     </li>
@@ -106,7 +108,6 @@ export default function AlertsList({ projectId, projectArchived = false }: { pro
   } else {
     body = (
       <div className="flex max-w-4xl min-w-0 flex-col gap-2">
-        {newAlert && <div className="flex justify-end">{newAlert}</div>}
         <ul aria-label="Alerts" className="flex min-w-0 flex-col">
           {alerts.map((a) => (
             <Row key={a.id} alert={a} to={alertPath(projectId, a.id, search)} />
@@ -117,7 +118,13 @@ export default function AlertsList({ projectId, projectArchived = false }: { pro
   }
   return (
     <>
-      {body}
+      <div className="flex max-w-4xl min-w-0 flex-col gap-3">
+        <div className="flex min-h-8 min-w-0 flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold">{archived ? 'Archived alerts' : 'Alerts'}</h2>
+          {alerts && alerts.length > 0 && newAlert}
+        </div>
+        {body}
+      </div>
       {/* Outside the branches, so a refetch that turns the empty list into a list leaves an open wizard as it is. */}
       {canCreate && <NewAlertDialog open={creating} onOpenChange={setCreating} projectId={projectId} />}
     </>
