@@ -1187,8 +1187,8 @@ before, no heartbeat event for 6 hours. Alerts are made and read over MCP and
 the REST routes below.
 
 The console's Alerts tab (`/app/projects/{project_id}/alerts`, the bell in a
-project's tab row) lists a project's alerts with their last value, recent
-evaluations and state. Alerts are created by an agent, or with the tab's
+project's tab row) lists a project's alerts with their last value (a
+silence alert's event age at its last check), recent evaluations and state. Alerts are created by an agent, or with the tab's
 **New alert** wizard from the four [templates](#templates) (event count,
 unique people, conversion, no events), on two screens. The first sets the
 rule as one sentence with its fields inline (**Watch** picks the template,
@@ -1199,10 +1199,13 @@ have breached, or a silence rule's gaps) and a suggested name, kept or changed
 with **Edit name**, before **Create alert**. The button is disabled at the
 live-alert limit and absent on an archived project.
 
-An alert's page reads it: its state, last value and rule in one sentence, the
-UTC days its last check read and when that was, with **Check now**; its
-**Recent checks** (**Show all checks** for the whole history); and a closed
-**Backtest**. **Edit alert** opens the wizard's two screens on the saved alert,
+An alert's page reads it: its state; its last value beside a line of its
+recent checks (a threshold rule's threshold dashed across it), or a silence
+alert's event age at its last check; the rule in one sentence, with what a
+minimum volume does; the UTC days its last check read and when that was, with
+**Check now**; its **Recent checks** (**Show all checks** for the whole
+history, or **Show check details** for the days read, comparison and volume);
+and a closed **Backtest**. **Edit alert** opens the wizard's two screens on the saved alert,
 its name at the top (a new name alone saves without a preview), a changed rule
 saving after its preview; **More actions** snoozes it for an hour, a day or a
 week, pauses or archives it. A paused alert offers **Resume** first, a snoozed
