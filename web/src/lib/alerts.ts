@@ -118,6 +118,89 @@ export function describeSource(a: Alert): string {
   }
 }
 
+/** A threshold's window as the rule sentence ends: `a day`, `over 7 days`. */
+function windowPhrase(days: number): string {
+  return days === 1 ? 'a day' : `over ${days} days`
+}
+
+/** The part of the rule sentence after its subject: `is below 50% over 7 days`, `drops by at least 30% compared with the previous day`; empty for a silence condition or one of no known type. */
+function conditionPhrase(a: Pick<Alert, 'condition' | 'unit' | 'window_days'>): string {
+  const c = a.condition
+  switch (c.type) {
+    case 'threshold':
+      return `is ${c.op} ${thresholdText(a.unit, c.value)} ${windowPhrase(a.window_days)}`
+    case 'change': {
+      const verb = c.direction === 'drop' ? 'drops' : c.direction === 'rise' ? 'rises' : 'changes'
+      const span = a.window_days === 1 ? 'day' : `${a.window_days} days`
+      const against = c.against === 'previous' ? `the previous ${span}` : `the same ${span} a week earlier`
+      return `${verb} by at least ${c.percent}% compared with ${against}`
+    }
+    default:
+      return ''
+  }
+}
+
+/** What a metric alert's rule sentence watches, mid-sentence: `the count of signup`, `visitor conversion from signup to paid`, `the count of a stat query`. */
+function ruleSubject(a: Alert): string {
+  const f = { ...(a.template ? TEMPLATE_DEFAULTS[a.template] : {}), ...(a.fields ?? {}) }
+  const on = (event: string | undefined, path: string | undefined) => (path ? `${event} on ${path}` : `${event}`)
+  switch (a.template) {
+    case 'event_count':
+      return `the count of ${on(f.event, f.path)}`
+    case 'unique_people': {
+      const who = f.who === 'users' ? 'signed-in users' : 'visitors'
+      return f.event ? `the number of ${who} doing ${f.event}` : `the number of ${who}`
+    }
+    case 'conversion':
+      return `${f.people === 'user' ? 'signed-in user' : 'visitor'} conversion from ${on(f.from_event, f.from_path)} to ${on(f.to_event, f.to_path)}`
+  }
+  const source = describeSource(a)
+  return `the ${source.charAt(0).toLowerCase()}${source.slice(1)}`
+}
+
+/**
+ * An alert's whole rule as one sentence, as its page shows it: `Alert when
+ * visitor conversion from signup to activated is below 50% over 7 days.`,
+ * `Alert when more than 6 hours pass without a signup event.`; empty for a
+ * broken alert, whose definition no longer holds.
+ */
+export function ruleSentence(a: Alert): string {
+  if (a.kind === '') return ''
+  const c = a.condition
+  if (c.type === 'silence') {
+    const f = a.fields ?? {}
+    const pass = `more than ${plural(c.hours, 'hour')} ${c.hours === 1 ? 'passes' : 'pass'}`
+    if (a.template === 'no_events') return `Alert when ${pass} without a ${f.event} event${f.path ? ` on ${f.path}` : ''}.`
+    return `Alert when ${pass} without ${a.where?.length ? 'an event matching the filters' : 'any event'}.`
+  }
+  const condition = conditionPhrase(a)
+  return condition ? `Alert when ${ruleSubject(a)} ${condition}.` : ''
+}
+
+const utcDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+const utcDayYear = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+
+/** The UTC days a metric check read, ending on `lastDay` (YYYY-MM-DD): `Nov 28 UTC`, `Nov 22–28 UTC`, `Oct 30 – Nov 5 UTC`, the years said when they differ; empty without a last day or a window. */
+export function windowText(lastDay: string, days: number): string {
+  if (!lastDay || !(days >= 1)) return ''
+  const end = new Date(`${lastDay}T00:00:00Z`)
+  if (Number.isNaN(end.getTime())) return ''
+  const start = new Date(end.getTime() - (days - 1) * 86_400_000)
+  if (days === 1) return `${utcDay.format(end)} UTC`
+  if (start.getUTCFullYear() !== end.getUTCFullYear()) return `${utcDayYear.format(start)} – ${utcDayYear.format(end)} UTC`
+  if (start.getUTCMonth() !== end.getUTCMonth()) return `${utcDay.format(start)} – ${utcDay.format(end)} UTC`
+  return `${utcDay.format(start)}–${end.getUTCDate()} UTC`
+}
+
+/** A silence alert's last value, the age of its latest event when it was checked, as its page says it: `At last check, the latest event was 7 hours old` (floored at 0 as the server floors it, whole minutes under an hour, `less than a minute` under one); for none, that no event had been seen. */
+export function silenceAgeText(hours: number | null): string {
+  if (hours === null) return 'At last check, no matching event had been seen'
+  const age = Math.max(hours, 0)
+  const minutes = Math.floor(age * 60)
+  const text = minutes < 1 ? 'less than a minute' : age < 1 ? plural(minutes, 'minute') : plural(Math.floor(age), 'hour')
+  return `At last check, the latest event was ${text} old`
+}
+
 /** The one source a preview or save body carries: the template's, else a silence alert's `where`, else `query` with `read`. list_alerts returns `query` beside the others, and the server refuses two. */
 export function alertSource(a: Alert): AlertSource {
   if (a.template) return { template: a.template, fields: a.fields ?? {} }

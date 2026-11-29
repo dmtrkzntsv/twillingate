@@ -10,6 +10,9 @@ import {
   describeSource,
   formatAlertValue,
   inputToThreshold,
+  ruleSentence,
+  silenceAgeText,
+  windowText,
   warningsText,
   warningText,
   snoozeUntil,
@@ -314,5 +317,86 @@ describe('warningText', () => {
     expect(warningsText([never('signup'), 'something else', never('paid')])).toEqual(['Never sent yet: signup, paid', 'something else'])
     expect(warningsText(['something else'])).toEqual(['something else'])
     expect(warningsText([])).toEqual([])
+  })
+})
+
+describe('ruleSentence', () => {
+  const fraction = { unit: 'fraction' as const, kind: 'funnel' as const, read: { step: '2', from: 'start' as const } }
+  it.each<[string, Partial<Alert>, string]>([
+    [
+      'a conversion template, its people and paths',
+      { ...fraction, template: 'conversion', fields: { from_event: 'signup', to_event: 'activated' }, condition: { type: 'threshold', op: 'below', value: 0.5 }, window_days: 7 },
+      'Alert when visitor conversion from signup to activated is below 50% over 7 days.',
+    ],
+    [
+      'a conversion of signed-in users with a path on each step',
+      { ...fraction, template: 'conversion', fields: { from_event: '$page_view', from_path: '/pricing', to_event: 'paid', to_path: '/thanks', people: 'user' }, condition: { type: 'threshold', op: 'above', value: 0.2 }, window_days: 7 },
+      'Alert when signed-in user conversion from $page_view on /pricing to paid on /thanks is above 20% over 7 days.',
+    ],
+    [
+      'an event count a day',
+      { template: 'event_count', fields: { event: 'signup' }, condition: { type: 'threshold', op: 'below', value: 0.5 } },
+      'Alert when the count of signup is below 0.5 a day.',
+    ],
+    [
+      'an event count on a path, dropping against the day before',
+      { template: 'event_count', fields: { event: '$page_view', path: '/pricing' }, condition: { type: 'change', direction: 'drop', percent: 30, against: 'previous' } },
+      'Alert when the count of $page_view on /pricing drops by at least 30% compared with the previous day.',
+    ],
+    [
+      'unique people of any event, moving against a week earlier',
+      { template: 'unique_people', fields: {}, read: { metric: 'actors' }, condition: { type: 'change', direction: 'either', percent: 25, against: 'week_ago' }, window_days: 7 },
+      'Alert when the number of visitors changes by at least 25% compared with the same 7 days a week earlier.',
+    ],
+    [
+      'signed-in users doing an event, rising',
+      { template: 'unique_people', fields: { event: 'invite', who: 'users' }, condition: { type: 'change', direction: 'rise', percent: 10, against: 'previous' }, window_days: 2 },
+      'Alert when the number of signed-in users doing invite rises by at least 10% compared with the previous 2 days.',
+    ],
+    ['an agent-made stat', { condition: { type: 'threshold', op: 'below', value: 50 } }, 'Alert when the count of a stat query is below 50 a day.'],
+    [
+      'a no-events template on a path',
+      { kind: 'silence', unit: 'hours', template: 'no_events', fields: { event: '$page_view', path: '/' }, condition: { type: 'silence', hours: 6 } },
+      'Alert when more than 6 hours pass without a $page_view event on /.',
+    ],
+    ['an agent-made silence, one hour', { kind: 'silence', unit: 'hours', where: [], condition: { type: 'silence', hours: 1 } }, 'Alert when more than 1 hour passes without any event.'],
+    [
+      'an agent-made silence with filters',
+      { kind: 'silence', unit: 'hours', where: [{ field: 'event', op: 'eq', value: 'x' }], condition: { type: 'silence', hours: 6 } },
+      'Alert when more than 6 hours pass without an event matching the filters.',
+    ],
+  ])('says %s', (_what, over, said) => {
+    expect(ruleSentence(alert(over))).toBe(said)
+  })
+
+  it('says nothing of a broken alert', () => {
+    expect(ruleSentence(alert({ kind: '', condition: { type: '' } as unknown as AlertCondition }))).toBe('')
+  })
+})
+
+describe('windowText', () => {
+  it.each<[string, number, string]>([
+    ['2026-11-28', 1, 'Nov 28 UTC'],
+    ['2026-11-28', 7, 'Nov 22–28 UTC'],
+    ['2026-11-05', 7, 'Oct 30 – Nov 5 UTC'],
+    ['2027-01-03', 7, 'Dec 28, 2026 – Jan 3, 2027 UTC'],
+    ['', 7, ''],
+    ['2026-11-28', 0, ''],
+  ])('says %s over %i days as %s', (day, days, said) => {
+    expect(windowText(day, days)).toBe(said)
+  })
+})
+
+describe('silenceAgeText', () => {
+  it.each<[number | null, string]>([
+    [0, 'At last check, the latest event was less than a minute old'],
+    [-9.3, 'At last check, the latest event was less than a minute old'],
+    [1 / 60, 'At last check, the latest event was 1 minute old'],
+    [0.75, 'At last check, the latest event was 45 minutes old'],
+    [7.9, 'At last check, the latest event was 7 hours old'],
+    [1, 'At last check, the latest event was 1 hour old'],
+    [null, 'At last check, no matching event had been seen'],
+  ])('says an age of %s hours', (hours, said) => {
+    expect(silenceAgeText(hours)).toBe(said)
   })
 })
