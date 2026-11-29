@@ -152,7 +152,8 @@ function Wizard({ projectId, actions, onClose }: { projectId: number; actions: A
           </h3>
         </DialogDescription>
       </DialogHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-5 sm:px-6">
+      {/* The one scrolling part: a phone check measures it (data-dialog-body), since the dialog itself clips. */}
+      <div data-dialog-body className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-5 sm:px-6">
         {screen === 'rule' ? (
           <form
             id={`${id}-rule`}
