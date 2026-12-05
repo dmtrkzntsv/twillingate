@@ -1804,3 +1804,238 @@ func TestUserActionSettlesAPendingCheck(t *testing.T) {
 		t.Fatal("untouched row lost its pending check")
 	}
 }
+
+// heldAt is subAt held for a spam check.
+func heldAt(id string, at time.Time) store.NewSubmission {
+	n := subAt(id, at)
+	n.Hold = true
+	return n
+}
+
+// notifyingDB has "contact" approved with notify on, after one submission
+// (s0, which created the draft and announced it).
+func notifyingDB(t *testing.T) *DB {
+	t.Helper()
+	db := newFormsDB(t)
+	mustWrite(t, db, subAt("s0", formsNow.Add(-time.Hour)))
+	if err := db.ApproveForm(context.Background(), 1, "contact", []string{"email"}, formsNow.Add(-time.Hour), formAudit); err != nil {
+		t.Fatal(err)
+	}
+	attributeAll(t, db, nil)
+	return db
+}
+
+// heldNotice is the submission's held_notice and spam_check.
+func heldNotice(t *testing.T, db *DB, id string) (int, string) {
+	t.Helper()
+	var bits int
+	var check sql.NullString
+	if err := db.db.QueryRow(`SELECT held_notice, spam_check FROM submissions WHERE project_id=1 AND id=?`, id).
+		Scan(&bits, &check); err != nil {
+		t.Fatal(err)
+	}
+	return bits, check.String
+}
+
+func draftAnnounced(t *testing.T, db *DB, form string) int {
+	t.Helper()
+	return countRows(t, db, `SELECT draft_announced FROM forms WHERE project_id=1 AND name=?`, form)
+}
+
+// A held write notifies nothing: it records what it owes (bit 1, a
+// submission notice under today's condition; bit 2, it created the draft)
+// and leaves a draft it created unannounced.
+func TestHeldWriteNotifiesNothing(t *testing.T) {
+	db := newFormsDB(t)
+	mustWrite(t, db, heldAt("s1", formsNow))
+	if c := countRows(t, db, `SELECT COUNT(*) FROM notifications`); c != 0 {
+		t.Fatalf("%d notifications after a held write that created its draft, want 0", c)
+	}
+	if bits, check := heldNotice(t, db, "s1"); bits != 2 || check != "pending" {
+		t.Fatalf("held_notice, spam_check = %d, %q; want 2, pending", bits, check)
+	}
+	if a := draftAnnounced(t, db, "contact"); a != 0 {
+		t.Fatalf("draft_announced = %d, want 0", a)
+	}
+	// A second held write to the unannounced draft owes nothing new.
+	mustWrite(t, db, heldAt("s2", formsNow.Add(time.Minute)))
+	if bits, _ := heldNotice(t, db, "s2"); bits != 0 {
+		t.Fatalf("held_notice of a draft's later submission = %d, want 0", bits)
+	}
+
+	db = notifyingDB(t)
+	mustWrite(t, db, heldAt("s1", formsNow))
+	if ns := notificationsOf(t, db, store.NotifyFormSubmission); len(ns) != 0 {
+		t.Fatalf("held write to a notifying form notified: %+v", ns)
+	}
+	if c := countRows(t, db, `SELECT COUNT(*) FROM form_bursts`); c != 0 {
+		t.Fatalf("held write opened a burst window (%d rows)", c)
+	}
+	if bits, check := heldNotice(t, db, "s1"); bits != 1 || check != "pending" {
+		t.Fatalf("held_notice, spam_check = %d, %q; want 1, pending", bits, check)
+	}
+	// An unheld write is as before.
+	mustWrite(t, db, subAt("s2", formsNow))
+	if bits, check := heldNotice(t, db, "s2"); bits != 0 || check != "" {
+		t.Fatalf("unheld write: held_notice, spam_check = %d, %q; want 0, NULL", bits, check)
+	}
+	if ns := notificationsOf(t, db, store.NotifyFormSubmission); len(ns) != 1 {
+		t.Fatalf("unheld write: %d submission notices, want 1", len(ns))
+	}
+}
+
+// A draft whose first submissions were held and marked spam is announced
+// by its first genuine one, once, whatever is released later.
+func TestDraftAnnouncedByFirstGenuineSubmission(t *testing.T) {
+	db := newFormsDB(t)
+	ctx := context.Background()
+	mustWrite(t, db, heldAt("s1", formsNow))
+	if _, err := db.SetSubmissionsSpam(ctx, 1, []string{"s1"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if ns := notificationsOf(t, db, store.NotifyFormDraftCreated); len(ns) != 0 {
+		t.Fatalf("draft announced by a spam submission: %+v", ns)
+	}
+	at := formsNow.Add(time.Minute)
+	mustWrite(t, db, subAt("s2", at))
+	ns := notificationsOf(t, db, store.NotifyFormDraftCreated)
+	if len(ns) != 1 || ns[0].Subject != "contact" || ns[0].Fields["form"] != "contact" || !ns[0].CreatedAt.Equal(at) {
+		t.Fatalf("draft created = %+v, want one at the genuine write", ns)
+	}
+	if a := draftAnnounced(t, db, "contact"); a != 1 {
+		t.Fatalf("draft_announced = %d, want 1", a)
+	}
+	mustWrite(t, db, subAt("s3", at.Add(time.Minute)))
+	if _, err := db.SetSubmissionsSpam(ctx, 1, []string{"s1"}, false, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if ns := notificationsOf(t, db, store.NotifyFormDraftCreated); len(ns) != 1 {
+		t.Fatalf("draft announced %d times, want once", len(ns))
+	}
+	if bits, _ := heldNotice(t, db, "s1"); bits != 0 {
+		t.Fatalf("released row keeps held_notice %d", bits)
+	}
+}
+
+// Nobody was told an unannounced draft existed, so its expiry is silent;
+// it is still archived and audited.
+func TestExpireUnannouncedDraftIsSilent(t *testing.T) {
+	db := newFormsDB(t)
+	ctx := context.Background()
+	old := formsNow.Add(-10 * 24 * time.Hour)
+	for _, name := range []string{"announced", "unannounced"} {
+		n := subAt("s-"+name, old)
+		n.Submission.Form = name
+		n.DraftUntil = old.Add(7 * 24 * time.Hour)
+		n.Hold = name == "unannounced"
+		mustWrite(t, db, n)
+	}
+	if n, err := db.ExpireDrafts(ctx, formsNow); err != nil || n != 2 {
+		t.Fatalf("expired %d, err %v; want 2", n, err)
+	}
+	ns := notificationsOf(t, db, store.NotifyFormDraftDiscarded)
+	if len(ns) != 1 || ns[0].Subject != "announced" {
+		t.Fatalf("discarded = %+v, want only the announced draft's", ns)
+	}
+	if rows := auditRows(t, db, "form.expire"); len(rows) != 2 {
+		t.Fatalf("form.expire audit rows = %d, want 2", len(rows))
+	}
+}
+
+// The attribution queue skips spam rows and rows whose check is pending,
+// before its LIMIT: older such rows never starve a genuine one.
+func TestPendingSubmissionsSkipsSpamAndPending(t *testing.T) {
+	db := notifyingDB(t)
+	ctx := context.Background()
+	mustWrite(t, db, subAt("spam", formsNow.Add(-3*time.Minute)))
+	mustWrite(t, db, heldAt("pending", formsNow.Add(-2*time.Minute)))
+	mustWrite(t, db, subAt("normal", formsNow.Add(-time.Minute)))
+	if _, err := db.SetSubmissionsSpam(ctx, 1, []string{"spam"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	for _, limit := range []int{10, 1} {
+		ps, err := db.PendingSubmissions(ctx, formsNow, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ps) != 1 || ps[0].ID != "normal" {
+			t.Fatalf("limit %d: pending = %+v, want only normal", limit, ps)
+		}
+	}
+	// A settled check is no longer pending.
+	execAll(t, db, `UPDATE submissions SET spam_check='done' WHERE id='pending'`)
+	if ps, err := db.PendingSubmissions(ctx, formsNow, 10); err != nil || len(ps) != 2 || ps[0].ID != "pending" {
+		t.Fatalf("after the check settled: %+v, %v", ps, err)
+	}
+}
+
+// Both sides of the outbox cutoff: a row marked spam after it was read for
+// attribution but before its write keeps its held event (the write changes
+// nothing); a row marked spam once its event is in the outbox keeps it
+// there. Not spam makes the first eligible again, with its receipt time.
+func TestOutboxCutoff(t *testing.T) {
+	db := notifyingDB(t)
+	ctx := context.Background()
+	mustWrite(t, db, subAt("before", formsNow.Add(-2*time.Minute)))
+	mustWrite(t, db, subAt("after", formsNow.Add(-time.Minute)))
+	ps, err := db.PendingSubmissions(ctx, formsNow, 10)
+	if err != nil || len(ps) != 2 {
+		t.Fatalf("pending = %+v, %v", ps, err)
+	}
+	if err := db.AttributeSubmission(ctx, ps[1], ps[1].Event); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetSubmissionsSpam(ctx, 1, []string{"before", "after"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AttributeSubmission(ctx, ps[0], ps[0].Event); err != nil {
+		t.Fatal(err)
+	}
+	if c := countRows(t, db, `SELECT COUNT(*) FROM submissions WHERE id='before'
+		AND pending_event IS NOT NULL AND pending_write=1 AND unlogged_event IS NULL`); c != 1 {
+		t.Fatal("a row marked spam before its attribution write lost its held event")
+	}
+	us, err := db.UnloggedEvents(ctx, 10)
+	if err != nil || len(us) != 1 || us[0].ID != "after" {
+		t.Fatalf("outbox = %+v, %v; want after, kept though marked spam later", us, err)
+	}
+	if _, err := db.SetSubmissionsSpam(ctx, 1, []string{"before"}, false, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	ps, err = db.PendingSubmissions(ctx, formsNow, 10)
+	if err != nil || len(ps) != 1 || ps[0].ID != "before" || !ps[0].Event.TS.Equal(formsNow.Add(-2*time.Minute)) {
+		t.Fatalf("after not spam: pending = %+v, %v; want before at its receipt time", ps, err)
+	}
+}
+
+// Archive drops what a held row owes, so a later restore sends no
+// submission notice; restore still announces a draft nobody was told of.
+func TestArchiveDropsHeldNotice(t *testing.T) {
+	db := notifyingDB(t)
+	ctx := context.Background()
+	mustWrite(t, db, heldAt("s1", formsNow))
+	if _, err := db.SetSubmissionsArchived(ctx, 1, []string{"s1"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if bits, check := heldNotice(t, db, "s1"); bits != 0 || check != "done" {
+		t.Fatalf("archived held row: held_notice, spam_check = %d, %q; want 0, done", bits, check)
+	}
+	if _, err := db.SetSubmissionsArchived(ctx, 1, []string{"s1"}, false, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if ns := notificationsOf(t, db, store.NotifyFormSubmission); len(ns) != 0 {
+		t.Fatalf("restore after archive notified: %+v", ns)
+	}
+
+	db = newFormsDB(t)
+	mustWrite(t, db, heldAt("d1", formsNow))
+	if _, err := db.SetSubmissionsArchived(ctx, 1, []string{"d1"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetSubmissionsArchived(ctx, 1, []string{"d1"}, false, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if ns := notificationsOf(t, db, store.NotifyFormDraftCreated); len(ns) != 1 {
+		t.Fatalf("restore: %d draft announcements, want 1", len(ns))
+	}
+}

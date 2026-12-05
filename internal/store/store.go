@@ -317,7 +317,10 @@ type Store interface {
 	// stored: nothing changes, no second event). A form that is archived,
 	// a draft past draft_until or past closes_at at the submission's
 	// ReceivedAt refuses with ErrFormClosed, returned beside the form as
-	// it stands, and writes nothing.
+	// it stands, and writes nothing. With n.Hold the submission waits for
+	// a spam check (spam_check 'pending') and notifies nothing: what it
+	// owes (held_notice) is delivered when a verdict or a person clears
+	// it. An unheld write announces a draft no earlier write announced.
 	WriteSubmission(ctx context.Context, n NewSubmission) (Form, bool, error)
 	// ListForms lists a project's active forms (archived false) or its
 	// archived ones (true) by sort key (see MoveForm), each
@@ -364,7 +367,8 @@ type Store interface {
 	// ExpireDrafts archives every active draft whose draft_until is at or
 	// before now, one audit row each (actor "retention", action
 	// "form.expire", subject "form/<project_id>/<name>"), and returns how
-	// many.
+	// many. A draft never announced (all its submissions held) expires
+	// without a form_draft_discarded notification.
 	ExpireDrafts(ctx context.Context, now time.Time) (int, error)
 	// Availability monitors (migration 044), one per project and origin.
 	// ListMonitors reads a project's rows by origin. SetMonitor upserts one's
@@ -444,16 +448,18 @@ type Store interface {
 	//
 	// Archiving a row in the spam view takes it out of it: it moves to
 	// archived, its held $form_submit event is discarded and its held
-	// notices cleared. Any user action on a row whose spam_check is
-	// pending sets it to done.
+	// notices cleared; archiving any row drops the notices it owes.
+	// Restoring delivers what a row still owes. Any user action on a row
+	// whose spam_check is pending sets it to done.
 	SetSubmissionsArchived(ctx context.Context, projectID int64, ids []string, archived bool, a AuditEntry) (int, error)
 	// SetSubmissionsSpam marks (spam true) or un-marks the project's
 	// submissions with these ids as spam and returns how many changed;
 	// ids that match nothing, a spam one being marked and a non-spam one
 	// being un-marked are skipped. Marking sets spam_at and spam_by 'user'
 	// and keeps archived_at (the purge clock keeps running); un-marking
-	// clears spam_at and archived_at (back to the inbox). Both settle a
-	// pending check. The audit action is submission.spam or
+	// clears spam_at and archived_at (back to the inbox) and delivers the
+	// notices the row still owes, stamped now. Both settle a pending
+	// check. The audit action is submission.spam or
 	// submission.not_spam, the detail a.Detail followed by " (<n> spam)"
 	// or " (<n> not spam)", written even when n is 0.
 	SetSubmissionsSpam(ctx context.Context, projectID int64, ids []string, spam bool, a AuditEntry) (int, error)
@@ -479,14 +485,16 @@ type Store interface {
 	// first, for archive-by-search.
 	SubmissionIDsMatching(ctx context.Context, projectID int64, search string) ([]string, error)
 	// PendingSubmissions lists up to limit submissions received at or
-	// before `before` and not yet attributed, oldest first. A row whose
-	// stored event does not read is listed with Err set and a zero Event,
-	// and counts toward limit; only a failed read is an error.
+	// before `before` and not yet attributed, oldest first, leaving out
+	// spam rows and rows whose spam check is pending (before the limit).
+	// A row whose stored event does not read is listed with Err set and a
+	// zero Event, and counts toward limit; only a failed read is an error.
 	PendingSubmissions(ctx context.Context, before time.Time, limit int) ([]PendingSubmission, error)
 	// AttributeSubmission stores ev's referrer and UTMs as p's attribution
 	// and, when p.WriteEvent, leaves ev in the outbox (UnloggedEvents),
 	// all in one write. A submission no longer pending (deleted, or
-	// attributed already) changes nothing.
+	// attributed already), marked spam or held for a check changes
+	// nothing.
 	AttributeSubmission(ctx context.Context, p PendingSubmission, ev Event) error
 	// UnloggedEvents lists up to limit events AttributeSubmission wrote
 	// and MarkLogged has not cleared yet, oldest first. A row that does

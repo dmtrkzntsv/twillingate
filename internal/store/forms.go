@@ -169,6 +169,10 @@ type NewSubmission struct {
 	// view sent without an id gets), whatever actor Event has: the lookup
 	// follows it to the views sent before consent gave the visitor an id.
 	ConnectionID string
+	// Hold queues the submission for a spam check (spam_check 'pending'):
+	// the write notifies nothing and records what it owes instead, and its
+	// event waits for the verdict.
+	Hold bool
 }
 
 // StoredEvent is the $form_submit event an approved form's submission is
