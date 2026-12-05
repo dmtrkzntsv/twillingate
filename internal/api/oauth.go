@@ -217,7 +217,10 @@ func redirectMatches(allowed, candidate string) bool {
 // builtinRedirectHosts are the web connectors, accepted without an
 // CONSOLE_AUTH_DSN entry. Loopback hosts are accepted too. Gemini's custom
 // connected apps return through Google's OAuth relay and register all of its
-// hosts at once, so one missing host refuses the registration.
+// hosts at once, so one missing host refuses the registration. The relay is
+// shared: its path names the Gemini app, and any Google user can make one, so
+// the login page's password is what keeps a stranger's Gemini out. Accepted
+// for now, as the price of Gemini working with no configuration.
 var builtinRedirectHosts = []string{
 	"claude.ai",
 	"chatgpt.com",

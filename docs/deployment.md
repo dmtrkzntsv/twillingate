@@ -278,7 +278,9 @@ Accepted without `redirect=`, at any port and path: `localhost`,
 `127.0.0.1` and `[::1]` over `http` or `https`, plus `claude.ai`,
 `chatgpt.com` and Gemini's `oauth-redirect.googleusercontent.com`,
 `oauth-redirect-sandbox.googleusercontent.com` and
-`oauth-redirect-test.googleusercontent.com` over `https`, plus the dashboards' own `<resource>/app/callback`
+`oauth-redirect-test.googleusercontent.com` over `https` (Google's relay is
+shared by every Gemini user, so only enter the password on a login you started
+yourself), plus the dashboards' own `<resource>/app/callback`
 over the resource's scheme (`http` with `insecure=1`). Any other host is refused until added as
 `redirect=<host>`, then works over `https`, at any port and path, matched
 exactly (`claude.ai` does not admit `foo.claude.ai`) — once the list is
