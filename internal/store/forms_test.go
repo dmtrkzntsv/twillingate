@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql/driver"
+	"errors"
 	"maps"
 	"testing"
 	"time"
@@ -54,5 +56,48 @@ func TestStoredEventIsTheSubmissionsShape(t *testing.T) {
 		e.Family != FamilyProduct || e.EventName != FormSubmitEvent || e.Path != "/contact" ||
 		len(e.Attributes) != 1 || e.Attributes["form"] != "contact" {
 		t.Fatalf("StoredEvent = %+v", e)
+	}
+}
+
+func TestViewPredicate(t *testing.T) {
+	for _, c := range []struct {
+		view  SubmissionView
+		alias string
+		want  string
+	}{
+		{ViewInbox, "", "(spam_at IS NULL AND archived_at IS NULL)"},
+		{ViewArchived, "", "(spam_at IS NULL AND archived_at IS NOT NULL)"},
+		{ViewSpam, "", "(spam_at IS NOT NULL)"},
+		{ViewInbox, "s", "(s.spam_at IS NULL AND s.archived_at IS NULL)"},
+		{ViewArchived, "s", "(s.spam_at IS NULL AND s.archived_at IS NOT NULL)"},
+		{ViewSpam, "s", "(s.spam_at IS NOT NULL)"},
+		{"unknown", "", "(spam_at IS NULL AND archived_at IS NULL)"}, // the inbox, the safe default
+	} {
+		if got := ViewPredicate(c.view, c.alias); got != c.want {
+			t.Errorf("ViewPredicate(%q, %q) = %q, want %q", c.view, c.alias, got, c.want)
+		}
+	}
+}
+
+func TestParseSubmissionView(t *testing.T) {
+	for in, want := range map[string]SubmissionView{
+		"": ViewInbox, "inbox": ViewInbox, "archived": ViewArchived, "spam": ViewSpam,
+	} {
+		if got, err := ParseSubmissionView(in); err != nil || got != want {
+			t.Errorf("ParseSubmissionView(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"Spam", "trash", " inbox"} {
+		if _, err := ParseSubmissionView(in); !errors.Is(err, ErrInvalid) {
+			t.Errorf("ParseSubmissionView(%q): err = %v, want ErrInvalid", in, err)
+		}
+	}
+}
+
+func TestConsentValue(t *testing.T) {
+	for c, want := range map[Consent]driver.Value{ConsentUnknown: nil, ConsentGiven: int64(1), ConsentNone: int64(0)} {
+		if got, err := c.Value(); err != nil || got != want {
+			t.Errorf("Consent(%d).Value() = %v, %v; want %v", c, got, err, want)
+		}
 	}
 }
