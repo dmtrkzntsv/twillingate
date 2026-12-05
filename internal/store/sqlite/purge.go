@@ -167,9 +167,11 @@ func (d *DB) PurgeArchived(ctx context.Context, days int) (store.PurgeResult, er
 	// project. Those of a form or project purged above went with it. One
 	// whose $form_submit event still waits (pending_event, unlogged_event)
 	// holds its only copy: it waits for a later pass, once the attribution
-	// job has written it to the event files, so the conversion stays.
+	// job has written it to the event files, so the conversion stays. A spam
+	// row's held event (pending_event) is never attributed while it is spam,
+	// so it goes with the row; one already in the outbox still waits.
 	const archivedSubmissions = `archived_at IS NOT NULL AND julianday(archived_at) < julianday('now') - ?
-		AND pending_event IS NULL AND unlogged_event IS NULL`
+		AND (pending_event IS NULL OR spam_at IS NOT NULL) AND unlogged_event IS NULL`
 	subProjects, err := queryColumn[int64](ctx, d.db,
 		`SELECT DISTINCT project_id FROM submissions WHERE `+archivedSubmissions+` ORDER BY project_id`, days)
 	if err != nil {
@@ -220,16 +222,18 @@ func purgeEach[K any](ctx context.Context, d *DB, errs *error, what string, keys
 
 // PurgeSpam deletes the submissions marked as spam more than days ago, one
 // transaction and one audit row (retention, submission.purge) per project.
-// days <= 0 purges nothing. As in PurgeArchived, a row whose $form_submit
-// event still waits (pending_event, unlogged_event) is kept for a later
-// pass. A spam row that is also archived is deleted at the earlier of its
-// two deadlines (PurgeArchived goes by archived_at whatever spam_at is).
+// days <= 0 purges nothing. The $form_submit event a spam row holds
+// (pending_event, never attributed while it is spam) is deleted with it;
+// a row whose event already reached the outbox (unlogged_event) is kept
+// until the attribution job has written it, as in PurgeArchived. A spam
+// row that is also archived is deleted at the earlier of its two
+// deadlines (PurgeArchived goes by archived_at whatever spam_at is).
 func (d *DB) PurgeSpam(ctx context.Context, days int) (int, error) {
 	if days <= 0 {
 		return 0, nil
 	}
 	const spam = `spam_at IS NOT NULL AND julianday(spam_at) < julianday('now') - ?
-		AND pending_event IS NULL AND unlogged_event IS NULL`
+		AND unlogged_event IS NULL`
 	var errs error
 	projects, err := queryColumn[int64](ctx, d.db,
 		`SELECT DISTINCT project_id FROM submissions WHERE `+spam+` ORDER BY project_id`, days)

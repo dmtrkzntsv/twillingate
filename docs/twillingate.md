@@ -1092,7 +1092,9 @@ exactly one of `ids`, `form` with `filters`, or `search`. `view` names the table
 `mark_spam`, `archived` for `restore_submissions`, `spam` for `mark_not_spam`);
 `ids` ignore it and `search` matches every view. Spam is purged
 `RETENTION_SPAM_DAYS` (default 30; 0 keeps it forever) after it was marked,
-archived or not. The audit log records `submission.spam` or
+archived or not (an archived one at the earlier of its two deadlines), with the
+`$form_submit` event it held; one whose event was already queued for the event
+files waits until it is written. The audit log records `submission.spam` or
 `submission.not_spam` with the selector's kind and the count, as for archiving.
 The `spam` map and object are `{at, by, score, check}`: `at` is when it was
 marked (RFC 3339; absent while it is not spam), `by` is `ai` or `user` (who made
