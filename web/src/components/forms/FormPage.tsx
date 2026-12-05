@@ -158,7 +158,13 @@ function Submissions({ projectId, form, shown, onShown, refocus, purgeDays, spam
   const waiting = [...pageIds.filter((sid) => answer?.spam?.[sid]?.check === 'pending'), ...(openedQ.data?.spam?.check === 'pending' && opened ? [`drawer:${opened}`] : [])]
   const waitingKey = waiting.join(' ')
   const refresh = useRef(() => {})
+  // A read the poll started: the table is not dimmed for it, as it is for a new view.
+  const polled = useRef(false)
+  useEffect(() => {
+    if (!q.isFetching) polled.current = false
+  }, [q.isFetching])
   refresh.current = () => {
+    polled.current = true
     for (const key of [['submissions', projectId, name], ['submission', projectId, name], ['forms', projectId]]) void client.invalidateQueries({ queryKey: key })
   }
   const lastWaiting = useRef<string[]>([])
@@ -361,7 +367,7 @@ function Submissions({ projectId, form, shown, onShown, refocus, purgeDays, spam
               fetchDistinct={fetchDistinct}
               page={{ offset: answer.offset, limit: answer.limit, matched: answer.matched, total: answer.total }}
               viewError={viewError}
-              reloading={q.isPlaceholderData || (q.isFetching && q.data !== undefined)}
+              reloading={q.isPlaceholderData || (q.isFetching && q.data !== undefined && !polled.current)}
               onRow={(i) => setOpened(answer.ids[i])}
               selection={{ selected: selectedRows, onChange: (rows) => setChecked(new Set([...rows].map((i) => answer.ids[i]))) }}
               checking={checking}

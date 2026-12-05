@@ -19,13 +19,16 @@ vi.mock('@/components/widgets/table', () => ({
     checking,
     rowIds,
     onRow,
+    reloading,
   }: {
     selection?: { onChange: (next: Set<number>) => void }
     checking?: ReadonlySet<number>
     rowIds?: readonly string[]
     onRow?: (i: number) => void
+    reloading?: boolean
   }) => (
     <div role="table" aria-label="Stub table">
+      {reloading && <span>Reloading</span>}
       <button type="button" onClick={() => selection?.onChange(new Set([0]))}>
         Check the first row
       </button>
@@ -207,6 +210,22 @@ describe('FormPage checks', () => {
       await vi.advanceTimersByTimeAsync(CHECK_POLL_MS * 3)
     })
     expect(vi.mocked(endpoints.submissions).mock.calls.length).toBe(settled)
+  })
+
+  it('does not dim the table for the reads the poll makes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.mocked(endpoints.submissions).mockResolvedValue({ ...contactPage, spam: { s2: { score: null, check: 'pending' } } })
+    renderPage()
+    expect(await screen.findByText('Checking… row 1')).toBeInTheDocument()
+    let answer: (p: typeof contactPage) => void = () => {}
+    vi.mocked(endpoints.submissions).mockImplementation(() => new Promise((r) => (answer = r)))
+    const before = vi.mocked(endpoints.submissions).mock.calls.length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_POLL_MS)
+    })
+    await waitFor(() => expect(vi.mocked(endpoints.submissions).mock.calls.length).toBeGreaterThan(before))
+    expect(screen.queryByText('Reloading')).toBeNull()
+    await act(async () => answer({ ...contactPage, spam: { s2: { score: null, check: 'pending' } } }))
   })
 
   it('reads the open drawer again while its check waits', async () => {
