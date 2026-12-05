@@ -449,7 +449,8 @@ Only with `AI_DSN=twillingate://…` and `SPAM_FILTER=on` (§5.1).
    (`web/src/lib/auth.ts`), if the token response has `ai_handoff`, it
    posts `{code: ai_handoff, live_grant: ai_grant}` to `POST /api/ai/handoff` with the fresh
    console access token, in the background (never blocking sign-in),
-   retrying a network error or 5xx a few times. The code is never stored
+   retrying a network error, a 5xx or a 409 a few times, over about 40 s,
+   longer than the redeem lease below. The code is never stored
    in browser storage.
 2. **Instance.** `POST /api/ai/handoff` is an ordinary authenticated
    console route; the caller must be a real cloud account (not `token://`

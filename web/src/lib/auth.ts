@@ -344,9 +344,11 @@ async function exchangeCode(search: string): Promise<string> {
 
 const HANDOFF_PATH = '/api/ai/handoff'
 
-// The waits before each retry of the handoff: a network error or a 5xx is
-// tried again this many times.
-let handoffRetryDelays = [1000, 3000, 9000]
+// The waits before each retry of the handoff: a network error, a 5xx or a
+// 409 is tried again this many times. Together they outlast the instance's
+// 30 s redeem lease, which another sign-in's redemption may hold (409).
+const HANDOFF_RETRY_DELAYS: readonly number[] = [1000, 3000, 9000, 27000]
+let handoffRetryDelays: readonly number[] = HANDOFF_RETRY_DELAYS
 
 let lastHandoff: Promise<void> | null = null
 
@@ -363,9 +365,12 @@ export function onAIHandoff(fn: () => void): () => void {
  * Hands the AI grant twillingate cloud offered in this sign-in over to the
  * instance (spec §6.1): posts the code and the live grant id with the
  * fresh access token, in the background, so the sign-in never waits on it.
- * A network error or a 5xx is tried again a few times, until a logout; any
- * other answer ends it (204: nothing to do; 409: another is being
- * redeemed). The code lives only in memory, and the promise never rejects.
+ * A network error, a 5xx or a 409 is tried again a few times, until a
+ * logout: a 409 says another redemption holds the instance's redeem lease,
+ * and the instance does not remember that refusal, so the same code can be
+ * redeemed once the lease is free. Any other answer ends it (200:
+ * installed; 204: nothing to do; another 4xx: refused). The code lives
+ * only in memory, and the promise never rejects.
  */
 async function handOff(code: string, liveGrant: string, accessToken: string, epoch: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
@@ -377,7 +382,7 @@ async function handOff(code: string, liveGrant: string, accessToken: string, epo
         body: JSON.stringify({ code, live_grant: liveGrant }),
       })
       if (res.status === 200) window.dispatchEvent(new Event(AI_HANDOFF_EVENT))
-      retry = res.status >= 500
+      retry = res.status >= 500 || res.status === 409
     } catch {
       retry = true
     }
@@ -514,7 +519,7 @@ export function _resetForTests(): void {
   refreshInFlight = null
   lastExchange = null
   lastHandoff = null
-  handoffRetryDelays = [1000, 3000, 9000]
+  handoffRetryDelays = HANDOFF_RETRY_DELAYS
   unauthorized = defaultUnauthorized
 }
 
@@ -526,6 +531,11 @@ export function _lastHandoffForTests(): Promise<void> | null {
 /** Test-only: the waits before the handoff's retries. */
 export function _setHandoffRetryDelaysForTests(ms: number[]): void {
   handoffRetryDelays = ms
+}
+
+/** Test-only: the default waits before the handoff's retries. */
+export function _defaultHandoffRetryDelaysForTests(): readonly number[] {
+  return HANDOFF_RETRY_DELAYS
 }
 
 

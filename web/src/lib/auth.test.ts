@@ -3,6 +3,7 @@ import {
   _lastHandoffForTests,
   _resetForTests,
   _setHandoffRetryDelaysForTests,
+  _defaultHandoffRetryDelaysForTests,
   authProviderHint,
   beginLogin,
   completeLogin,
@@ -559,7 +560,7 @@ describe('the AI handoff in the sign-in', () => {
     expect(handoffCalls()).toHaveLength(0)
   })
 
-  it('tries a network error or a 5xx again a few times, and never a 4xx', async () => {
+  it('tries a network error, a 5xx or a 409 again a few times, and never another 4xx', async () => {
     await signIn({ ai_handoff: 'hc-3', ai_grant: '' }, () =>
       vi
         .mocked(fetch)
@@ -570,11 +571,27 @@ describe('the AI handoff in the sign-in', () => {
     await _lastHandoffForTests()
     expect(handoffCalls()).toHaveLength(3)
 
+    // 409: another redemption holds the lease; the same code redeems once it is free.
     await signIn({ ai_handoff: 'hc-4' }, () =>
-      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ error: { code: 'conflict' } }, 409))
+      vi
+        .mocked(fetch)
+        .mockResolvedValueOnce(jsonResponse({ error: { code: 'conflict' } }, 409))
+        .mockResolvedValueOnce(jsonResponse({ connected: true, account: 'a' }))
+    )
+    await _lastHandoffForTests()
+    expect(handoffCalls()).toHaveLength(2)
+    expect(JSON.parse(String(handoffCalls()[1][1]?.body))).toEqual({ code: 'hc-4', live_grant: '' })
+
+    await signIn({ ai_handoff: 'hc-10' }, () =>
+      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ error: { code: 'invalid' } }, 400))
     )
     await _lastHandoffForTests()
     expect(handoffCalls()).toHaveLength(1)
+  })
+
+  it('keeps trying for longer than the instance holds its 30 s redeem lease', () => {
+    const delays = _defaultHandoffRetryDelaysForTests()
+    expect(delays.reduce((a, b) => a + b, 0)).toBeGreaterThan(30_000)
   })
 
   it('gives up after a few tries, quietly', async () => {
