@@ -413,6 +413,8 @@ interface Events30d {
  */
 export interface AIStatus {
   configured: boolean
+  /** SPAM_FILTER=on: the instance checks submissions at all. */
+  spam_filter: boolean
   mode: 'openrouter' | 'cloud' | null
   connected: boolean
   paused: boolean

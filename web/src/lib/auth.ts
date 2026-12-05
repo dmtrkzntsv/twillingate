@@ -43,6 +43,10 @@ interface AuthServerMetadata {
 interface TokenResponse {
   access_token: string
   refresh_token?: string
+  /** twillingate cloud's one-time code for the instance's AI grant, in its owner's sign-in only. */
+  ai_handoff?: string
+  /** The instance's live AI grant at the cloud, beside ai_handoff; empty when none. */
+  ai_grant?: string
 }
 
 interface OAuthErrorBody {
@@ -334,7 +338,43 @@ async function exchangeCode(search: string): Promise<string> {
   if (logoutEpoch() !== started) throw new Error('logged out during the login')
   setAccess(token.access_token, started)
   if (token.refresh_token) setCredential(REFRESH_TOKEN_KEY, token.refresh_token)
+  if (token.ai_handoff) lastHandoff = handOff(token.ai_handoff, token.ai_grant ?? '', token.access_token, started)
   return returnTo
+}
+
+const HANDOFF_PATH = '/api/ai/handoff'
+
+// The waits before each retry of the handoff: a network error or a 5xx is
+// tried again this many times.
+let handoffRetryDelays = [1000, 3000, 9000]
+
+let lastHandoff: Promise<void> | null = null
+
+/**
+ * Hands the AI grant twillingate cloud offered in this sign-in over to the
+ * instance (spec §6.1): posts the code and the live grant id with the
+ * fresh access token, in the background, so the sign-in never waits on it.
+ * A network error or a 5xx is tried again a few times, until a logout; any
+ * other answer ends it (204: nothing to do; 409: another is being
+ * redeemed). The code lives only in memory, and the promise never rejects.
+ */
+async function handOff(code: string, liveGrant: string, accessToken: string, epoch: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    let retry: boolean
+    try {
+      const res = await fetch(HANDOFF_PATH, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+        body: JSON.stringify({ code, live_grant: liveGrant }),
+      })
+      retry = res.status >= 500
+    } catch {
+      retry = true
+    }
+    if (!retry || attempt >= handoffRetryDelays.length || logoutEpoch() !== epoch) return
+    await new Promise((r) => setTimeout(r, handoffRetryDelays[attempt]))
+    if (logoutEpoch() !== epoch) return
+  }
 }
 
 // React StrictMode (dev) mounts effects twice, and the callback page reruns
@@ -463,5 +503,18 @@ export function _resetForTests(): void {
   providerHint = undefined
   refreshInFlight = null
   lastExchange = null
+  lastHandoff = null
+  handoffRetryDelays = [1000, 3000, 9000]
   unauthorized = defaultUnauthorized
 }
+
+/** Test-only: the handoff the last sign-in started, null when it carried none. */
+export function _lastHandoffForTests(): Promise<void> | null {
+  return lastHandoff
+}
+
+/** Test-only: the waits before the handoff's retries. */
+export function _setHandoffRetryDelaysForTests(ms: number[]): void {
+  handoffRetryDelays = ms
+}
+

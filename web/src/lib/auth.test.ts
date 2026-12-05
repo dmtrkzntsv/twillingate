@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  _lastHandoffForTests,
   _resetForTests,
+  _setHandoffRetryDelaysForTests,
   authProviderHint,
   beginLogin,
   completeLogin,
@@ -483,6 +485,94 @@ describe('refreshAccess', () => {
     expect(getAuthHeader()).toBeUndefined()
     expect(sessionStorage.getItem('twillingate.refresh_token')).toBe('refresh-1')
     expect(localStorage.getItem('twillingate.client_id')).toBe('client-1')
+  })
+})
+
+describe('the AI handoff in the sign-in', () => {
+  /** Signs in with `token` as the token response; `handoff` then queues the handoff's answers. */
+  async function signIn(token: Record<string, unknown>, handoff: () => void = () => {}) {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse(PROTECTED_RESOURCE))
+      .mockResolvedValueOnce(jsonResponse(AS_METADATA))
+      .mockResolvedValueOnce(jsonResponse({ client_id: 'client-1' }, 201))
+    mockNavigate()
+    await beginLogin('/projects')
+    const state = sessionStorage.getItem('twillingate.oauth_state')
+    vi.mocked(fetch).mockReset()
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ access_token: 'access-1', refresh_token: 'refresh-1', ...token }))
+    handoff()
+    return completeLogin(`?code=abc&state=${state}`)
+  }
+
+  const handoffCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/ai/handoff')
+
+  beforeEach(() => _setHandoffRetryDelaysForTests([0, 0, 0]))
+
+  it('posts ai_handoff and ai_grant with the fresh access token, once, without holding up the sign-in', async () => {
+    let answer: (r: Response) => void = () => {}
+    const signedIn = signIn({ ai_handoff: 'hc-1', ai_grant: 'grant-7' }, () =>
+      vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((r) => (answer = r)))
+    )
+    // The sign-in completes while the handoff is still unanswered.
+    await expect(signedIn).resolves.toBe('/projects')
+    expect(getAuthHeader()).toBe('Bearer access-1')
+    const calls = handoffCalls()
+    expect(calls).toHaveLength(1)
+    const [, init] = calls[0]
+    expect(init?.method).toBe('POST')
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer access-1')
+    expect(JSON.parse(String(init?.body))).toEqual({ code: 'hc-1', live_grant: 'grant-7' })
+    answer(new Response(null, { status: 204 }))
+    await _lastHandoffForTests()
+    expect(handoffCalls()).toHaveLength(1)
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain('hc-1')
+  })
+
+  it('sends an empty live_grant when the response names none', async () => {
+    await signIn({ ai_handoff: 'hc-2' }, () => vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ connected: true, account: 'a' })))
+    await _lastHandoffForTests()
+    expect(JSON.parse(String(handoffCalls()[0][1]?.body))).toEqual({ code: 'hc-2', live_grant: '' })
+  })
+
+  it('posts nothing when the sign-in carries no handoff', async () => {
+    await signIn({})
+    expect(_lastHandoffForTests()).toBeNull()
+    expect(handoffCalls()).toHaveLength(0)
+  })
+
+  it('tries a network error or a 5xx again a few times, and never a 4xx', async () => {
+    await signIn({ ai_handoff: 'hc-3', ai_grant: '' }, () =>
+      vi
+        .mocked(fetch)
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce(new Response(null, { status: 502 }))
+        .mockResolvedValueOnce(jsonResponse({ connected: true, account: 'a' }))
+    )
+    await _lastHandoffForTests()
+    expect(handoffCalls()).toHaveLength(3)
+
+    await signIn({ ai_handoff: 'hc-4' }, () =>
+      vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ error: { code: 'conflict' } }, 409))
+    )
+    await _lastHandoffForTests()
+    expect(handoffCalls()).toHaveLength(1)
+  })
+
+  it('gives up after a few tries, quietly', async () => {
+    await signIn({ ai_handoff: 'hc-5' }, () => vi.mocked(fetch).mockImplementation(async () => new Response(null, { status: 503 })))
+    await expect(_lastHandoffForTests()).resolves.toBeUndefined()
+    expect(handoffCalls()).toHaveLength(4)
+  })
+
+  it('stops trying once the user logs out', async () => {
+    await signIn({ ai_handoff: 'hc-6' }, () =>
+      vi.mocked(fetch).mockImplementationOnce(async () => {
+        logout()
+        return new Response(null, { status: 503 })
+      })
+    )
+    await _lastHandoffForTests()
+    expect(handoffCalls()).toHaveLength(1)
   })
 })
 

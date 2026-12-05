@@ -10,9 +10,9 @@ vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), succe
 
 const project = { project_id: 1, name: 'dev', allowed_origins: [], spam_filter: true } as Project
 
-const off: AIStatus = { configured: false, mode: null, connected: false, paused: false, account: '', models: { chat: '', decision: '' }, last_error: '' }
-const openrouter: AIStatus = { ...off, configured: true, mode: 'openrouter', connected: true, models: { chat: 'openai/gpt-5-mini', decision: 'google/gemini-2.5-flash-lite' } }
-const cloud: AIStatus = { ...off, configured: true, mode: 'cloud', models: { chat: '', decision: 'd1' } }
+const off: AIStatus = { configured: false, spam_filter: false, mode: null, connected: false, paused: false, account: '', models: { chat: '', decision: '' }, last_error: '' }
+const openrouter: AIStatus = { ...off, configured: true, spam_filter: true, mode: 'openrouter', connected: true, models: { chat: 'openai/gpt-5-mini', decision: 'google/gemini-2.5-flash-lite' } }
+const cloud: AIStatus = { ...off, configured: true, spam_filter: true, mode: 'cloud', models: { chat: '', decision: 'd1' } }
 
 type CardProps = Partial<Parameters<typeof SpamFilterCard>[0]>
 
@@ -54,9 +54,8 @@ describe('SpamFilterCard', () => {
 
   it.each([
     ['off', { project: { ...project, spam_filter: false }, status: openrouter }, "This project's submissions are not checked."],
-    ['AI not configured', { status: off }, 'Checks will start when AI is configured.'],
-    ['cloud not connected', { status: cloud }, 'Connect to twillingate cloud to start checking submissions.'],
-    ['cloud broken', { status: { ...cloud, account: 'acct-1', last_error: 'x' } }, 'Spam checks are paused. Reconnect to twillingate cloud to resume them.'],
+    ['cloud not connected', { status: cloud }, 'Spam checks start once the instance owner signs in to the console.'],
+    ['cloud broken', { status: { ...cloud, account: 'acct-1', last_error: 'x' } }, 'Spam checks are paused until the instance owner signs in to the console again.'],
     ['cloud unreachable for now', { status: { ...cloud, connected: true, paused: true, account: 'acct-1' } },
       'Spam checks are paused while twillingate cloud is unreachable. New submissions go straight to the inbox.'],
     ['on and available', { status: { ...cloud, connected: true, account: 'acct-1' } }, 'New submissions are checked for spam.'],
@@ -64,6 +63,16 @@ describe('SpamFilterCard', () => {
     renderCard(props)
     expect(screen.getByRole('switch')).toHaveAccessibleDescription(line)
     expect(screen.getByRole('switch')).toBeEnabled()
+  })
+
+  it.each([
+    ['SPAM_FILTER off', { ...openrouter, spam_filter: false }],
+    ['AI not configured', off],
+  ] as [string, AIStatus][])('disables the switch when the spam filter is off on the instance: %s', (_, status) => {
+    renderCard({ status })
+    const sw = screen.getByRole('switch', { name: 'Spam filter' })
+    expect(sw).toHaveAccessibleDescription('The spam filter is off on this instance.')
+    expect(sw).toBeDisabled()
   })
 
   it('names the route a check takes, and what it sends behind a disclosure', async () => {
@@ -119,5 +128,35 @@ describe('AI connection for all projects', () => {
     expect(within(section()).queryByText(/HTTP 402/)).toBeNull()
     await user.click(within(section()).getByRole('button', { name: 'Technical details' }))
     expect(within(section()).getByText('ai: endpoint returned HTTP 402')).toBeInTheDocument()
+  })
+})
+
+describe('AI connection through twillingate cloud', () => {
+  const section = () => screen.getByRole('region', { name: 'AI connection for all projects' })
+
+  it('shows the connected account on a row of its own, for every project, with no buttons', () => {
+    renderCard({ status: { ...cloud, connected: true, account: 'acct-123' } })
+    expect(within(section()).getByText('Connected to twillingate cloud')).toBeInTheDocument()
+    const account = within(section()).getByText('Account')
+    expect(account.tagName).toBe('DT')
+    expect(account.nextElementSibling).toHaveTextContent('acct-123')
+    expect(within(section()).getByText(/applies to every project on this instance/)).toBeInTheDocument()
+    expect(within(section()).queryByRole('button')).toBeNull()
+  })
+
+  it('says it connects at the owner\'s next sign-in when there is no grant', () => {
+    renderCard({ status: cloud })
+    expect(within(section()).getByText('Connects the next time the instance owner signs in to the console')).toBeInTheDocument()
+    expect(within(section()).queryByRole('button')).toBeNull()
+  })
+
+  it('says the same of a broken connection, its error behind technical details', async () => {
+    const user = userEvent.setup()
+    renderCard({ status: { ...cloud, account: 'acct-123', last_error: 'twillingate cloud refused the grant (invalid_grant)' } })
+    expect(within(section()).getByText('Connects the next time the instance owner signs in to the console')).toBeInTheDocument()
+    expect(within(section()).getByText("twillingate cloud refused this instance's connection.")).toBeInTheDocument()
+    expect(within(section()).queryByText(/invalid_grant/)).toBeNull()
+    await user.click(within(section()).getByRole('button', { name: 'Technical details' }))
+    expect(within(section()).getByText(/invalid_grant/)).toBeInTheDocument()
   })
 })

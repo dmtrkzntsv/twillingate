@@ -24,6 +24,9 @@ interface Props {
   onRetry?: () => void
 }
 
+/** The instance checks nothing (SPAM_FILTER off, which AI_DSN unset implies): the switch has no effect. */
+const off = (s: AIStatus) => !s.spam_filter
+
 /** A cloud connection the cloud refused for good: it keeps its account, but is not connected. */
 const broken = (s: AIStatus) => s.mode === 'cloud' && !s.connected && s.account !== ''
 
@@ -31,9 +34,9 @@ const broken = (s: AIStatus) => s.mode === 'cloud' && !s.connected && s.account 
 function effectiveState(on: boolean, status?: AIStatus): string | undefined {
   if (!on) return "This project's submissions are not checked."
   if (!status) return undefined
-  if (!status.configured) return 'Checks will start when AI is configured.'
-  if (broken(status)) return 'Spam checks are paused. Reconnect to twillingate cloud to resume them.'
-  if (!status.connected) return 'Connect to twillingate cloud to start checking submissions.'
+  if (off(status)) return 'The spam filter is off on this instance.'
+  if (broken(status)) return 'Spam checks are paused until the instance owner signs in to the console again.'
+  if (!status.connected) return 'Spam checks start once the instance owner signs in to the console.'
   if (status.paused) return 'Spam checks are paused while twillingate cloud is unreachable. New submissions go straight to the inbox.'
   return 'New submissions are checked for spam.'
 }
@@ -68,7 +71,8 @@ function Disclosure({ label, children }: { label: string; children: ReactNode })
  * Settings → Overview: whether the project's new form submissions are
  * checked for spam. Under the heading, whether checks actually run (the
  * switch and the instance's AI together); the switch stays editable, so a
- * project can be excluded before AI is connected. Then to whom a check goes,
+ * project can be excluded before AI is connected, unless the instance
+ * checks nothing at all (SPAM_FILTER off). Then to whom a check goes,
  * what it sends behind **What gets sent**, and the AI connection all
  * projects share.
  */
@@ -77,6 +81,7 @@ export default function SpamFilterCard({ project, pending, onSave, status, statu
   const headingId = useId()
   const stateId = useId()
   const state = effectiveState(on, status)
+  const instanceOff = status !== undefined && off(status)
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3 rounded-lg border p-4">
       <header className="flex items-start justify-between gap-3">
@@ -94,7 +99,7 @@ export default function SpamFilterCard({ project, pending, onSave, status, statu
           aria-labelledby={headingId}
           aria-describedby={state ? stateId : undefined}
           checked={on}
-          disabled={pending}
+          disabled={pending || instanceOff}
           onCheckedChange={(spam_filter) => void onSave({ spam_filter })}
         />
       </header>
@@ -113,8 +118,9 @@ export default function SpamFilterCard({ project, pending, onSave, status, statu
 /**
  * The instance's AI state, shared by every project: while it loads, a
  * failed read with Retry, not configured, OpenRouter with its models, or
- * the cloud with its connection (Connect, the account, Reconnect,
- * Disconnect). An error stays behind **Technical details**.
+ * the cloud with its connection (the account, or when it connects). There
+ * are no buttons: the cloud hands the grant over at the instance owner's
+ * console sign-in. An error stays behind **Technical details**.
  */
 export function AIConnection({ status, error, onRetry }: { status?: AIStatus; error?: Error | null; onRetry?: () => void }) {
   const titleId = useId()
@@ -149,7 +155,7 @@ function AIState({ status }: { status: AIStatus }) {
   }
   const cloud = status.mode === 'cloud'
   const rows: { label: string; value: string }[] = [
-    ...(cloud && status.account ? [{ label: 'Account', value: status.account }] : []),
+    ...(cloud && status.connected && status.account ? [{ label: 'Account', value: status.account }] : []),
     { label: 'Decision model', value: status.models.decision },
     { label: 'Chat model', value: status.models.chat },
   ].filter((r) => r.value)
@@ -160,9 +166,7 @@ function AIState({ status }: { status: AIStatus }) {
           ? "OpenRouter, with this instance's key"
           : status.connected
             ? 'Connected to twillingate cloud'
-            : broken(status)
-              ? 'Disconnected by twillingate cloud'
-              : 'Not connected to twillingate cloud'}
+            : 'Connects the next time the instance owner signs in to the console'}
       </p>
       {rows.length > 0 && (
         <dl className="grid grid-cols-1 gap-x-3 sm:grid-cols-[auto_1fr]">
@@ -182,6 +186,7 @@ function AIState({ status }: { status: AIStatus }) {
           </Disclosure>
         </div>
       )}
+      {cloud && <p className="text-xs text-muted-foreground">The connection applies to every project on this instance; AI use is attributed to the owner's account.</p>}
     </>
   )
 }
