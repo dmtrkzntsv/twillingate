@@ -275,8 +275,10 @@ client connects through a browser page that asks for a password.
 | `insecure` | `insecure=1` lets the console origin (`resource`, or the `CONSOLE_URL`/`INGEST_URL` it defaults to) be plain `http` on any host, such as `http://homelab:8290` on a tailnet; without it, `http` refuses the boot except on `localhost`, `127.0.0.1` and `[::1]`. The password and tokens then cross the network as sent, so use it only where the link encrypts them itself (Tailscale, WireGuard, a VPN), never on an open network. The boot logs a warning. MCP web connectors such as claude.ai still need `https`. |
 
 Accepted without `redirect=`, at any port and path: `localhost`,
-`127.0.0.1` and `[::1]` over `http` or `https`, plus `claude.ai` and
-`chatgpt.com` over `https`, plus the dashboards' own `<resource>/app/callback`
+`127.0.0.1` and `[::1]` over `http` or `https`, plus `claude.ai`,
+`chatgpt.com` and Gemini's `oauth-redirect.googleusercontent.com`,
+`oauth-redirect-sandbox.googleusercontent.com` and
+`oauth-redirect-test.googleusercontent.com` over `https`, plus the dashboards' own `<resource>/app/callback`
 over the resource's scheme (`http` with `insecure=1`). Any other host is refused until added as
 `redirect=<host>`, then works over `https`, at any port and path, matched
 exactly (`claude.ai` does not admit `foo.claude.ai`) — once the list is
