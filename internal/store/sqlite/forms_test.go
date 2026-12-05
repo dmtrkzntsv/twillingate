@@ -1645,3 +1645,152 @@ func TestExpireDraftsNotifies(t *testing.T) {
 		t.Fatalf("after a manual archive = %+v", ns)
 	}
 }
+
+// spamDB writes one submission per id to "contact" (a draft: no event
+// waits) and returns the db.
+func spamDB(t *testing.T, ids ...string) *DB {
+	t.Helper()
+	db := newFormsDB(t)
+	for _, id := range ids {
+		mustWrite(t, db, newSub(id, map[string]string{"email": id + "@x.io"}))
+	}
+	attributeAll(t, db, nil)
+	return db
+}
+
+func submissionIDs(t *testing.T, db *DB, v store.SubmissionView) []string {
+	t.Helper()
+	ids, err := queryColumn[string](context.Background(), db.db,
+		`SELECT s.id FROM submissions s WHERE s.project_id=1 AND `+viewPredicate(v)+` ORDER BY s.id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+var spamAudit = store.AuditEntry{Actor: "agent", Subject: "project/1", Detail: "ids"}
+
+func TestSubmissionViewsAreExclusive(t *testing.T) {
+	db := spamDB(t, "in", "arch", "spam", "archspam")
+	ctx := context.Background()
+	if _, err := db.SetSubmissionsArchived(ctx, 1, []string{"arch", "archspam"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetSubmissionsSpam(ctx, 1, []string{"spam", "archspam"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := db.ListForms(ctx, 1, false)
+	if err != nil || len(fs) != 1 {
+		t.Fatalf("forms = %+v, %v", fs, err)
+	}
+	if f := fs[0]; f.Submissions != 1 || f.NewSubmissions != 1 || f.ArchivedSubmissions != 1 || f.SpamSubmissions != 2 {
+		t.Fatalf("counts inbox/new/archived/spam = %d/%d/%d/%d, want 1/1/1/2",
+			f.Submissions, f.NewSubmissions, f.ArchivedSubmissions, f.SpamSubmissions)
+	}
+	for v, want := range map[store.SubmissionView][]string{
+		store.ViewInbox: {"in"}, store.ViewArchived: {"arch"}, store.ViewSpam: {"archspam", "spam"}} {
+		if got := submissionIDs(t, db, v); !reflect.DeepEqual(got, want) {
+			t.Errorf("view %s = %v, want %v", v, got, want)
+		}
+	}
+	// The spam row keeps its archived_at and reads back with its state.
+	s, err := db.GetSubmission(ctx, 1, "contact", "archspam")
+	if err != nil || s.ArchivedAt == nil || s.Spam.At == nil || s.Spam.By != "user" {
+		t.Fatalf("archspam = %+v, %v", s, err)
+	}
+}
+
+func TestParseSubmissionView(t *testing.T) {
+	for in, want := range map[string]store.SubmissionView{"": store.ViewInbox, "inbox": store.ViewInbox, "archived": store.ViewArchived, "spam": store.ViewSpam} {
+		if got, err := store.ParseSubmissionView(in); err != nil || got != want {
+			t.Errorf("Parse(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := store.ParseSubmissionView("trash"); !errors.Is(err, store.ErrInvalid) {
+		t.Errorf("Parse(trash) err = %v, want ErrInvalid", err)
+	}
+}
+
+func TestMarkSpamThenNotSpamReturnsToInbox(t *testing.T) {
+	db := spamDB(t, "s1")
+	ctx := context.Background()
+	if _, err := db.SetSubmissionsArchived(ctx, 1, []string{"s1"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := db.SetSubmissionsSpam(ctx, 1, []string{"s1", "missing"}, true, spamAudit); err != nil || n != 1 {
+		t.Fatalf("mark = %d, %v", n, err)
+	}
+	if n, err := db.SetSubmissionsSpam(ctx, 1, []string{"s1"}, true, spamAudit); err != nil || n != 0 {
+		t.Fatalf("mark twice = %d, %v; want 0", n, err)
+	}
+	if n, err := db.SetSubmissionsSpam(ctx, 1, []string{"s1"}, false, spamAudit); err != nil || n != 1 {
+		t.Fatalf("not spam = %d, %v", n, err)
+	}
+	s, err := db.GetSubmission(ctx, 1, "contact", "s1")
+	if err != nil || s.ArchivedAt != nil || s.Spam.At != nil || s.Spam.By != "user" {
+		t.Fatalf("after not spam = %+v, %v; want inbox, spam_by user", s, err)
+	}
+	if got := submissionIDs(t, db, store.ViewInbox); !reflect.DeepEqual(got, []string{"s1"}) {
+		t.Fatalf("inbox = %v", got)
+	}
+	if rows := auditRows(t, db, "submission.spam"); len(rows) != 2 || rows[0].Detail != "ids (1 spam)" || rows[1].Detail != "ids (0 spam)" {
+		t.Fatalf("spam audit = %+v", rows)
+	}
+	if rows := auditRows(t, db, "submission.not_spam"); len(rows) != 1 || rows[0].Detail != "ids (1 not spam)" {
+		t.Fatalf("not_spam audit = %+v", rows)
+	}
+}
+
+func TestArchiveSpamRowDropsHeldEvent(t *testing.T) {
+	db := newFormsDB(t)
+	ctx := context.Background()
+	mustWrite(t, db, newSub("s0", nil))
+	approve(t, db, `[]`)
+	mustWrite(t, db, newSub("s1", nil)) // approved on arrival: its event is held in pending_event
+	execAll(t, db, `UPDATE submissions SET spam_at='2026-10-06T12:00:00Z', spam_by='ai', held_notice=3 WHERE id='s1'`)
+	if c := countRows(t, db, `SELECT COUNT(*) FROM submissions WHERE id='s1' AND pending_event IS NOT NULL`); c != 1 {
+		t.Fatal("setup: s1 holds no pending event")
+	}
+	if n, err := db.SetSubmissionsArchived(ctx, 1, []string{"s1"}, true, spamAudit); err != nil || n != 1 {
+		t.Fatalf("archive = %d, %v", n, err)
+	}
+	if c := countRows(t, db, `SELECT COUNT(*) FROM submissions WHERE id='s1' AND spam_at IS NULL
+		AND archived_at IS NOT NULL AND pending_event IS NULL AND held_notice=0`); c != 1 {
+		t.Fatal("archived spam row: want spam_at cleared, archived_at set, pending_event NULL, held_notice 0")
+	}
+	if got := submissionIDs(t, db, store.ViewArchived); !reflect.DeepEqual(got, []string{"s1"}) {
+		t.Fatalf("archived view = %v", got)
+	}
+}
+
+// An ordinary archive keeps the held event of an inbox row.
+func TestArchiveInboxRowKeepsItsHeldEvent(t *testing.T) {
+	db := newFormsDB(t)
+	mustWrite(t, db, newSub("s0", nil))
+	approve(t, db, `[]`)
+	mustWrite(t, db, newSub("s1", nil))
+	if _, err := db.SetSubmissionsArchived(context.Background(), 1, []string{"s1"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if c := countRows(t, db, `SELECT COUNT(*) FROM submissions WHERE id='s1' AND pending_event IS NOT NULL`); c != 1 {
+		t.Fatal("archiving an inbox row dropped its pending event")
+	}
+}
+
+func TestUserActionSettlesAPendingCheck(t *testing.T) {
+	db := spamDB(t, "a", "b", "c")
+	ctx := context.Background()
+	execAll(t, db, `UPDATE submissions SET spam_check='pending'`)
+	if _, err := db.SetSubmissionsSpam(ctx, 1, []string{"a"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetSubmissionsArchived(ctx, 1, []string{"b"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if c := countRows(t, db, `SELECT COUNT(*) FROM submissions WHERE spam_check='done'`); c != 2 {
+		t.Fatalf("%d settled, want a and b", c)
+	}
+	if c := countRows(t, db, `SELECT COUNT(*) FROM submissions WHERE id='c' AND spam_check='pending'`); c != 1 {
+		t.Fatal("untouched row lost its pending check")
+	}
+}

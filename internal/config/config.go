@@ -39,6 +39,10 @@ type Retention struct {
 	// widget share, form or submission survives before the daily pass deletes it. 0 keeps archived items
 	// forever.
 	ArchivedDays int `json:"archived_days"`
+	// SpamDays (RETENTION_SPAM_DAYS) is how long a form submission marked
+	// as spam is kept before the daily pass deletes it, whether or not
+	// RETENTION_ARCHIVED_DAYS is 0. 0 keeps spam forever.
+	SpamDays int `json:"spam_days"`
 }
 
 // FormsConfig carries the forms settings. DraftDays
@@ -155,6 +159,7 @@ type ConsoleConfig struct {
 // still has last year's day.
 const (
 	DefaultArchivedDays  = 30
+	DefaultSpamDays      = 30
 	DefaultRetentionDays = 400
 )
 
@@ -329,6 +334,7 @@ func FromEnv(lookup func(string) (string, bool)) (*Config, error) {
 		Retention: Retention{
 			Days:         retentionDays,
 			ArchivedDays: e.num("RETENTION_ARCHIVED_DAYS", DefaultArchivedDays),
+			SpamDays:     e.num("RETENTION_SPAM_DAYS", DefaultSpamDays),
 		},
 		Forms: FormsConfig{DraftDays: e.num("RETENTION_FORMS_DRAFT_DAYS", DefaultFormDraftDays),
 			AttributionDays: e.num("ATTRIBUTION_DAYS", min(DefaultFormAttributionDays, retentionDays))},
@@ -475,6 +481,9 @@ func (c *Config) validate() error {
 	}
 	if c.Retention.ArchivedDays < 0 {
 		return fmt.Errorf("config: RETENTION_ARCHIVED_DAYS must not be negative: %d", c.Retention.ArchivedDays)
+	}
+	if c.Retention.SpamDays < 0 {
+		return fmt.Errorf("config: RETENTION_SPAM_DAYS must not be negative: %d", c.Retention.SpamDays)
 	}
 	if c.Retention.Days < 1 {
 		return fmt.Errorf("config: RETENTION_DAYS must be at least 1: %d", c.Retention.Days)

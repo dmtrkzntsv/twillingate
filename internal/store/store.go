@@ -441,7 +441,27 @@ type Store interface {
 	// files. The audit row's detail is a.Detail (how the ids were chosen)
 	// followed by " (<n> archived)" or " (<n> restored)", written even
 	// when n is 0.
+	//
+	// Archiving a row in the spam view takes it out of it: it moves to
+	// archived, its held $form_submit event is discarded and its held
+	// notices cleared. Any user action on a row whose spam_check is
+	// pending sets it to done.
 	SetSubmissionsArchived(ctx context.Context, projectID int64, ids []string, archived bool, a AuditEntry) (int, error)
+	// SetSubmissionsSpam marks (spam true) or un-marks the project's
+	// submissions with these ids as spam and returns how many changed;
+	// ids that match nothing, a spam one being marked and a non-spam one
+	// being un-marked are skipped. Marking sets spam_at and spam_by 'user'
+	// and keeps archived_at (the purge clock keeps running); un-marking
+	// clears spam_at and archived_at (back to the inbox). Both settle a
+	// pending check. The audit action is submission.spam or
+	// submission.not_spam, the detail a.Detail followed by " (<n> spam)"
+	// or " (<n> not spam)", written even when n is 0.
+	SetSubmissionsSpam(ctx context.Context, projectID int64, ids []string, spam bool, a AuditEntry) (int, error)
+	// PurgeSpam deletes the submissions marked as spam more than days ago,
+	// one transaction and one audit row (retention, submission.purge) per
+	// project, and returns how many went. days <= 0 purges nothing. A
+	// row whose $form_submit event still waits is kept for a later pass.
+	PurgeSpam(ctx context.Context, days int) (int, error)
 	// FindSubmissions returns, newest first, the project's submissions with
 	// a field value containing search, archived ones and archived forms'
 	// included, with ArchivedAt and FormArchived (an erasure request must

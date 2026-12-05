@@ -42,12 +42,13 @@ func submissionsQuery(f store.Form, archived bool) (query string, columns []stri
 	used := map[string]bool{"id": true, strings.ToLower(receivedColumn): true}
 	sel := []string{"id AS " + submissionsAlias(0), "received_at AS " + submissionsAlias(1)}
 	columns = []string{receivedColumn}
-	where := "archived_at IS NULL"
+	// The views are exclusive (sqlite viewPredicate): neither list holds spam.
+	where := "spam_at IS NULL AND archived_at IS NULL"
 	if archived {
 		used[strings.ToLower(archivedColumn)] = true
 		sel = append(sel, "archived_at AS "+submissionsAlias(2))
 		columns = append(columns, archivedColumn)
-		where = "archived_at IS NOT NULL"
+		where = "spam_at IS NULL AND archived_at IS NOT NULL"
 	}
 	for _, name := range fields {
 		shown := name

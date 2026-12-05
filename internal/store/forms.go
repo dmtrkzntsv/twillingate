@@ -39,11 +39,14 @@ type Form struct {
 	// form with it on adds a form_submission notification per submission
 	// (folded into bursts, FormBurstWindow). ApproveForm turns it on.
 	Notify         bool
-	Submissions    int // active ones; filled by ListForms only
-	NewSubmissions int // active, received after SeenAt; filled by ListForms only
+	Submissions    int // the inbox view (neither archived nor spam); filled by ListForms only
+	NewSubmissions int // inbox, received after SeenAt; filled by ListForms only
 	// ArchivedSubmissions counts the archived ones, purged
 	// RETENTION_ARCHIVED_DAYS after archiving; filled by ListForms only.
 	ArchivedSubmissions int
+	// SpamSubmissions counts the ones in the spam view, purged
+	// RETENTION_SPAM_DAYS after being marked; filled by ListForms only.
+	SpamSubmissions int
 }
 
 // Open reports whether the form accepts a submission at now: not archived,
@@ -100,6 +103,39 @@ type Submission struct {
 	ArchivedAt *time.Time
 	// FormArchived: its form is archived; set by FindSubmissions only.
 	FormArchived bool
+	// Spam is the spam state; set by GetSubmission and FindSubmissions.
+	Spam SpamInfo
+}
+
+// SpamInfo is a submission's spam state (migration 053). At is set while
+// the submission is in the spam view.
+type SpamInfo struct {
+	At    *time.Time
+	By    string   // "ai" or "user": who made the latest call; "" if none
+	Score *float64 // the AI's probability (0-1), when it answered
+	Check string   // "pending", "done", "failed"; "" = never subject to a check
+}
+
+// SubmissionView is one of the three views a submission is in, exactly
+// one at a time: the latest action wins.
+type SubmissionView string
+
+const (
+	ViewInbox    SubmissionView = "inbox"    // neither spam nor archived
+	ViewArchived SubmissionView = "archived" // archived and not spam
+	ViewSpam     SubmissionView = "spam"     // spam, archived or not
+)
+
+// ParseSubmissionView reads a view name; "" is the inbox. Anything else
+// is ErrInvalid.
+func ParseSubmissionView(s string) (SubmissionView, error) {
+	switch v := SubmissionView(s); v {
+	case ViewInbox, ViewArchived, ViewSpam:
+		return v, nil
+	case "":
+		return ViewInbox, nil
+	}
+	return "", Refuse(ErrInvalid, "unknown view %q (inbox, archived or spam)", s)
 }
 
 // NewSubmission is what ingest hands the store: the submission, the

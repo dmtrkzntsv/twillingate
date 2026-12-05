@@ -123,6 +123,23 @@ func TestEnvOverrides(t *testing.T) {
 	}
 }
 
+func TestRetentionSpamDaysDefault(t *testing.T) {
+	c, err := load(t, nil)
+	if err != nil || c.Retention.SpamDays != 30 || DefaultSpamDays != 30 {
+		t.Fatalf("SpamDays = %d, %v; want 30", c.Retention.SpamDays, err)
+	}
+	if c, err = load(t, map[string]string{"RETENTION_SPAM_DAYS": "0"}); err != nil || c.Retention.SpamDays != 0 {
+		t.Fatalf("SpamDays = %d, %v; want 0 (forever)", c.Retention.SpamDays, err)
+	}
+}
+
+func TestRetentionSpamDaysNegative(t *testing.T) {
+	_, err := load(t, map[string]string{"RETENTION_SPAM_DAYS": "-1"})
+	if err == nil || !strings.Contains(err.Error(), "RETENTION_SPAM_DAYS") {
+		t.Fatalf("err = %v, want one naming RETENTION_SPAM_DAYS", err)
+	}
+}
+
 func TestValidationErrors(t *testing.T) {
 	base := func(over map[string]string) map[string]string {
 		vars := map[string]string{"DATABASE_DSN": "sqlite:///tmp/a.db"}

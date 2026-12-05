@@ -124,3 +124,13 @@ func TestSubmissionsQueryNamesColumnsByPosition(t *testing.T) {
 		t.Errorf("query quotes an identifier:\n%s", q)
 	}
 }
+
+// Neither list of a form's submissions holds spam: the views are exclusive.
+func TestSubmissionsQueryExcludesSpam(t *testing.T) {
+	for _, archived := range []bool{false, true} {
+		q, _ := submissionsQuery(store.Form{Status: store.FormDraft}, archived)
+		if !strings.Contains(q, "spam_at IS NULL AND archived_at IS ") {
+			t.Errorf("archived=%v query lacks the spam exclusion:\n%s", archived, q)
+		}
+	}
+}

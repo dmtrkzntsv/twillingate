@@ -370,8 +370,9 @@ func nextFormKey(ctx context.Context, tx *sql.Tx, projectID int64) (string, erro
 }
 
 // ListForms lists the project's active or archived forms by sort key
-// (name breaks a tie, which only a hand-written key leaves), with their active, new and
-// archived submission counts.
+// (name breaks a tie, which only a hand-written key leaves), with their
+// inbox, new, archived and spam submission counts (the views are
+// exclusive: viewPredicate).
 func (d *DB) ListForms(ctx context.Context, projectID int64, archived bool) ([]store.Form, error) {
 	where := `f.archived_at IS NULL`
 	if archived {
@@ -379,11 +380,13 @@ func (d *DB) ListForms(ctx context.Context, projectID int64, archived bool) ([]s
 	}
 	rows, err := d.db.QueryContext(ctx, `SELECT `+formColumns+`,
 		(SELECT COUNT(*) FROM submissions s WHERE s.project_id=f.project_id AND s.form=f.name
-		   AND s.archived_at IS NULL),
+		   AND `+viewInboxSQL+`),
 		(SELECT COUNT(*) FROM submissions s WHERE s.project_id=f.project_id AND s.form=f.name
-		   AND s.archived_at IS NULL AND s.received_at > COALESCE(f.seen_at, '')),
+		   AND `+viewInboxSQL+` AND s.received_at > COALESCE(f.seen_at, '')),
 		(SELECT COUNT(*) FROM submissions s WHERE s.project_id=f.project_id AND s.form=f.name
-		   AND s.archived_at IS NOT NULL)
+		   AND `+viewArchivedSQL+`),
+		(SELECT COUNT(*) FROM submissions s WHERE s.project_id=f.project_id AND s.form=f.name
+		   AND `+viewSpamSQL+`)
 		FROM forms f WHERE f.project_id=? AND `+where+`
 		ORDER BY f.sort_key, f.name`, projectID)
 	if err != nil {
@@ -392,12 +395,12 @@ func (d *DB) ListForms(ctx context.Context, projectID int64, archived bool) ([]s
 	defer rows.Close()
 	var out []store.Form
 	for rows.Next() {
-		var n, fresh, archived int
-		f, err := scanForm(rows, &n, &fresh, &archived)
+		var n, fresh, archived, spam int
+		f, err := scanForm(rows, &n, &fresh, &archived, &spam)
 		if err != nil {
 			return nil, err
 		}
-		f.Submissions, f.NewSubmissions, f.ArchivedSubmissions = n, fresh, archived
+		f.Submissions, f.NewSubmissions, f.ArchivedSubmissions, f.SpamSubmissions = n, fresh, archived, spam
 		out = append(out, f)
 	}
 	return out, rows.Err()
@@ -764,15 +767,50 @@ func (d *DB) ExpireDrafts(ctx context.Context, now time.Time) (int, error) {
 	return expired, nil
 }
 
+// viewPredicate is the SQL condition for a submission being in view v,
+// over submissions aliased s: the one place the three views are defined,
+// used by every list, count, selection and export.
+func viewPredicate(v store.SubmissionView) string {
+	switch v {
+	case store.ViewArchived:
+		return viewArchivedSQL
+	case store.ViewSpam:
+		return viewSpamSQL
+	}
+	return viewInboxSQL
+}
+
+// The three views as constants, so internal/sqlcheck can read a query that
+// names one; code that picks a view at run time calls viewPredicate.
+const (
+	viewInboxSQL    = `(s.spam_at IS NULL AND s.archived_at IS NULL)`
+	viewArchivedSQL = `(s.spam_at IS NULL AND s.archived_at IS NOT NULL)`
+	viewSpamSQL     = `(s.spam_at IS NOT NULL)`
+)
+
+// nowRFC3339 is the SQL expression for the current instant as stored.
+const nowRFC3339 = `strftime('%Y-%m-%dT%H:%M:%SZ','now')`
+
 // SetSubmissionsArchived archives or restores the submissions with these
 // ids in one transaction, and audits it with a.Detail plus the count it
 // changed, " (<n> archived)" or " (<n> restored)", 0 included. Their
 // $form_submit events stay in the event files, which hold no field.
+//
+// Archiving a spam row takes it out of the spam view (spam_at cleared,
+// archived_at set) and discards its held event and notices: archiving is
+// not a "this was genuine" correction. A user action on a row whose spam
+// check is pending settles it (spam_check 'done').
 func (d *DB) SetSubmissionsArchived(ctx context.Context, projectID int64, ids []string, archived bool, a store.AuditEntry) (int, error) {
-	q, verb := `UPDATE submissions SET archived_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')
-		WHERE project_id=? AND id=? AND archived_at IS NULL`, "archived"
+	q, verb := `UPDATE submissions SET archived_at=`+nowRFC3339+`,
+		spam_at=NULL,
+		pending_event=CASE WHEN spam_at IS NOT NULL THEN NULL ELSE pending_event END,
+		held_notice=CASE WHEN spam_at IS NOT NULL THEN 0 ELSE held_notice END,
+		spam_check=CASE WHEN spam_check='pending' THEN 'done' ELSE spam_check END
+		WHERE project_id=? AND id=? AND (archived_at IS NULL OR spam_at IS NOT NULL)`, "archived"
 	if !archived {
-		q, verb = `UPDATE submissions SET archived_at=NULL WHERE project_id=? AND id=? AND archived_at IS NOT NULL`, "restored"
+		q, verb = `UPDATE submissions SET archived_at=NULL,
+			spam_check=CASE WHEN spam_check='pending' THEN 'done' ELSE spam_check END
+			WHERE project_id=? AND id=? AND archived_at IS NOT NULL AND spam_at IS NULL`, "restored"
 	}
 	var changed int
 	err := d.tx(ctx, func(tx *sql.Tx) error {
@@ -780,6 +818,45 @@ func (d *DB) SetSubmissionsArchived(ctx context.Context, projectID int64, ids []
 			res, err := tx.ExecContext(ctx, q, projectID, id)
 			if err != nil {
 				return fmt.Errorf("%s submission %s: %w", verb, id, err)
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			changed += int(n)
+		}
+		a.Detail += fmt.Sprintf(" (%d %s)", changed, verb)
+		return audit(ctx, tx, a)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return changed, nil
+}
+
+// SetSubmissionsSpam marks or un-marks the submissions with these ids as
+// spam in one transaction and audits it (submission.spam or
+// submission.not_spam) with a.Detail plus " (<n> spam)" or " (<n> not
+// spam)", 0 included. Marking keeps archived_at, so the purge clock of an
+// archived row keeps running; un-marking clears it too and the row is back
+// in the inbox. Both settle a pending check: a person's call is final.
+// Releasing the notices a held row owes is the caller's (the notifier's).
+func (d *DB) SetSubmissionsSpam(ctx context.Context, projectID int64, ids []string, spam bool, a store.AuditEntry) (int, error) {
+	const settle = `spam_check=CASE WHEN spam_check='pending' THEN 'done' ELSE spam_check END`
+	q, verb := `UPDATE submissions SET spam_at=`+nowRFC3339+`, spam_by='user', `+settle+`
+		WHERE project_id=? AND id=? AND spam_at IS NULL`, "spam"
+	a.Action = "submission.spam"
+	if !spam {
+		q, verb = `UPDATE submissions SET spam_at=NULL, archived_at=NULL, spam_by='user', `+settle+`
+			WHERE project_id=? AND id=? AND spam_at IS NOT NULL`, "not spam"
+		a.Action = "submission.not_spam"
+	}
+	var changed int
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		for _, id := range ids {
+			res, err := tx.ExecContext(ctx, q, projectID, id)
+			if err != nil {
+				return fmt.Errorf("mark submission %s as %s: %w", id, verb, err)
 			}
 			n, err := res.RowsAffected()
 			if err != nil {
@@ -835,16 +912,18 @@ const defaultFindLimit = 100
 
 // submissionColumns is the select list scanSubmission reads, from
 // submissions aliased s.
-const submissionColumns = `s.project_id, s.id, s.form, s.received_at, s.fields, s.attribution, s.archived_at`
+const submissionColumns = `s.project_id, s.id, s.form, s.received_at, s.fields, s.attribution, s.archived_at,
+	s.spam_at, s.spam_by, s.spam_score, s.spam_check`
 
 // scanSubmission reads one row selected with submissionColumns, then
 // into extra any columns selected after them.
 func scanSubmission(row rowScanner, extra ...any) (store.Submission, error) {
 	var s store.Submission
 	var received, fields string
-	var attribution, archived sql.NullString
+	var attribution, archived, spamAt, spamBy, spamCheck sql.NullString
+	var spamScore sql.NullFloat64
 	if err := row.Scan(append([]any{&s.ProjectID, &s.ID, &s.Form, &received, &fields,
-		&attribution, &archived}, extra...)...); err != nil {
+		&attribution, &archived, &spamAt, &spamBy, &spamScore, &spamCheck}, extra...)...); err != nil {
 		return store.Submission{}, err
 	}
 	var err error
@@ -857,6 +936,17 @@ func scanSubmission(row rowScanner, extra ...any) (store.Submission, error) {
 			return store.Submission{}, fmt.Errorf("submission %s archived_at: %w", s.ID, err)
 		}
 		s.ArchivedAt = &at
+	}
+	if spamAt.Valid {
+		at, err := time.Parse(tsFormat, spamAt.String)
+		if err != nil {
+			return store.Submission{}, fmt.Errorf("submission %s spam_at: %w", s.ID, err)
+		}
+		s.Spam.At = &at
+	}
+	s.Spam.By, s.Spam.Check = spamBy.String, spamCheck.String
+	if spamScore.Valid {
+		s.Spam.Score = &spamScore.Float64
 	}
 	if err := json.Unmarshal([]byte(fields), &s.Fields); err != nil {
 		return store.Submission{}, fmt.Errorf("submission %s fields: %w", s.ID, err)

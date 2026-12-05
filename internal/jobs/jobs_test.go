@@ -263,6 +263,31 @@ func TestRunDailyPassSkipsPurgeWhenArchivedDaysIsZero(t *testing.T) {
 	}
 }
 
+// The spam clock is its own: with RETENTION_ARCHIVED_DAYS=0 the pass
+// still deletes spam older than RETENTION_SPAM_DAYS and keeps the younger.
+func TestRunDailyPassPurgesSpamWithArchivedDaysZero(t *testing.T) {
+	vars := map[string]string{}
+	for k, v := range jobsVars {
+		vars[k] = v
+	}
+	vars["RETENTION_ARCHIVED_DAYS"] = "0"
+	_, _, r := setup(t, vars, jobsProjectSpecs)
+	if _, err := rawExec(t, `INSERT INTO forms (project_id, name) VALUES (1, 'contact')`); err != nil {
+		t.Fatal(err)
+	}
+	// The purge ages rows by the database's clock, not the pass's.
+	for id, mod := range map[string]string{"old": "-40 days", "recent": "-5 days"} {
+		if _, err := rawExec(t, `INSERT INTO submissions (project_id, id, form, received_at, fields, spam_at)
+			VALUES (1, ?, 'contact', '2026-01-01T00:00:00Z', '{}', strftime('%Y-%m-%dT%H:%M:%SZ','now',?))`, id, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.RunDailyPass(context.Background())
+	if got := queryDays(t, `SELECT id FROM submissions ORDER BY id`); !slices.Equal(got, []string{"recent"}) {
+		t.Errorf("submissions after the pass = %v, want only recent", got)
+	}
+}
+
 // seedShare inserts a widget share of project 1 with the given dates (nil
 // leaves the column NULL); the image bytes are placeholders, since the
 // daily pass never reads them.
@@ -716,6 +741,11 @@ func (s *passOnlyStore) PurgeArchivedNotifications(context.Context, time.Time, i
 	return 0, nil
 }
 
+func (s *passOnlyStore) PurgeSpam(context.Context, int) (int, error) {
+	s.call("PurgeSpam")
+	return 0, nil
+}
+
 func (s *passOnlyStore) PruneAlertEvaluations(_ context.Context, before time.Time) (int, error) {
 	s.call("PruneAlertEvaluations " + before.Format(time.RFC3339))
 	return 0, nil
@@ -757,7 +787,7 @@ func TestPassRunsNoEventWork(t *testing.T) {
 	a := &fakeArchive{sizes: map[int64]int64{1: 7}}
 	r.WithArchive(a)
 	r.RunDailyPass(context.Background())
-	want := []string{"ArchiveDueWidgetShares", "ExpireDrafts", "PurgeArchived", "PurgeArchivedNotifications", "PruneAlertEvaluations 2025-07-18T04:00:00Z", "IncrementalVacuum", "RecordUsageHistory map[1:7]"}
+	want := []string{"ArchiveDueWidgetShares", "ExpireDrafts", "PurgeArchived", "PurgeArchivedNotifications", "PurgeSpam", "PruneAlertEvaluations 2025-07-18T04:00:00Z", "IncrementalVacuum", "RecordUsageHistory map[1:7]"}
 	if !slices.Equal(st.calls, want) {
 		t.Errorf("store calls = %v, want %v", st.calls, want)
 	}

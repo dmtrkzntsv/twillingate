@@ -38,6 +38,9 @@ type Store interface {
 	// PurgeArchivedNotifications deletes the notifications archived more
 	// than days before now and returns how many. days <= 0 purges nothing.
 	PurgeArchivedNotifications(ctx context.Context, now time.Time, days int) (int, error)
+	// PurgeSpam deletes the form submissions marked as spam more than days
+	// ago and returns how many went.
+	PurgeSpam(ctx context.Context, days int) (int, error)
 	// PruneAlertEvaluations deletes the alert evaluations made before the
 	// given time and returns how many.
 	PruneAlertEvaluations(ctx context.Context, before time.Time) (int, error)
@@ -198,6 +201,14 @@ func (r *Runner) RunDailyPass(ctx context.Context) {
 			r.logger.Error("purge archived notifications failed", "error", err)
 		} else {
 			r.logger.Info("purge archived notifications", "notifications", n)
+		}
+	}
+	// Spam has its own clock, whatever RETENTION_ARCHIVED_DAYS is.
+	if ret.SpamDays > 0 {
+		if n, err := r.store.PurgeSpam(ctx, ret.SpamDays); err != nil {
+			r.logger.Error("purge spam failed", "error", err)
+		} else {
+			r.logger.Info("purge spam", "submissions", n)
 		}
 	}
 	r.removeOrphanedArchives(ctx)
