@@ -1138,6 +1138,28 @@ func TestSetSubmissionsArchived(t *testing.T) {
 	if c := countRows(t, db, `SELECT COUNT(*) FROM submissions WHERE archived_at IS NOT NULL`); c != 2 {
 		t.Fatalf("%d archived after restore, want 2", c)
 	}
+
+	// Archived, then marked spam, then archived again: the row leaves the
+	// spam view with the archived time it had, so its purge clock keeps
+	// running.
+	const was = "2026-01-02T03:04:05Z"
+	if _, err := db.db.Exec(`UPDATE submissions SET archived_at=? WHERE project_id=1 AND id='s1'`, was); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := db.SetSubmissionsSpam(ctx, 1, []string{"s1"}, true, formAudit); err != nil || n != 1 {
+		t.Fatalf("marked spam %d, %v", n, err)
+	}
+	if n, err := db.SetSubmissionsArchived(ctx, 1, []string{"s1"}, true, formAudit); err != nil || n != 1 {
+		t.Fatalf("archived the spam row %d, %v", n, err)
+	}
+	var at string
+	var spam sql.NullString
+	if err := db.db.QueryRow(`SELECT archived_at, spam_at FROM submissions WHERE project_id=1 AND id='s1'`).Scan(&at, &spam); err != nil {
+		t.Fatal(err)
+	}
+	if at != was || spam.Valid {
+		t.Fatalf("archived_at %q spam_at %v, want %q and none", at, spam, was)
+	}
 }
 
 func TestFindSubmissions(t *testing.T) {

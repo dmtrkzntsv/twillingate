@@ -833,12 +833,13 @@ const nowRFC3339 = `strftime('%Y-%m-%dT%H:%M:%SZ','now')`
 //
 // Archiving drops the notices any row still owes (held_notice), and
 // archiving a spam row takes it out of the spam view (spam_at cleared,
-// archived_at set) and discards its held event too: archiving is not a
-// "this was genuine" correction. Restoring releases what a row owes
+// archived_at set, or kept when the row was archived before it was marked
+// spam, so its purge clock keeps running) and discards its held event too:
+// archiving is not a "this was genuine" correction. Restoring releases what a row owes
 // (releaseHeld). A user action on a row whose spam check is pending
 // settles it (spam_check 'done').
 func (d *DB) SetSubmissionsArchived(ctx context.Context, projectID int64, ids []string, archived bool, a store.AuditEntry) (int, error) {
-	q, verb := `UPDATE submissions SET archived_at=`+nowRFC3339+`,
+	q, verb := `UPDATE submissions SET archived_at=COALESCE(archived_at, `+nowRFC3339+`),
 		spam_at=NULL,
 		pending_event=CASE WHEN spam_at IS NOT NULL THEN NULL ELSE pending_event END,
 		held_notice=0,

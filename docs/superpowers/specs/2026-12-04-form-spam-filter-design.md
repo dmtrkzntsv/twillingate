@@ -148,10 +148,11 @@ selection and CSV export alike.
   `spam_at` is set.
 - *Not spam* (from spam): `spam_at=NULL`, `archived_at=NULL`,
   `spam_by='user'` (back to the inbox; `spam_score` kept).
-- *Archive* on a spam row: `spam_at=NULL`, `archived_at=now`, and its
+- *Archive* on a spam row: `spam_at=NULL`, `archived_at=now` (kept when
+  the row was archived before it was marked spam), and its
   held `$form_submit` event is discarded (`pending_event=NULL`) and its held
   notices cleared: archiving is not a "this was genuine" correction. It
-  moves to archived and its archived clock starts, so
+  moves to archived and its archived clock starts (or keeps running), so
   `archive_submissions(search)`, the documented erasure path, works on
   every row. (With `RETENTION_ARCHIVED_DAYS=0` archived rows are kept
   forever; that is the operator's setting, unchanged.)
