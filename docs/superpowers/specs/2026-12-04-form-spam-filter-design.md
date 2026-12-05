@@ -416,10 +416,12 @@ dispatcher and jobs, `internal/app/app.go`), so there is exactly one.
 Only with `AI_DSN=twillingate://…`, from the console.
 
 1. **Start**: the user clicks Connect. The SPA calls `POST /api/ai/connect`
-   (authenticated like every `/api/` route) with the page to return to. The
-   instance registers a public client once (dynamic registration, client
-   name "Twillingate AI", redirect `<CONSOLE_URL>/app/ai/callback`; the
-   `client_id` is stored), creates an **attempt**: random `state`, PKCE
+   (authenticated like every `/api/` route, by a console user with a real
+   cloud account) with the page to return to. The instance registers a
+   public client (dynamic registration, client name "Twillingate AI",
+   redirect `<CONSOLE_URL>/app/ai/callback`) for each Connect made while it
+   has no usable connection (the cloud purges unused clients; a live
+   connection's client is reused), creates an **attempt**: random `state`, PKCE
    verifier, the caller's `sub`, the issuer, the return page, expiring in
    10 minutes, single use. It returns the authorize URL (`scope=ai`,
    `resource=<instance origin>`, S256 challenge, `state`).
@@ -449,7 +451,8 @@ Tables: `ai_connection` (one row that always exists once AI was ever
 used: `generation`, `issuer`, `instance`, `client_id`, `account`,
 `refresh_token` NULL when disconnected, `connected_at`, `refreshed_at`,
 `broken_at`, `last_error`) and `ai_connect_attempts` (`state` pk,
-`verifier`, `sub`, `generation`, `return_to`, `expires_at`). The access
+`verifier`, `sub`, `issuer`, `client_id`, `generation`, `return_to`,
+`expires_at`). The access
 token lives only in the checker process's memory. Before any use, the
 stored `issuer`, `instance` and `client_id` must match the current
 configuration; otherwise the connection is treated as absent (a restored
@@ -468,7 +471,8 @@ a new connection (finish, disconnect) and reads status.
   used. A crash between the token
   response and that write loses the grant (the next refresh is a replay);
   that shows as disconnected and needs a reconnect.
-- `invalid_grant` (revoked, replayed, expired, no longer a member), or a
+- `invalid_grant` (revoked, replayed, expired, no longer a member),
+  `invalid_client` or `invalid_target` (neither heals without a reconnect), or a
   401 `invalid_token` from the proxy for a token of the current generation:
   set `broken_at` and `last_error`, and, only on the transition from not
   broken, write one Inbox notification of a new type `ai_disconnected`
