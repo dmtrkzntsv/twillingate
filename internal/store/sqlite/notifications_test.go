@@ -364,3 +364,29 @@ func TestSpamThenNotSpamDeliversHeldNotice(t *testing.T) {
 		t.Fatal("a second round joined the burst")
 	}
 }
+
+// A form that stopped notifying (notify off, or archived) between the
+// held write and its release sends no submission notice; what the row
+// owed is cleared all the same.
+func TestReleaseToAFormNoLongerNotifying(t *testing.T) {
+	for name, stop := range map[string]string{
+		"notify off": `UPDATE forms SET notify=0 WHERE project_id=1 AND name='contact'`,
+		"archived":   `UPDATE forms SET archived_at='2026-10-06T12:01:00Z' WHERE project_id=1 AND name='contact'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := notifyingDB(t)
+			mustWrite(t, db, heldAt("s1", formsNow))
+			execAll(t, db, stop)
+			releaseIn(t, db, []string{"s1"}, formsNow.Add(5*time.Minute))
+			if ns := notificationsOf(t, db, store.NotifyFormSubmission); len(ns) != 0 {
+				t.Fatalf("released to a form no longer notifying: %+v", ns)
+			}
+			if c := countRows(t, db, `SELECT COUNT(*) FROM form_bursts`); c != 0 {
+				t.Fatalf("release opened a burst window (%d rows)", c)
+			}
+			if bits, _ := heldNotice(t, db, "s1"); bits != 0 {
+				t.Fatalf("held_notice after release = %d, want 0", bits)
+			}
+		})
+	}
+}
