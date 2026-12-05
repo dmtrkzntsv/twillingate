@@ -353,11 +353,7 @@ func (s *CloudSource) refresh(ctx context.Context, conn Connection) (string, err
 	case err != nil:
 		return "", s.temporary(ctx, gen, fmt.Sprintf("refreshing the AI connection: %v", err))
 	}
-	// Checked first, so the rotation stores the grant id it names; a token
-	// that fails its checks is still rotated (the old refresh token is
-	// spent), and not used.
-	exp, grant, verr := s.verify(ctx, tr.AccessToken, conn.Account)
-	ok, err := s.rotate(ctx, gen, tr.RefreshToken, grant)
+	ok, err := s.rotate(ctx, gen, tr.RefreshToken, "")
 	if err != nil {
 		// The cloud has rotated and the new token cannot be kept: the
 		// stored one is spent, so the grant is lost. Revoke it rather than
@@ -373,8 +369,16 @@ func (s *CloudSource) refresh(ctx context.Context, conn Connection) (string, err
 		s.cleanup(func(ctx context.Context) { s.revoke(ctx, conn.ClientID, tr.RefreshToken) })
 		return "", ErrNotConnected
 	}
-	if verr != nil {
-		return "", s.temporary(ctx, gen, fmt.Sprintf("the refreshed access token failed its checks: %v", verr))
+	exp, grant, err := s.verify(ctx, tr.AccessToken, conn.Account)
+	if err != nil {
+		return "", s.temporary(ctx, gen, fmt.Sprintf("the refreshed access token failed its checks: %v", err))
+	}
+	// The grant the token names, kept for the handoff's comparison, when
+	// it is not the one stored (the same write again, with the grant).
+	if grant != conn.GrantID {
+		if _, err := s.rotate(ctx, gen, tr.RefreshToken, grant); err != nil {
+			s.logger.Warn("ai: recording the connection's grant id", "error", err)
+		}
 	}
 	// The token's life as this clock counts it, from the answer's
 	// expires_in: a clock out of step with the cloud's must not keep a

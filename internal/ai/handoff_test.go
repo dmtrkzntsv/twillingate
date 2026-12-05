@@ -281,15 +281,16 @@ func TestHandoffWhileTheLeaseIsHeldIsAConflict(t *testing.T) {
 	f := newFakeIssuer(t)
 	st := newMemStore()
 	cs, clk := newCloud(t, f, st)
-	var second error
+	seconds := make(chan error, 1)
 	f.setHook(func(string) {
 		f.setHook(nil)
-		_, second = cs.Handoff(context.Background(), "alice", f.handoff("alice"), "")
+		_, err := cs.Handoff(context.Background(), "alice", f.handoff("alice"), "")
+		seconds <- err
 	})
 	if installed, err := handoff(t, cs, f, "alice", ""); err != nil || !installed {
 		t.Fatalf("the first = %v, %v", installed, err)
 	}
-	if !errors.Is(second, ErrConflict) {
+	if second := <-seconds; !errors.Is(second, ErrConflict) {
 		t.Fatalf("the second: err = %v, want ErrConflict", second)
 	}
 	if n := f.tokenRequests.Load(); n != 1 {
