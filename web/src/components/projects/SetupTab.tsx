@@ -9,6 +9,7 @@ import InstallSection from '@/components/projects/InstallSection'
 import KeysSection from '@/components/projects/KeysSection'
 import DomainsSection from '@/components/projects/DomainsSection'
 import MonitoringSection from '@/components/projects/MonitoringSection'
+import SpamFilterCard from '@/components/projects/SpamFilterCard'
 import OriginsSection from '@/components/projects/OriginsSection'
 import UsageSection from '@/components/projects/UsageSection'
 import { Button } from '@/components/ui/button'
@@ -73,6 +74,7 @@ export default function SetupTab({ project, dash, actions, section }: Props) {
       {section === 'overview' && !project.archived && (
         <>
           <InstallSection project={project} keys={keysQ.data?.keys} error={keysQ.error} onRetry={() => void keysQ.refetch()} note={keysQ.data?.note} domainsPath={settingsPath(id, 'domains', rangeParams(url).toString())} />
+          <SpamFilterCard project={project} pending={actions.pending} onSave={(body) => actions.update(id, body)} />
           <KeysSection
             keys={keysQ.data?.keys}
             error={keysQ.error}

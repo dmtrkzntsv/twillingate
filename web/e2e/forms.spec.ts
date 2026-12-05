@@ -157,6 +157,41 @@ test('a form arrives as a draft, is approved, filtered, closed, exported, and a 
   await expect(page.getByRole('heading', { name: 'Submissions 2' })).toBeVisible()
 })
 
+test('a submission marked as spam moves to the Spam view, says so, and comes back with Not spam', async ({ page, request }) => {
+  test.setTimeout(90_000)
+  const { id, key } = await createProject(request, `spam-${Date.now()}`, [SITE])
+  await postForm(request, key, { email: 'bob@example.com', message: 'Buy now' })
+  await login(page)
+  await page.goto(`/app/projects/${id}/forms/contact`)
+  const table = page.getByRole('region', { name: 'Submissions' })
+  await expect(table.getByRole('button', { name: /bob@example\.com/ })).toBeVisible()
+  await expect(table.getByRole('button', { name: /spam$/ })).toHaveCount(0)
+
+  // Mark the row as spam from the toolbar: it leaves the inbox for the Spam view.
+  await table.getByRole('checkbox', { name: 'Select row 1' }).click()
+  await table.getByRole('toolbar', { name: 'Selected submissions' }).getByRole('button', { name: 'Mark as spam' }).click()
+  await expect(page.getByText('Marked 1 submission as spam')).toBeVisible()
+  await expect(page.getByText('No submissions yet.')).toBeVisible()
+  await table.getByRole('button', { name: '1 spam', exact: true }).click()
+  await expect(table.getByRole('heading', { name: /^Spam/ })).toBeVisible()
+  await expect(table.getByText(/^Spam is deleted for good/)).toBeVisible()
+
+  // Its drawer says who marked it, and offers the way back.
+  await table.getByRole('button', { name: /bob@example\.com/ }).click()
+  const drawer = page.getByRole('dialog', { name: 'Submission' })
+  await expect(drawer.getByText(/^Marked as spam by you/)).toBeVisible()
+  await expect(drawer.getByRole('button', { name: 'Mark as spam' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  // Not spam returns it to the inbox.
+  await table.getByRole('checkbox', { name: 'Select row 1' }).click()
+  await table.getByRole('toolbar', { name: 'Selected submissions' }).getByRole('button', { name: 'Not spam' }).click()
+  await expect(page.getByText('Marked 1 submission as not spam')).toBeVisible()
+  await expect(table.getByText('No spam.')).toBeVisible()
+  await table.getByRole('button', { name: 'Submissions', exact: true }).click()
+  await expect(table.getByRole('heading', { name: 'Submissions 1' })).toBeVisible()
+})
+
 test('the Forms button counts new submissions until a form is opened, then dots the draft', async ({ page, request }) => {
   test.setTimeout(120_000)
   const { id, key } = await createProject(request, `forms-count-${Date.now()}`, [SITE])

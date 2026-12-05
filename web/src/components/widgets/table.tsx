@@ -94,6 +94,7 @@ export default function Table({
   reloading,
   onRow,
   selection,
+  checking,
 }: WidgetProps<TableProps>) {
   const sql = data as SqlData
   const card = useCardMode()
@@ -320,6 +321,9 @@ export default function Table({
                           </button>
                         ) : (
                           text
+                        )}
+                        {ci === 0 && remote && !card && checking?.has(ri) && (
+                          <span className="ml-2 text-xs font-normal text-muted-foreground">Checking…</span>
                         )}
                       </TableCell>
                     )

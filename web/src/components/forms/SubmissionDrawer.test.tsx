@@ -66,6 +66,57 @@ describe('SubmissionDrawer', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled())
   })
 
+  it('says who marked it as spam, with the AI\'s confidence and when it is deleted', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(endpoints, 'submission').mockResolvedValue(
+      submission('s2', { spam: { at: '2026-10-05T12:00:00Z', by: 'ai', score: 0.92, check: 'done' } })
+    )
+    const back = vi.spyOn(endpoints, 'markNotSpam').mockResolvedValue({ unmarked: 1 })
+    const onClose = vi.fn()
+    renderWithProviders(<SubmissionDrawer projectId={4} form="contact" id="s2" spamPurgeDays={30} onClose={onClose} />)
+    const drawer = await screen.findByRole('dialog', { name: 'Submission' })
+    expect(await within(drawer).findByText('Marked as spam by AI (92%) · deleted on 4 Nov')).toBeInTheDocument()
+    expect(within(drawer).queryByRole('button', { name: 'Mark as spam' })).toBeNull()
+    expect(within(drawer).getByRole('button', { name: 'Archive' })).toBeInTheDocument()
+    await user.click(within(drawer).getByRole('button', { name: 'Not spam' }))
+    await waitFor(() => expect(back).toHaveBeenCalledWith(4, { ids: ['s2'] }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+  })
+
+  it('says it was marked by you', async () => {
+    vi.spyOn(endpoints, 'submission').mockResolvedValue(
+      submission('s2', { spam: { at: '2026-10-05T12:00:00Z', by: 'user', score: null, check: null } })
+    )
+    renderWithProviders(<SubmissionDrawer projectId={4} form="contact" id="s2" spamPurgeDays={30} onClose={() => {}} />)
+    expect(await screen.findByText('Marked as spam by you · deleted on 4 Nov')).toBeInTheDocument()
+  })
+
+  it('shows Checking… while the AI has not answered', async () => {
+    vi.spyOn(endpoints, 'submission').mockResolvedValue(submission('s2', { spam: { score: null, check: 'pending' } }))
+    renderWithProviders(<SubmissionDrawer projectId={4} form="contact" id="s2" onClose={() => {}} />)
+    expect(await screen.findByText('Checking…')).toBeInTheDocument()
+  })
+
+  it('marks an inbox or archived submission as spam, beside Archive or Restore', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(endpoints, 'submission').mockResolvedValue(submission('s2'))
+    const mark = vi.spyOn(endpoints, 'markSpam').mockResolvedValue({ marked: 1 })
+    const onClose = vi.fn()
+    const { unmount } = renderWithProviders(<SubmissionDrawer projectId={4} form="contact" id="s2" onClose={onClose} />)
+    const drawer = await screen.findByRole('dialog', { name: 'Submission' })
+    await within(drawer).findByText('bob@example.com')
+    expect(within(drawer).queryByRole('button', { name: 'Not spam' })).toBeNull()
+    await user.click(within(drawer).getByRole('button', { name: 'Mark as spam' }))
+    await waitFor(() => expect(mark).toHaveBeenCalledWith(4, { ids: ['s2'] }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    unmount()
+    vi.spyOn(endpoints, 'submission').mockResolvedValue(submission('s3', { archived_at: '2026-10-05T12:00:00Z' }))
+    renderWithProviders(<SubmissionDrawer projectId={4} form="contact" id="s3" onClose={() => {}} />)
+    const again = await screen.findByRole('dialog', { name: 'Submission' })
+    expect(await within(again).findByRole('button', { name: 'Restore' })).toBeInTheDocument()
+    expect(within(again).getByRole('button', { name: 'Mark as spam' })).toBeInTheDocument()
+  })
+
   it('is closed without an id', () => {
     renderWithProviders(<SubmissionDrawer projectId={4} form="contact" id={undefined} onClose={() => {}} />)
     expect(screen.queryByRole('dialog')).toBeNull()

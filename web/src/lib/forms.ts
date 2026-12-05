@@ -106,6 +106,18 @@ export function purgeNote(days: PurgeDays): string {
   return `Archived submissions are deleted for good ${plural(days, 'day')} after archiving unless restored.`
 }
 
+/** RETENTION_SPAM_DAYS as the dashboards list gives it: null when spam is kept until marked as not spam, undefined while unknown. */
+export function spamPurgeDays(dash: DashboardsResponse | undefined): PurgeDays {
+  return dash === undefined ? undefined : (dash.spam_purge_after_days ?? null)
+}
+
+/** When spam is deleted, as one sentence. */
+export function spamPurgeNote(days: PurgeDays): string {
+  if (days === null) return 'Spam is kept until marked as not spam: RETENTION_SPAM_DAYS is 0.'
+  if (days === undefined) return 'Spam is deleted for good RETENTION_SPAM_DAYS after being marked unless marked as not spam.'
+  return `Spam is deleted for good ${plural(days, 'day')} after being marked unless marked as not spam.`
+}
+
 /** A form's name as the ingest path takes it (create_form's rule). */
 export const FORM_NAME = /^[a-z0-9_-]{1,64}$/
 

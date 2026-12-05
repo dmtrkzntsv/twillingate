@@ -54,6 +54,12 @@ export interface WidgetProps<P = Record<string, unknown>> {
    * rather than being a button itself. Not part of any widget's contract.
    */
   selection?: { selected: ReadonlySet<number>; onChange: (next: Set<number>) => void }
+  /**
+   * With onRow, the same way: the rows (by index in the page) whose spam
+   * check has not answered yet, each marked "Checking…" in its first cell.
+   * Not part of any widget's contract.
+   */
+  checking?: ReadonlySet<number>
 }
 
 /**
