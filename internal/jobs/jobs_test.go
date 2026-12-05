@@ -863,3 +863,19 @@ func TestRunDailyPassSignalsItsDay(t *testing.T) {
 		}
 	}
 }
+
+type countingRefresher struct{ n atomic.Int32 }
+
+func (c *countingRefresher) RefreshDaily(context.Context) { c.n.Add(1) }
+
+// The daily pass refreshes the cloud AI connection once.
+func TestRunDailyPassRefreshesTheAIConnection(t *testing.T) {
+	_, _, r := setup(t, jobsVars, jobsProjectSpecs)
+	r.RunDailyPass(context.Background()) // without one: nothing to call
+	c := &countingRefresher{}
+	r.WithAIRefresh(c)
+	r.RunDailyPass(context.Background())
+	if got := c.n.Load(); got != 1 {
+		t.Errorf("RefreshDaily calls = %d, want 1", got)
+	}
+}

@@ -1,9 +1,16 @@
-import { describe, expect, it, vi } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { AIStatus, Project } from '@/lib/api'
+import { ApiError, endpoints, type AIStatus, type Project } from '@/lib/api'
 import { renderWithProviders } from '@/test/render'
 import SpamFilterCard, { AIStatusNote } from './SpamFilterCard'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return { ...actual, endpoints: { ...actual.endpoints, aiConnect: vi.fn(), aiDisconnect: vi.fn() } }
+})
+
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }))
 
 const project = { project_id: 1, name: 'dev', allowed_origins: [], spam_filter: true } as Project
 
@@ -79,8 +86,7 @@ describe('AIStatusNote', () => {
 
   it('says a cloud instance is not connected yet', () => {
     renderWithProviders(<AIStatusNote status={{ ...off, configured: true, mode: 'cloud' }} />)
-    expect(screen.getByText(/twillingate cloud/)).toBeInTheDocument()
-    expect(screen.getByText(/not connected/)).toBeInTheDocument()
+    expect(screen.getByText(/AI: through twillingate cloud, not connected/)).toBeInTheDocument()
   })
 
   it('says so when the status could not be read, unlike while it loads', () => {
@@ -91,5 +97,61 @@ describe('AIStatusNote', () => {
   it('renders nothing before the status arrives', () => {
     const { container } = renderWithProviders(<AIStatusNote status={undefined} />)
     expect(container).toBeEmptyDOMElement()
+  })
+})
+
+const cloud: AIStatus = { ...off, configured: true, mode: 'cloud', models: { chat: '', decision: 'd1' } }
+
+describe('AIStatusNote through twillingate cloud', () => {
+  const assign = vi.fn()
+  beforeEach(() => {
+    vi.mocked(endpoints.aiConnect).mockReset()
+    vi.mocked(endpoints.aiDisconnect).mockReset()
+    assign.mockReset()
+    vi.stubGlobal('location', { ...window.location, assign, pathname: '/app/projects/1/settings', search: '?range=30d' })
+  })
+
+  it('connects: asks for the authorize URL with this page to come back to, and goes there', async () => {
+    const user = userEvent.setup()
+    vi.mocked(endpoints.aiConnect).mockResolvedValue({ authorize_url: 'https://cloud.example/oauth/authorize?state=s' })
+    renderWithProviders(<AIStatusNote status={cloud} />)
+    expect(screen.getByText(/not connected/)).toBeInTheDocument()
+    expect(screen.getByText(/applies to every project on this instance/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Connect' }))
+    expect(endpoints.aiConnect).toHaveBeenCalledWith('/projects/1/settings?range=30d')
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://cloud.example/oauth/authorize?state=s'))
+  })
+
+  it('shows the connected account, and disconnects after confirming', async () => {
+    const user = userEvent.setup()
+    vi.mocked(endpoints.aiDisconnect).mockResolvedValue({ disconnected: true })
+    const { client } = renderWithProviders(<AIStatusNote status={{ ...cloud, connected: true, account: 'acct-123' }} />)
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    expect(screen.getByText(/connected as/)).toBeInTheDocument()
+    expect(screen.getByText('acct-123')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Disconnect' }))
+    await user.click(await screen.findByRole('button', { name: 'Disconnect AI' }))
+    await waitFor(() => expect(endpoints.aiDisconnect).toHaveBeenCalled())
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['ai-status'] }))
+  })
+
+  it('shows a broken connection with its error, and offers to connect again', () => {
+    renderWithProviders(<AIStatusNote status={{ ...cloud, account: 'acct-123', last_error: 'twillingate cloud refused the grant (invalid_grant)' }} />)
+    expect(screen.getByText(/disconnected/)).toBeInTheDocument()
+    expect(screen.getByText(/refused the grant/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Connect again' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeEnabled()
+  })
+
+  it('reports a refused connect and stays on the page', async () => {
+    const user = userEvent.setup()
+    const { toast } = await import('sonner')
+    vi.mocked(endpoints.aiConnect).mockRejectedValue(new ApiError(504, 'twillingate cloud is unavailable'))
+    renderWithProviders(<AIStatusNote status={cloud} />)
+    await user.click(screen.getByRole('button', { name: 'Connect' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(assign).not.toHaveBeenCalled()
   })
 })

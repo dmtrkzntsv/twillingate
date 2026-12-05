@@ -1119,6 +1119,21 @@ final, and a verdict that arrives after the 2 minutes is dropped. A spent
 quota, a rate limit or a server error at the model pauses the checks for 30
 seconds; `ai_status` shows the error.
 
+**AI through twillingate cloud.** With `AI_DSN=twillingate://…`, someone
+connects the instance once from the console (a project's Settings →
+Overview, Spam filter: Connect): the cloud signs them in, asks them to
+approve AI use billed to their account, and sends them back. The connection
+applies to every project on the instance, and `ai_status` shows it
+(`connected`, the cloud `account` that approved it, and `last_error`). Until
+it is made, and after it is disconnected, nothing is held or checked. When
+the cloud refuses the grant for good (revoked from the cloud's Connected
+apps, expired, replayed, or the account is no longer a member of the
+instance), the connection is marked broken, one `ai_disconnected`
+notification is raised, and submissions are not checked until someone
+connects again. A cloud that is down, or an instance that is paused there,
+only pauses the checks: submissions held meanwhile are released as genuine
+at their 2 minutes (`check` `failed`) and checking resumes on its own.
+
 An archived form's submissions are left out of every list, table and
 export (so of an archive or restore by filters too) until it is restored, and
 are purged with it `RETENTION_ARCHIVED_DAYS` after archiving, with their
@@ -1207,6 +1222,7 @@ its own way. The examples are titles.
 | `alert_still_breached` | a reminder while it stays breached: `Signup conversion: still 2.1%`; a metric alert reminds once for each later day its window ends on, a silence alert every `NOTIFY_REMIND_HOURS` |
 | `alert_recovered` | an evaluation no longer breaches: `Signup conversion: back to 3.4%`, with how long it was breached (`fields.since`, `fields.until`) |
 | `alert_broken` | the alert cannot be evaluated (for instance an event it names was renamed): `Signup conversion is broken`, once; `fields.reason` says why. An evaluation that is ok or has no data clears the break silently. A breach under it is kept, so a later breach does not announce again, and an ok then recovers it as usual (`alert_recovered`) |
+| `ai_disconnected` | twillingate cloud refused the instance's AI connection for good (the grant was revoked, expired or replayed, or the account that approved it is no longer a member): `AI disconnected from twillingate cloud`, once per break; `fields.reason` says why. It has no project. Form submissions are not checked for spam until someone connects again |
 
 ### Delivery
 
@@ -2085,6 +2101,9 @@ curl -H "Authorization: Bearer $TOKEN" \
 | `GET` | `/api/project-activity` | `project_activity`, REST only: no MCP tool | — → `{"projects":[{"project_id","last_event_day","new_submissions","forms","draft_forms"}]}` for every live project: the day of the newest event in the event files (availability checks aside), looked for from the month of the newest file back to the oldest, so null only when there is none. The days are read in the background at most every 5 minutes, every 30 seconds after a read that failed, and a request answers the last days at once (a project with files but no day yet is looked at again, in its newest month, every 30 seconds), the submissions to live forms the console has not read, its live forms, and how many of them are drafts waiting to be approved |
 | `GET` | `/api/limits` | `limits` | — |
 | `GET` | `/api/ai` | `ai_status` | — → `{"configured","mode","connected","account","models":{"chat","decision"},"last_error"}` |
+| `POST` | `/api/ai/connect` | `ai_connect`, REST only: no MCP tool | body: `return_to` (the app path to come back to, such as `/projects/3/settings`) → `{"authorize_url"}`, the cloud's page to send the browser to; only with `AI_DSN=twillingate://`, `400` otherwise. Registers the instance's public client at the cloud when not connected and starts a single-use attempt for the signed-in user, valid for 10 minutes |
+| `POST` | `/api/ai/connect/finish` | `ai_connect_finish`, REST only: no MCP tool | body: `code`, `state`, `iss` (optional), as the cloud sent them to `/app/ai/callback` → `{"return_to"}`; the user who started the attempt must finish it. `400` for an unknown, expired, used or someone else's attempt, a code the cloud refused or an access token that fails its checks; `409` when the connection was disconnected or replaced meanwhile (the new grant is revoked); `504` when the cloud cannot be reached. A connection it replaces has its grant revoked |
+| `POST` | `/api/ai/disconnect` | `ai_disconnect`, REST only: no MCP tool | `{}` → `{"disconnected":true}`; clears the stored grant and asks the cloud to revoke it (best effort: the local connection is cleared either way) |
 | `GET` | `/api/usage` | `usage` | query: `project_id`, `from`, `to` |
 | `GET` | `/api/projects/{project_id}/attributes` | `list_attributes` | query: `from`, `to` → `{"project_id","from","to","attributes":[{"key","events","values","received","blocked","aliases"}],"keys_total"}`; `aliases` is absent when empty |
 | `POST` | `/api/projects` | `create_project` | body: `name`, `allowed_origins`, `attributes`, `skip_key` → 201 |

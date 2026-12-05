@@ -71,6 +71,8 @@ type host struct {
 	alerts *alerts.Ops
 	// aiStatus answers ai_status; nil reports AI as not configured.
 	aiStatus func(context.Context) AIStatus
+	// aiConnect makes and clears the cloud AI connection; nil refuses.
+	aiConnect AIConnector
 }
 
 var dayRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)

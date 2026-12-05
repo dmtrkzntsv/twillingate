@@ -3,10 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/dmtrkzntsv/twillingate/internal/ai"
 	"github.com/dmtrkzntsv/twillingate/internal/config"
 )
 
@@ -89,4 +92,99 @@ func jsonEqual(t *testing.T, got, want string) bool {
 	gb, _ := json.Marshal(g)
 	wb, _ := json.Marshal(w)
 	return string(gb) == string(wb)
+}
+
+// fakeConnector records the connect calls and answers as told.
+type fakeConnector struct {
+	sub, returnTo, code, state, iss string
+	disconnected                    int
+	err                             error
+}
+
+func (f *fakeConnector) Start(_ context.Context, sub, returnTo string) (string, error) {
+	f.sub, f.returnTo = sub, returnTo
+	return "https://cloud.example/oauth/authorize?state=s", f.err
+}
+
+func (f *fakeConnector) Finish(_ context.Context, sub, code, state, iss string) (string, error) {
+	f.sub, f.code, f.state, f.iss = sub, code, state, iss
+	return "/projects/1/settings", f.err
+}
+
+func (f *fakeConnector) Disconnect(context.Context) error { f.disconnected++; return f.err }
+
+func postAI(t *testing.T, h http.Handler, path, body string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest("POST", path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer ar_testtoken")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Code, rec.Body.String()
+}
+
+// The connect routes hand the caller's sub to the connection and answer
+// its refusals 400, 409 and 504.
+func TestAIConnectRoutes(t *testing.T) {
+	fc := &fakeConnector{}
+	h := newHandlerFixture(t, nil, WithAIConnect(fc))
+	code, body := postAI(t, h, "/api/ai/connect", `{"return_to":"/projects/1/settings"}`)
+	if code != 200 || !jsonEqual(t, body, `{"authorize_url":"https://cloud.example/oauth/authorize?state=s"}`) {
+		t.Fatalf("connect = %d %s", code, body)
+	}
+	if fc.sub != "mcp" || fc.returnTo != "/projects/1/settings" {
+		t.Errorf("start got sub %q return_to %q", fc.sub, fc.returnTo)
+	}
+	code, body = postAI(t, h, "/api/ai/connect/finish", `{"code":"c1","state":"s1","iss":"https://cloud.example"}`)
+	if code != 200 || !jsonEqual(t, body, `{"return_to":"/projects/1/settings"}`) {
+		t.Fatalf("finish = %d %s", code, body)
+	}
+	if fc.code != "c1" || fc.state != "s1" || fc.iss != "https://cloud.example" || fc.sub != "mcp" {
+		t.Errorf("finish got %+v", fc)
+	}
+	if code, body := postAI(t, h, "/api/ai/disconnect", `{}`); code != 200 || fc.disconnected != 1 {
+		t.Fatalf("disconnect = %d %s", code, body)
+	}
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{ai.ErrInvalid, 400}, {ai.ErrConflict, 409}, {ai.ErrUnavailable, 504},
+	} {
+		fc.err = fmt.Errorf("wrapped: %w", tc.err)
+		if code, body := postAI(t, h, "/api/ai/connect/finish", `{"code":"c","state":"s"}`); code != tc.want {
+			t.Errorf("%v: finish = %d %s, want %d", tc.err, code, body, tc.want)
+		}
+	}
+}
+
+// Without a cloud connection (AI off, or openrouter://) the routes refuse.
+func TestAIConnectRoutesRefuseWithoutTheCloud(t *testing.T) {
+	h := newHandlerFixture(t, nil)
+	for _, path := range []string{"/api/ai/connect", "/api/ai/connect/finish", "/api/ai/disconnect"} {
+		if code, body := postAI(t, h, path, `{}`); code != 400 || !strings.Contains(body, "twillingate://") {
+			t.Errorf("%s = %d %s, want 400 naming twillingate://", path, code, body)
+		}
+	}
+}
+
+// Every connect route passes the connection's refusals on, and an error of
+// its own is an internal one; a context with no signed-in caller has no sub.
+func TestAIConnectRefusals(t *testing.T) {
+	fc := &fakeConnector{err: fmt.Errorf("wrapped: %w", ai.ErrUnavailable)}
+	h := newHandlerFixture(t, nil, WithAIConnect(fc))
+	if code, body := postAI(t, h, "/api/ai/connect", `{"return_to":"/"}`); code != 504 {
+		t.Errorf("connect = %d %s, want 504", code, body)
+	}
+	fc.err = fmt.Errorf("wrapped: %w", ai.ErrConflict)
+	if code, body := postAI(t, h, "/api/ai/disconnect", `{}`); code != 409 {
+		t.Errorf("disconnect = %d %s, want 409", code, body)
+	}
+	fc.err = fmt.Errorf("disk on fire")
+	if code, body := postAI(t, h, "/api/ai/disconnect", `{}`); code != 500 || strings.Contains(body, "fire") {
+		t.Errorf("disconnect = %d %s, want a plain 500", code, body)
+	}
+	if got := caller(context.Background()); got != "" {
+		t.Errorf("caller with no token = %q", got)
+	}
 }

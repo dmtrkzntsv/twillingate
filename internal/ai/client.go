@@ -40,6 +40,12 @@ type TokenSource interface {
 	Token(ctx context.Context) (string, error)
 }
 
+// rejecter is a TokenSource told of each 401 an endpoint answered, with
+// the token that was sent (the cloud connection).
+type rejecter interface {
+	rejected(token string, he *HTTPError)
+}
+
 type staticToken string
 
 func (s staticToken) Token(context.Context) (string, error) { return string(s), nil }
@@ -218,6 +224,12 @@ func (c *Client) post(ctx context.Context, endpoint string, payload any) ([]byte
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
 		return nil, 0, fmt.Errorf("ai: response: %w", err)
+	}
+	// A refused bearer is told to its source, with the token sent, so the
+	// cloud connection breaks only for the token it holds now.
+	if r, ok := c.ts.(rejecter); ok && resp.StatusCode == http.StatusUnauthorized {
+		he, _ := parseError(resp.StatusCode, raw)
+		r.rejected(tok, he)
 	}
 	return raw, resp.StatusCode, nil
 }

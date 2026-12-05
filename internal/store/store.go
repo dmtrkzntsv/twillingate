@@ -521,6 +521,34 @@ type Store interface {
 	// ProjectSpamFilter reads a live project's spam_filter from the
 	// database; ErrNotFound for an unknown or archived project.
 	ProjectSpamFilter(ctx context.Context, projectID int64) (bool, error)
+
+	// The cloud AI connection (spec §6.1, ai.go). AIConnection reads the
+	// one row, the zero value when AI was never connected.
+	AIConnection(ctx context.Context) (AIConnection, error)
+	// AddAIAttempt stores a connect attempt and deletes those expired at now.
+	AddAIAttempt(ctx context.Context, a AIAttempt, now time.Time) error
+	// TakeAIAttempt consumes the attempt named state, only when sub
+	// started it and it has not expired at now; false when none is.
+	TakeAIAttempt(ctx context.Context, state, sub string, now time.Time) (AIAttempt, bool, error)
+	// InstallAIConnection writes c as the connection at generation gen+1,
+	// only while the generation is gen (false, nothing written,
+	// otherwise), and returns the connection it replaced.
+	InstallAIConnection(ctx context.Context, gen int64, c AIConnection) (AIConnection, bool, error)
+	// RotateAIRefresh stores a rotated refresh token, only while the
+	// connection is at gen, holds a token and is not broken.
+	RotateAIRefresh(ctx context.Context, gen int64, refresh string, now time.Time) (bool, error)
+	// BreakAIConnection marks the connection at gen broken with reason,
+	// and on the transition from not broken writes one ai_disconnected
+	// notification in the same transaction; true on that transition.
+	BreakAIConnection(ctx context.Context, gen int64, reason string, now time.Time) (bool, error)
+	// SetAIError records msg as the connection's last error, only at gen.
+	SetAIError(ctx context.Context, gen int64, msg string) error
+	// DisconnectAI bumps the generation, clears the credential and the
+	// account, deletes every attempt, and returns the connection it
+	// cleared.
+	DisconnectAI(ctx context.Context, now time.Time) (AIConnection, error)
+	// DeleteExpiredAIAttempts deletes the attempts expired at now.
+	DeleteExpiredAIAttempts(ctx context.Context, now time.Time) (int, error)
 	// AttributeSubmission stores ev's referrer and UTMs as p's attribution
 	// and, when p.WriteEvent, leaves ev in the outbox (UnloggedEvents),
 	// all in one write. A submission no longer pending (deleted, or

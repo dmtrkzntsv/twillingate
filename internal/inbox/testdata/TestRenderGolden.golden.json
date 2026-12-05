@@ -1,4 +1,16 @@
 {
+  "ai_disconnected": {
+    "Inbox": {
+      "Body": "twillingate cloud refused the grant (invalid_grant). Form submissions are not checked for spam until someone connects again from a project's settings.",
+      "Link": "/inbox",
+      "Title": "AI disconnected from twillingate cloud"
+    },
+    "Outgoing": {
+      "Body": "twillingate cloud refused the grant (invalid_grant). Form submissions are not checked for spam until someone connects again from a project's settings.",
+      "Link": "https://c.example/app/inbox",
+      "Title": "⚠️ AI disconnected from twillingate cloud"
+    }
+  },
   "alert_breached": {
     "Inbox": {
       "Body": "Below 3% on 2026-11-23 (1,240 at the first step).",

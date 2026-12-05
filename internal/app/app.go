@@ -219,11 +219,21 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 		alertRunner = alerts.NewRunner(st, ev, tracker, logger)
 	}
 
+	// The cloud AI connection (AI_DSN=twillingate://, spec §6): every
+	// process with the console starts, finishes and clears it and reads
+	// its state; the one that runs the checker refreshes it and holds the
+	// access token, in memory.
+	var cloud *ai.CloudSource
+	if cfg.AI.Mode == config.AIModeCloud {
+		cloud = ai.NewCloud(ai.CloudConfigFrom(cfg), aiConnStore{st}, nil, logger)
+	}
+
 	// The spam checker (spec §5.4) lives in the process that writes the
 	// event files, beside the dispatcher, so there is exactly one. Its
 	// sweep runs whether or not AI is configured, so a row an earlier run
-	// held is released at its deadline. Only openrouter:// can be used so
-	// far; twillingate:// waits for its cloud connection and holds nothing.
+	// held is released at its deadline. With twillingate:// AI is
+	// available while the cloud connection is usable, as the database
+	// says (the console may change it).
 	var checker *spam.Checker
 	aiAvailable := func() bool { return false }
 	if archiveLog != nil {
@@ -234,20 +244,31 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 			aiAvailable = func() bool { return true }
 			logger.Info("form submissions are checked for spam", "chat_model", cfg.AI.Model, "decision_model", cfg.AI.DecisionModel)
 		case config.AIModeCloud:
-			logger.Warn("AI_DSN twillingate:// needs a cloud connection, which this version cannot make: form submissions are not checked for spam")
+			cls = spam.New(ai.New(cfg.AI, cloud, nil))
+			aiAvailable = cloud.Available
+			logger.Info("form submissions are checked for spam through twillingate cloud once it is connected from the console",
+				"chat_model", cfg.AI.Model, "decision_model", cfg.AI.DecisionModel, "connected", cloud.Available())
 		}
 		checker = spam.NewChecker(st, cls, logger)
 		checker.SetAvailable(aiAvailable)
 	}
-	// ai_status: what AI_DSN says, with the checker's last error where it
-	// runs in this process.
-	aiStatus := api.WithAIStatus(func(context.Context) api.AIStatus {
+	// ai_status: what AI_DSN says, with the cloud connection's state and
+	// the checker's last error where it runs in this process (the
+	// connection's own error first: it says why AI is off).
+	aiStatus := api.WithAIStatus(func(ctx context.Context) api.AIStatus {
 		s := api.AIStatusFrom(cfg.AI)
-		if checker != nil {
+		if cloud != nil {
+			s.Connected, s.Account, s.LastError = cloud.Status(ctx)
+		}
+		if checker != nil && s.LastError == "" {
 			s.LastError = checker.LastError()
 		}
 		return s
 	})
+	apiOpts := []api.Option{aiStatus}
+	if cloud != nil {
+		apiOpts = append(apiOpts, api.WithAIConnect(cloud))
+	}
 
 	runner := jobs.New(st, cfg, reg, salter, logger, time.Now)
 	if archiveLog != nil {
@@ -261,6 +282,9 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 		// stops first at shutdown; PassDone never blocks, so a pass ending
 		// after it is harmless.
 		runner.OnPassDone(alertRunner.PassDone)
+		if cloud != nil {
+			runner.WithAIRefresh(cloud)
+		}
 	}
 	jobsCtx, stopJobs := context.WithCancel(context.Background())
 	jobsDone := make(chan struct{})
@@ -327,7 +351,7 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 	var apiClose func() error
 	switch {
 	case runConsole && runIngest && cfg.Console.Addr == cfg.IngestAddr:
-		protected, closeDB, err := api.Build(ctx, cfg, reg, ops, st, logger, sql, nat, al, aiStatus)
+		protected, closeDB, err := api.Build(ctx, cfg, reg, ops, st, logger, sql, nat, al, apiOpts...)
 		if err != nil {
 			stopBackground()
 			return err
@@ -338,7 +362,7 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 		api.RegisterOn(mux, protected, cfg, false, logger)
 		surfaces = append(surfaces, httpSurface{cfg.IngestAddr, api.NotFoundPages(mux), "ingest,console"})
 	case runConsole:
-		h, closeDB, err := api.NewHandler(ctx, cfg, reg, ops, st, logger, sql, nat, al, aiStatus)
+		h, closeDB, err := api.NewHandler(ctx, cfg, reg, ops, st, logger, sql, nat, al, apiOpts...)
 		if err != nil {
 			stopBackground()
 			return err

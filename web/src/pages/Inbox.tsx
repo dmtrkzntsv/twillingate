@@ -15,6 +15,7 @@ import {
   ShieldAlertIcon,
   ShieldCheckIcon,
   TriangleAlertIcon,
+  UnplugIcon,
   ZapIcon,
   type LucideIcon,
 } from 'lucide-react'
@@ -36,7 +37,7 @@ const RECOVERED = 'text-emerald-600 dark:text-emerald-400'
 const EXPIRING = 'text-amber-600 dark:text-amber-400'
 const NEUTRAL = 'text-muted-foreground'
 
-/** Each type's icon and tone: failing or breached red, recovered green, expiring, brief outages or a broken alert amber, forms neutral. */
+/** Each type's icon and tone: failing, breached or a broken AI connection red, recovered green, expiring, brief outages or a broken alert amber, forms neutral. */
 const LOOK: Record<NotificationType, { icon: LucideIcon; tone: string }> = {
   uptime_down: { icon: ServerCrashIcon, tone: FAILING },
   uptime_still_down: { icon: ServerCrashIcon, tone: FAILING },
@@ -57,6 +58,7 @@ const LOOK: Record<NotificationType, { icon: LucideIcon; tone: string }> = {
   alert_still_breached: { icon: BellRingIcon, tone: FAILING },
   alert_recovered: { icon: CircleCheckIcon, tone: RECOVERED },
   alert_broken: { icon: TriangleAlertIcon, tone: EXPIRING },
+  ai_disconnected: { icon: UnplugIcon, tone: FAILING },
 }
 
 /** A type this console does not know yet (a newer server's) still shows, plainly. */

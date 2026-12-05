@@ -1,6 +1,12 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import ConfirmDialog from '@/components/ConfirmDialog'
+import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import type { AIStatus, Project } from '@/lib/api'
+import { endpoints, type AIStatus, type Project } from '@/lib/api'
+import { currentAppPath } from '@/lib/auth'
+import { aiStatusQuery } from '@/lib/queries'
+import { toastError } from '@/lib/toast-error'
 
 interface Props {
   project: Project
@@ -40,9 +46,9 @@ export default function SpamFilterCard({ project, pending, onSave, aiStatus }: P
 
 /**
  * The instance's AI state under the card: not configured, OpenRouter with
- * its models, or the cloud (whose Connect comes with the cloud connection),
- * and the latest failed check's error. Nothing while the status loads; a
- * short error line when it could not be read.
+ * its models, or the cloud with its connection (Connect, the connected
+ * account, Disconnect), and the latest error. Nothing while the status
+ * loads; a short error line when it could not be read.
  */
 export function AIStatusNote({ status, error }: { status?: AIStatus; error?: unknown }) {
   if (error && !status) {
@@ -60,11 +66,11 @@ export function AIStatusNote({ status, error }: { status?: AIStatus; error?: unk
     { label: 'Decision model', name: status.models.decision },
     { label: 'Chat model', name: status.models.chat },
   ].filter((m) => m.name)
+  const cloud = status.mode === 'cloud'
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-md bg-muted/50 p-3 text-sm">
-      <p>
-        {status.mode === 'openrouter' ? 'AI: OpenRouter, with this instance\'s key' : `AI: through twillingate cloud, ${status.connected ? 'connected' : 'not connected'}`}
-        {status.account && <> as {status.account}</>}
+      <p className="min-w-0 break-words">
+        {cloud ? <CloudState status={status} /> : 'AI: OpenRouter, with this instance\'s key'}
         {' · '}
         <span className="text-muted-foreground">applies to every project on this instance</span>
       </p>
@@ -79,6 +85,73 @@ export function AIStatusNote({ status, error }: { status?: AIStatus; error?: unk
         </dl>
       )}
       {status.last_error && <p className="break-words text-destructive">Last error: {status.last_error}</p>}
+      {cloud && <CloudActions status={status} />}
+    </div>
+  )
+}
+
+/** The cloud connection in words: not connected, connected as an account, or disconnected by the cloud (an account, not connected). */
+function CloudState({ status }: { status: AIStatus }) {
+  if (status.connected) {
+    return (
+      <>
+        AI: through twillingate cloud, connected as <span className="break-all font-mono text-xs">{status.account}</span>
+      </>
+    )
+  }
+  if (status.account) {
+    return (
+      <>
+        AI: through twillingate cloud, disconnected by the cloud (it was connected as{' '}
+        <span className="break-all font-mono text-xs">{status.account}</span>)
+      </>
+    )
+  }
+  return <>AI: through twillingate cloud, not connected</>
+}
+
+/**
+ * Connect sends the browser to the cloud, which signs the user in and asks
+ * them to approve AI billed to their account, then comes back to
+ * /ai/callback and on to this page. Disconnect asks first.
+ */
+function CloudActions({ status }: { status: AIStatus }) {
+  const client = useQueryClient()
+  const [confirm, setConfirm] = useState(false)
+  const connect = useMutation({
+    mutationFn: () => endpoints.aiConnect(currentAppPath()),
+    onSuccess: ({ authorize_url }) => window.location.assign(authorize_url),
+    onError: toastError,
+  })
+  const disconnect = useMutation({
+    mutationFn: () => endpoints.aiDisconnect(),
+    onSettled: () => client.invalidateQueries({ queryKey: aiStatusQuery.queryKey }),
+    onError: toastError,
+  })
+  const pending = connect.isPending || disconnect.isPending
+  return (
+    <div className="flex flex-wrap items-center gap-2 pt-1">
+      {!status.connected && (
+        <Button size="sm" disabled={pending} onClick={() => connect.mutate()}>
+          {status.account ? 'Connect again' : 'Connect'}
+        </Button>
+      )}
+      {status.account && (
+        <Button size="sm" variant="outline" disabled={pending} onClick={() => setConfirm(true)}>
+          Disconnect
+        </Button>
+      )}
+      {!status.connected && (
+        <span className="text-xs text-muted-foreground">You sign in at twillingate cloud; AI use is billed to your account.</span>
+      )}
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title="Disconnect AI?"
+        description="Form submissions on every project of this instance stop being checked for spam until someone connects again. The cloud is asked to revoke the grant."
+        action="Disconnect AI"
+        onAction={() => disconnect.mutate()}
+      />
     </div>
   )
 }

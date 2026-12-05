@@ -186,6 +186,53 @@ The old names refuse the boot, naming their replacement: `LISTEN_ADDR`
 `deploy/UPGRADES.md`). The older `MCP_*` names are no longer checked; a
 leftover one is ignored, so rename any still in `twillingate.env`.
 
+### AI through twillingate cloud
+
+With `AI_DSN=twillingate://?model=…&decision_model=…` the spam filter's
+calls go to the cloud named by `CONSOLE_AUTH_DSN=oauth://<cloud host>` and
+are billed to the account of whoever connected the instance. Nothing is
+checked until someone connects it from the console: a project's Settings →
+Overview, Spam filter, **Connect**. The connection is for the whole
+instance, every project on it.
+
+1. Connect registers the instance once per connect as a public OAuth client
+   at the cloud (`POST <issuer>/oauth/register`, client name "Twillingate
+   AI", its one redirect `<CONSOLE_URL>/app/ai/callback`) and sends the
+   browser to the cloud's `/oauth/authorize` with `scope=ai`, the console's
+   origin as `resource` and a PKCE challenge. The attempt is for the user who
+   clicked, single use, for 10 minutes.
+2. The cloud signs the user in, checks they are a member of the instance,
+   and asks them to approve AI use billed to their account.
+3. Back at `/app/ai/callback`, the console finishes it: the instance
+   exchanges the code, checks the access token (signed with a key from the
+   cloud's `/.well-known/jwks.json`, issued by the cloud, for its `/ai`
+   audience, for this instance, with the `ai` scope, for the same user), and
+   stores the grant. A connection it replaces has its grant revoked.
+
+**Disconnect** clears the stored grant and asks the cloud to revoke it; the
+grant can also be revoked from the cloud's Connected apps. The process that
+ingests refreshes the access token (an hour long) when it needs one and once
+a day in the daily pass, so a quiet instance stays inside the cloud's idle
+limit; the access token is only ever in that process's memory. A refusal for
+good (revoked, expired, replayed, or the user is no longer a member) marks the
+connection broken: AI stays off, one `ai_disconnected` notification is
+raised, and someone connects again. A cloud that cannot be reached, or an
+instance that is paused at the cloud, only pauses the checks until it is
+back; submissions held meanwhile are released as genuine at their 2 minutes.
+A connection stored for another issuer, instance name (the first label of
+the console's host) or client is ignored and never sent anywhere: changing
+`CONSOLE_AUTH_DSN` or `CONSOLE_URL` needs a new connect.
+
+The stored refresh token sits in the SQLite file (`ai_connection`), so it is
+in every backup and Litestream copy and readable by anyone who can read the
+database, the SQL engine's volume mount included. It is not encrypted: there
+is no key outside that volume to encrypt it with. It can only spend AI
+credit on the cloud's proxy, within the account's weekly cap, for this
+instance; anyone holding the database already holds every submission; and
+it can be revoked from the cloud at any time. Each refresh rotates it, so
+restoring a backup older than the latest refresh shows as disconnected (the
+cloud refuses the replayed token) and needs a reconnect.
+
 ### Notifications
 
 The process that ingests notices a site that goes down and comes back, a
@@ -748,6 +795,11 @@ litestream's restore drill) must be SQLite 3.35+ built with math functions:
 `events` calls `log()` and `ceil()`, and without them even
 `PRAGMA quick_check` fails with `unknown function: ceil()`. Debian 12's and
 Alpine's packages have them, as does the `litestream/litestream:0.5` image.
+
+A restored database's cloud AI connection (`AI_DSN=twillingate://`) is
+usually older than its latest refresh, so it shows as disconnected and needs
+a reconnect from the console ([AI through twillingate
+cloud](#ai-through-twillingate-cloud)).
 
 Two things do not survive: the visitor salt (rotated daily anyway, so at
 most a day of continuity) and whatever arrived after the copy was taken,
