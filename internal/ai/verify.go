@@ -13,9 +13,9 @@ import (
 // verify checks an AI access token: ES256 under a key from the issuer's
 // pinned JWKS, iss the issuer, aud holding <issuer>/ai, exp, the instance
 // claim naming this instance, scope holding ai, a grant, and sub the
-// expected account. It returns the expiry. Errors name the failed check,
-// never the token.
-func (s *CloudSource) verify(ctx context.Context, raw, sub string) (time.Time, error) {
+// expected account. It returns the expiry and the grant. Errors name the
+// failed check, never the token.
+func (s *CloudSource) verify(ctx context.Context, raw, sub string) (time.Time, string, error) {
 	tok, err := jwt.Parse(raw, func(t *jwt.Token) (any, error) {
 		kid, _ := t.Header["kid"].(string)
 		return s.keys.key(ctx, kid)
@@ -28,27 +28,28 @@ func (s *CloudSource) verify(ctx context.Context, raw, sub string) (time.Time, e
 		jwt.WithTimeFunc(s.now),
 	)
 	if errors.Is(err, errKeysUnavailable) {
-		return time.Time{}, errKeysUnavailable
+		return time.Time{}, "", errKeysUnavailable
 	}
 	if err != nil {
-		return time.Time{}, fmt.Errorf("the access token does not verify: %s", jwtReason(err))
+		return time.Time{}, "", fmt.Errorf("the access token does not verify: %s", jwtReason(err))
 	}
 	claims, _ := tok.Claims.(jwt.MapClaims)
 	if inst, _ := claims["instance"].(string); inst != s.cfg.Instance {
-		return time.Time{}, fmt.Errorf("the access token is for another instance")
+		return time.Time{}, "", fmt.Errorf("the access token is for another instance")
 	}
 	scope, _ := claims["scope"].(string)
 	if !containsField(scope, "ai") {
-		return time.Time{}, fmt.Errorf("the access token has no ai scope")
+		return time.Time{}, "", fmt.Errorf("the access token has no ai scope")
 	}
-	if g, _ := claims["grant"].(string); g == "" {
-		return time.Time{}, fmt.Errorf("the access token names no grant")
+	grant, _ := claims["grant"].(string)
+	if grant == "" {
+		return time.Time{}, "", fmt.Errorf("the access token names no grant")
 	}
 	if got, _ := claims.GetSubject(); got != sub {
-		return time.Time{}, fmt.Errorf("the access token is for another account than the one connecting")
+		return time.Time{}, "", fmt.Errorf("the access token is for another account than the one connecting")
 	}
 	exp, _ := claims.GetExpirationTime()
-	return exp.Time, nil
+	return exp.Time, grant, nil
 }
 
 // verifyLeeway admits a clock a little out of step with the cloud's when

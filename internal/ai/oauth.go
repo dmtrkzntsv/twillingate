@@ -16,13 +16,14 @@ import (
 )
 
 // The OAuth transport to the cloud issuer: registration, the token
-// endpoint (code exchange and refresh), revocation, and the requests under
+// endpoint (code exchange, handoff redemption and refresh), revocation, and the requests under
 // them, which follow no redirect and go over plain http only where allowed.
 
 type tokenReply struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int64  `json:"expires_in"` // seconds; 0 when absent
+	ClientID     string `json:"client_id"`  // the handoff's answer: the AI client the grant belongs to
 }
 
 // oauthError is the cloud's RFC 6749 error answer; only the code is kept.

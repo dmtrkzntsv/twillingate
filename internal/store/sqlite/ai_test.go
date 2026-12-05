@@ -92,7 +92,7 @@ func TestRotateAIRefreshIsConditional(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := aiNow.Add(time.Hour)
-	if ok, err := db.RotateAIRefresh(ctx, 1, "rt-2", later); err != nil || !ok {
+	if ok, err := db.RotateAIRefresh(ctx, 1, "rt-2", "", later); err != nil || !ok {
 		t.Fatalf("rotate: ok=%v err=%v", ok, err)
 	}
 	c := readConn(t, db)
@@ -100,18 +100,18 @@ func TestRotateAIRefreshIsConditional(t *testing.T) {
 		t.Fatalf("after rotate: %+v", c)
 	}
 	// A stale generation lands nowhere.
-	if ok, _ := db.RotateAIRefresh(ctx, 0, "rt-stale", later); ok {
+	if ok, _ := db.RotateAIRefresh(ctx, 0, "rt-stale", "", later); ok {
 		t.Error("rotate at a stale generation went through")
 	}
 	// Nor on a broken or a disconnected connection.
 	db.BreakAIConnection(ctx, 1, "refused", later)
-	if ok, _ := db.RotateAIRefresh(ctx, 1, "rt-3", later); ok {
+	if ok, _ := db.RotateAIRefresh(ctx, 1, "rt-3", "", later); ok {
 		t.Error("rotate on a broken connection went through")
 	}
 	if _, err := db.DisconnectAI(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := db.RotateAIRefresh(ctx, 2, "rt-4", later); ok {
+	if ok, _ := db.RotateAIRefresh(ctx, 2, "rt-4", "", later); ok {
 		t.Error("rotate on a disconnected connection went through")
 	}
 	if c := readConn(t, db); c.RefreshToken != "" {
@@ -291,7 +291,7 @@ func TestAIConnectionErrors(t *testing.T) {
 	if _, err := db.DeleteExpiredAIAttempts(ctx, aiNow); err == nil {
 		t.Error("delete on a closed database")
 	}
-	if _, err := db.RotateAIRefresh(ctx, 1, "r", aiNow); err == nil {
+	if _, err := db.RotateAIRefresh(ctx, 1, "r", "", aiNow); err == nil {
 		t.Error("rotate on a closed database")
 	}
 	if _, err := db.BreakAIConnection(ctx, 1, "r", aiNow); err == nil {
@@ -299,5 +299,81 @@ func TestAIConnectionErrors(t *testing.T) {
 	}
 	if _, err := db.DisconnectAI(ctx); err == nil {
 		t.Error("disconnect on a closed database")
+	}
+}
+
+// The grant id (the access token's grant claim) is stored by an install
+// and kept or replaced by a rotation: an empty one keeps it.
+func TestAIGrantIDIsStored(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	c := aiConn("acct", "rt-1")
+	c.GrantID = "grant-1"
+	install(t, db, 0, c)
+	if got := readConn(t, db); got.GrantID != "grant-1" {
+		t.Fatalf("after install: %+v", got)
+	}
+	if ok, err := db.RotateAIRefresh(ctx, 1, "rt-2", "", aiNow); err != nil || !ok {
+		t.Fatalf("rotate: %v %v", ok, err)
+	}
+	if got := readConn(t, db); got.GrantID != "grant-1" || got.RefreshToken != "rt-2" {
+		t.Fatalf("a rotation with no grant: %+v", got)
+	}
+	if ok, err := db.RotateAIRefresh(ctx, 1, "rt-3", "grant-2", aiNow); err != nil || !ok {
+		t.Fatalf("rotate: %v %v", ok, err)
+	}
+	if got := readConn(t, db); got.GrantID != "grant-2" {
+		t.Fatalf("a rotation with a grant: %+v", got)
+	}
+}
+
+// The redeem lease: one holder at a time until it expires, written even
+// when there is no row yet (which still reads as not connected, at
+// generation 0), released only by its own holder.
+func TestLeaseAIRedeem(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	until := aiNow.Add(30 * time.Second)
+	if ok, err := db.LeaseAIRedeem(ctx, aiNow, until); err != nil || !ok {
+		t.Fatalf("first lease: %v %v", ok, err)
+	}
+	if c := readConn(t, db); c.Generation != 0 || c.RefreshToken != "" || c.Account != "" {
+		t.Fatalf("a lease alone: %+v, want not connected at generation 0", c)
+	}
+	if ok, err := db.LeaseAIRedeem(ctx, aiNow.Add(time.Second), aiNow.Add(31*time.Second)); err != nil || ok {
+		t.Fatalf("a lease while held: %v %v", ok, err)
+	}
+	// Another holder's release leaves it held.
+	if err := db.ReleaseAIRedeem(ctx, aiNow.Add(31*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := db.LeaseAIRedeem(ctx, aiNow.Add(2*time.Second), aiNow.Add(32*time.Second)); ok {
+		t.Fatal("another holder's release freed the lease")
+	}
+	// The first install at generation 0 still lands on the lease's row.
+	c := aiConn("acct", "rt-1")
+	c.GrantID = "grant-1"
+	if _, ok := install(t, db, 0, c); !ok {
+		t.Fatal("install over a lease-only row lost")
+	}
+	if err := db.ReleaseAIRedeem(ctx, until); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := db.LeaseAIRedeem(ctx, aiNow.Add(3*time.Second), aiNow.Add(33*time.Second)); err != nil || !ok {
+		t.Fatalf("a lease after its release: %v %v", ok, err)
+	}
+	// An expired lease is taken over; the connection is untouched by leases.
+	if ok, err := db.LeaseAIRedeem(ctx, aiNow.Add(34*time.Second), aiNow.Add(64*time.Second)); err != nil || !ok {
+		t.Fatalf("a lease after the last expired: %v %v", ok, err)
+	}
+	if got := readConn(t, db); got.Generation != 1 || got.RefreshToken != "rt-1" || got.GrantID != "grant-1" {
+		t.Fatalf("the connection after leases: %+v", got)
+	}
+	db.db.Close()
+	if _, err := db.LeaseAIRedeem(ctx, aiNow, until); err == nil {
+		t.Error("lease on a closed database")
+	}
+	if err := db.ReleaseAIRedeem(ctx, until); err == nil {
+		t.Error("release on a closed database")
 	}
 }

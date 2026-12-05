@@ -46,7 +46,12 @@ type fakeIssuer struct {
 	clients map[string][]string // client id -> redirect URIs
 	codes   map[string]fakeCode
 	grants  []*fakeGrant
-	n       int
+	// handoffs are the codes a console sign-in carries, to the account
+	// that signed in.
+	handoffs map[string]string
+	// noClientID leaves client_id out of the handoff's answer.
+	noClientID bool
+	n          int
 
 	// tokenErr, when set, is the OAuth error every token request answers.
 	tokenErr string
@@ -80,7 +85,7 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeIssuer{t: t, key: key, clients: map[string][]string{}, codes: map[string]fakeCode{}}
+	f := &fakeIssuer{t: t, key: key, clients: map[string][]string{}, codes: map[string]fakeCode{}, handoffs: map[string]string{}}
 	mux := http.NewServeMux()
 	f.mux = mux
 	mux.HandleFunc("GET /.well-known/jwks.json", f.jwks)
@@ -202,6 +207,31 @@ func (f *fakeIssuer) approve(authorizeURL, sub string) (code, state string) {
 	return code, q.Get("state")
 }
 
+// fakeAIClient is the cloud's own AI client for the instance, made on the
+// first redemption and reused.
+const fakeAIClient = "ai-client-acme"
+
+// handoff mints the ai_handoff code a console sign-in by sub carries.
+func (f *fakeIssuer) handoff(sub string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.n++
+	code := fmt.Sprintf("handoff-%d", f.n)
+	f.handoffs[code] = sub
+	return code
+}
+
+// grantIDs lists the grants' ids, in creation order.
+func (f *fakeIssuer) grantIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, g := range f.grants {
+		out = append(out, g.id)
+	}
+	return out
+}
+
 func (f *fakeIssuer) token(w http.ResponseWriter, r *http.Request) {
 	f.tokenRequests.Add(1)
 	v, ok := f.form(w, r)
@@ -228,7 +258,28 @@ func (f *fakeIssuer) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var g *fakeGrant
+	handoff := false
 	switch v.Get("grant_type") {
+	case "urn:twillingate:params:oauth:grant-type:ai-handoff":
+		// Exactly grant_type, code and resource: no client, no verifier.
+		sub, found := f.handoffs[v.Get("code")]
+		delete(f.handoffs, v.Get("code"))
+		if len(v) != 3 || !found {
+			f.mu.Unlock()
+			oauthErr(w, "invalid_grant")
+			return
+		}
+		// One transaction at the cloud: every other live ai grant for the
+		// instance is revoked, the new one made.
+		for _, x := range f.grants {
+			if x.clientID == fakeAIClient {
+				x.revoked = true
+			}
+		}
+		f.n++
+		g = &fakeGrant{id: fmt.Sprintf("grant-%d", f.n), sub: sub, clientID: fakeAIClient}
+		f.grants = append(f.grants, g)
+		handoff = true
 	case "authorization_code":
 		c, found := f.codes[v.Get("code")]
 		delete(f.codes, v.Get("code"))
@@ -262,11 +313,16 @@ func (f *fakeIssuer) token(w http.ResponseWriter, r *http.Request) {
 	}
 	f.n++
 	g.refresh = fmt.Sprintf("rt-%d", f.n)
-	refresh, sub, gid := g.refresh, g.sub, g.id
+	refresh, sub, gid, client := g.refresh, g.sub, g.id, g.clientID
+	noClientID := f.noClientID
 	f.mu.Unlock()
+	reply := map[string]any{"access_token": f.sign(sub, gid), "token_type": "Bearer",
+		"expires_in": 3600, "refresh_token": refresh}
+	if handoff && !noClientID {
+		reply["client_id"] = client
+	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"access_token": f.sign(sub, gid), "token_type": "Bearer",
-		"expires_in": 3600, "refresh_token": refresh})
+	json.NewEncoder(w).Encode(reply)
 }
 
 func (f *fakeIssuer) sign(sub, grant string) string {
@@ -364,6 +420,35 @@ type memStore struct {
 	rotateFails int
 	// readErr fails every AIConnection read.
 	readErr error
+	// leaseUntil is the redeem lease's end, zero when none is held.
+	leaseUntil time.Time
+	leases     int // leases taken
+}
+
+func (m *memStore) LeaseAIRedeem(_ context.Context, now, until time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.leaseUntil.IsZero() && m.leaseUntil.After(now) {
+		return false, nil
+	}
+	m.leaseUntil = until
+	m.leases++
+	return true, nil
+}
+
+func (m *memStore) ReleaseAIRedeem(_ context.Context, until time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.leaseUntil.Equal(until) {
+		m.leaseUntil = time.Time{}
+	}
+	return nil
+}
+
+func (m *memStore) lease() time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.leaseUntil
 }
 
 func newMemStore() *memStore { return &memStore{attempts: map[string]Attempt{}} }
@@ -412,7 +497,7 @@ func (m *memStore) InstallAIConnection(_ context.Context, gen int64, c Connectio
 	return prev, true, nil
 }
 
-func (m *memStore) RotateAIRefresh(_ context.Context, gen int64, refresh string, now time.Time) (bool, error) {
+func (m *memStore) RotateAIRefresh(_ context.Context, gen int64, refresh, grant string, now time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.rotateErr != nil {
@@ -426,6 +511,9 @@ func (m *memStore) RotateAIRefresh(_ context.Context, gen int64, refresh string,
 		return false, nil
 	}
 	m.conn.RefreshToken, m.conn.RefreshedAt, m.conn.LastError = refresh, &now, ""
+	if grant != "" {
+		m.conn.GrantID = grant
+	}
 	return true, nil
 }
 

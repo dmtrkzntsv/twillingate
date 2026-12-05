@@ -259,3 +259,94 @@ func TestAIConnectRefusals(t *testing.T) {
 		t.Errorf("no sub: connect = %d %s, want 400", code, body)
 	}
 }
+
+// fakeHandoff records the handoff posts and answers as told.
+type fakeHandoff struct {
+	calls                int
+	sub, code, liveGrant string
+	installed            bool
+	err                  error
+}
+
+func (f *fakeHandoff) Handoff(_ context.Context, sub, code, liveGrant string) (bool, error) {
+	f.calls++
+	f.sub, f.code, f.liveGrant = sub, code, liveGrant
+	return f.installed, f.err
+}
+
+// handoffConsole is the REST routes behind a bearer naming the cloud
+// account sub, with hf taking handoffs (nil: SPAM_FILTER off, or AI not
+// through the cloud).
+func handoffConsole(t *testing.T, hf AIHandoffer, sub string) http.Handler {
+	t.Helper()
+	h := newBareHost(t)
+	h.aiHandoff = hf
+	r := newTestRegistrar(t, h)
+	verify := func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
+		return &auth.TokenInfo{UserID: sub, Expiration: time.Now().Add(time.Hour)}, nil
+	}
+	return auth.RequireBearerToken(verify, nil)(r.rest)
+}
+
+// POST /api/ai/handoff hands the caller's sub, the code and the live grant
+// on: 200 with the account once installed, 204 with no body when declined,
+// and the refusals 400, 409 and 504.
+func TestAIHandoffRoute(t *testing.T) {
+	hf := &fakeHandoff{installed: true}
+	h := handoffConsole(t, hf, "acct-1")
+	code, body := postAI(t, h, "/api/ai/handoff", `{"code":"hc-1","live_grant":"grant-7"}`)
+	if code != 200 || !jsonEqual(t, body, `{"connected":true,"account":"acct-1"}`) {
+		t.Fatalf("handoff = %d %s", code, body)
+	}
+	if hf.sub != "acct-1" || hf.code != "hc-1" || hf.liveGrant != "grant-7" {
+		t.Errorf("handoff got %+v", hf)
+	}
+	hf.installed = false
+	if code, body := postAI(t, h, "/api/ai/handoff", `{"code":"hc-2","live_grant":""}`); code != 204 || body != "" {
+		t.Fatalf("declined = %d %q, want 204 with no body", code, body)
+	}
+	if code, body := postAI(t, h, "/api/ai/handoff", `{"code":"hc-3"}`); code != 204 || hf.liveGrant != "" {
+		t.Fatalf("no live grant = %d %s (%q)", code, body, hf.liveGrant)
+	}
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{ai.ErrInvalid, 400}, {ai.ErrConflict, 409}, {ai.ErrUnavailable, 504},
+	} {
+		hf.err = fmt.Errorf("wrapped: %w", tc.err)
+		if code, body := postAI(t, h, "/api/ai/handoff", `{"code":"c"}`); code != tc.want {
+			t.Errorf("%v: handoff = %d %s, want %d", tc.err, code, body, tc.want)
+		}
+	}
+	hf.err = errors.New("disk on fire")
+	if code, body := postAI(t, h, "/api/ai/handoff", `{"code":"c"}`); code != 500 || strings.Contains(body, "fire") {
+		t.Errorf("handoff = %d %s, want a plain 500", code, body)
+	}
+	if code, _ := postAI(t, h, "/api/ai/handoff", `{"code":"c","extra":1}`); code != 400 {
+		t.Errorf("an unknown field = %d, want 400", code)
+	}
+}
+
+// A static or API token, or a bearer naming nobody, is refused before
+// anything else; with no handoff taken (SPAM_FILTER off, AI not through
+// the cloud) a signed-in account gets 204 and nothing happens.
+func TestAIHandoffRefusalsAndOff(t *testing.T) {
+	hf := &fakeHandoff{installed: true}
+	h := newHandlerFixture(t, nil, WithAIHandoff(hf))
+	if code, body := postAI(t, h, "/api/ai/handoff", `{"code":"c"}`); code != 400 || !strings.Contains(body, "static or API token") {
+		t.Errorf("static token = %d %s, want 400 naming the token", code, body)
+	}
+	if code, _ := postAI(t, handoffConsole(t, hf, ""), "/api/ai/handoff", `{"code":"c"}`); code != 400 {
+		t.Errorf("no sub = %d, want 400", code)
+	}
+	if hf.calls != 0 {
+		t.Errorf("the handoff was taken %d times", hf.calls)
+	}
+	if code, body := postAI(t, handoffConsole(t, nil, "acct-1"), "/api/ai/handoff", `{"code":"c"}`); code != 204 || body != "" {
+		t.Errorf("no handoff taken = %d %q, want 204", code, body)
+	}
+	if code, body := postAI(t, newHandlerFixture(t, nil), "/api/ai/handoff", `{"code":"c"}`); code != 400 {
+		t.Errorf("static token, nothing taken = %d %s, want 400", code, body)
+	}
+}

@@ -73,6 +73,8 @@ type host struct {
 	aiStatus func(context.Context) (AIStatus, error)
 	// aiConnect makes and clears the cloud AI connection; nil refuses.
 	aiConnect AIConnector
+	// aiHandoff takes the cloud's AI handoff; nil answers 204.
+	aiHandoff AIHandoffer
 }
 
 var dayRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)

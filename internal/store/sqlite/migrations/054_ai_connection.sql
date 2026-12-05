@@ -4,6 +4,10 @@
 -- issuer, instance name and public client it belongs to, the cloud
 -- account that granted it, and generation, which every install and
 -- disconnect moves so a write prepared against an older one lands nowhere.
+-- grant_id is the cloud's id of the grant (the grant claim of its last
+-- access token), which a console sign-in's handoff compares with the
+-- cloud's live one. redeeming_until is the lease on redeeming a handoff:
+-- one at a time, across processes, until it expires.
 -- broken_at set: the cloud refused the grant, AI stays off until a
 -- reconnect. ai_connect_attempts: one Connect started in the console,
 -- single use, until expires_at; its PKCE verifier, the caller (sub), the
@@ -17,6 +21,8 @@ CREATE TABLE ai_connection (
   client_id     TEXT NOT NULL DEFAULT '',
   account       TEXT NOT NULL DEFAULT '',
   refresh_token TEXT,
+  grant_id      TEXT NOT NULL DEFAULT '',
+  redeeming_until TEXT,
   connected_at  TEXT,
   refreshed_at  TEXT,
   broken_at     TEXT,

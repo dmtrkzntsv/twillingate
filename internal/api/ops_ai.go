@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/dmtrkzntsv/twillingate/internal/ai"
 	"github.com/dmtrkzntsv/twillingate/internal/config"
@@ -90,6 +91,50 @@ func (h *host) aiStatusTool(ctx context.Context, _ struct{}) (aiStatusOut, error
 }
 
 // ---- the cloud connection (spec §6.1) ----
+
+// AIHandoffer takes the AI grant the cloud offers in the owner's console
+// sign-in (ai.CloudSource.Handoff): true once installed, false when
+// declined. Its refusals are ai.ErrInvalid, ai.ErrConflict and
+// ai.ErrUnavailable.
+type AIHandoffer interface {
+	Handoff(ctx context.Context, sub, code, liveGrant string) (bool, error)
+}
+
+// WithAIHandoff serves POST /api/ai/handoff with a (AI_DSN=twillingate://
+// and SPAM_FILTER=on); without it the route answers 204 and does nothing.
+func WithAIHandoff(a AIHandoffer) Option {
+	return func(h *host) { h.aiHandoff = a }
+}
+
+type aiHandoffIn struct {
+	Code      string `json:"code" jsonschema:"the ai_handoff the cloud put in the console sign-in's token response"`
+	LiveGrant string `json:"live_grant,omitempty" jsonschema:"the ai_grant beside it: the cloud's live AI grant for the instance, empty when none"`
+}
+
+// aiHandoffOut answers an install; declined answers 204 with no body.
+type aiHandoffOut struct {
+	Connected bool   `json:"connected" jsonschema:"the grant was installed"`
+	Account   string `json:"account" jsonschema:"the cloud account it is attributed to: the caller"`
+	declined  bool
+}
+
+func (h *host) aiHandoffTool(ctx context.Context, in aiHandoffIn) (aiHandoffOut, error) {
+	sub := caller(ctx)
+	if sub == "" {
+		return aiHandoffOut{}, invalidf("the AI handoff needs a console user signed in through twillingate cloud; a static or API token cannot take it")
+	}
+	if h.aiHandoff == nil {
+		return aiHandoffOut{declined: true}, nil
+	}
+	installed, err := h.aiHandoff.Handoff(ctx, sub, in.Code, in.LiveGrant)
+	if err != nil {
+		return aiHandoffOut{}, aiRefusal(err)
+	}
+	if !installed {
+		return aiHandoffOut{declined: true}, nil
+	}
+	return aiHandoffOut{Connected: true, Account: sub}, nil
+}
 
 // AIConnector makes and clears the instance's cloud AI connection
 // (ai.CloudSource): Start returns the cloud's authorize URL, Finish the
@@ -218,6 +263,17 @@ func (h *host) registerAI(r *registrar) {
 	expose(r, spec{Name: "ai_status", Annotations: ro, Method: "GET", Path: "/api/ai",
 		Description: "The instance-wide AI the form spam filter uses: configured (AI_DSN is set), spam_filter (SPAM_FILTER=on: the instance checks submissions at all; off, nothing is held or sent), mode (openrouter, cloud, or null when not configured), connected (AI can be used now; always true for openrouter), account (the connected cloud account), models (chat and decision, empty for a kind turned off) and last_error (the latest failed check's HTTP status and error type, or why the endpoint could not be reached; empty in a console-only process, which runs no checks). Set in the server's environment, not here; a project opts out with update_project spam_filter."},
 		h.aiStatusTool)
+	// The console posts the handoff from its own sign-in: no MCP tool.
+	s := spec{Name: "ai_handoff", Method: "POST", Path: "/api/ai/handoff", RESTOnly: true,
+		Description: "Take the AI grant twillingate cloud offers in the instance owner's console sign-in: code is the token response's ai_handoff, live_grant its ai_grant. 200 {connected, account} once the grant is redeemed, checked and installed; 204 with no body when there is nothing to do (SPAM_FILTER off, AI_DSN not twillingate://, or a usable connection already holding the live grant). 400 for a static or API token, a code the cloud refused or a token that fails its checks; 409 while another handoff is being redeemed or when the connection changed meanwhile; 504 when the cloud cannot be reached (try again)."}
+	r.add(s, schemaFor[aiHandoffIn](), schemaFor[aiHandoffOut](), restWith(r, h.aiHandoffTool,
+		func(w http.ResponseWriter, _ *http.Request, out aiHandoffOut) {
+			if out.declined {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			writeJSON(w, http.StatusOK, out)
+		}))
 	// The connect flow runs in a browser, so its routes are the web app's
 	// alone, with no MCP tool.
 	restOnly(r, spec{Name: "ai_connect", Method: "POST", Path: "/api/ai/connect",

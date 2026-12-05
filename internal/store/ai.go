@@ -14,6 +14,7 @@ type AIConnection struct {
 	ClientID     string // the public client the grant belongs to
 	Account      string // the cloud account (sub) that granted it
 	RefreshToken string
+	GrantID      string // the cloud's id of the grant: the grant claim of its last access token
 	ConnectedAt  *time.Time
 	RefreshedAt  *time.Time
 	BrokenAt     *time.Time

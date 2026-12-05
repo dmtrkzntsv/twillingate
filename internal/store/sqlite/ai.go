@@ -14,18 +14,19 @@ import (
 // console and the checker process can race on is conditional on the
 // connection's generation, which only an install or a disconnect moves.
 
-const aiConnectionSQL = `SELECT generation, issuer, instance, client_id, account, refresh_token,
+const aiConnectionSQL = `SELECT generation, issuer, instance, client_id, account, refresh_token, grant_id,
 	connected_at, refreshed_at, broken_at, last_error FROM ai_connection WHERE id=1`
 
 const (
 	aiInstallSQL = `INSERT INTO ai_connection (id, generation, issuer, instance, client_id, account,
-		refresh_token, connected_at, refreshed_at, broken_at, last_error)
-		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '')
+		refresh_token, grant_id, connected_at, refreshed_at, broken_at, last_error)
+		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '')
 		ON CONFLICT(id) DO UPDATE SET generation=excluded.generation, issuer=excluded.issuer,
 		instance=excluded.instance, client_id=excluded.client_id, account=excluded.account,
-		refresh_token=excluded.refresh_token, connected_at=excluded.connected_at,
+		refresh_token=excluded.refresh_token, grant_id=excluded.grant_id, connected_at=excluded.connected_at,
 		refreshed_at=excluded.refreshed_at, broken_at=NULL, last_error=''`
-	aiRotateSQL = `UPDATE ai_connection SET refresh_token=?, refreshed_at=?, last_error=''
+	aiRotateSQL = `UPDATE ai_connection SET refresh_token=?, grant_id=COALESCE(NULLIF(?, ''), grant_id),
+		refreshed_at=?, last_error=''
 		WHERE id=1 AND generation=? AND refresh_token IS NOT NULL AND broken_at IS NULL`
 	aiBreakSQL = `UPDATE ai_connection SET broken_at=?, last_error=?
 		WHERE id=1 AND generation=? AND refresh_token IS NOT NULL AND broken_at IS NULL`
@@ -39,6 +40,12 @@ const (
 	aiTakeAttemptSQL = `DELETE FROM ai_connect_attempts WHERE state=? AND sub=? AND expires_at > ?
 		RETURNING state, verifier, sub, issuer, client_id, generation, return_to, expires_at`
 	aiExpireAttemptsSQL = `DELETE FROM ai_connect_attempts WHERE expires_at <= ?`
+	// The lease row is made at generation 0, not connected: an install
+	// from the zero value still lands on it.
+	aiLeaseSQL = `INSERT INTO ai_connection (id, generation, redeeming_until) VALUES (1, 0, ?)
+		ON CONFLICT(id) DO UPDATE SET redeeming_until=excluded.redeeming_until
+		WHERE redeeming_until IS NULL OR redeeming_until <= ?`
+	aiReleaseSQL = `UPDATE ai_connection SET redeeming_until=NULL WHERE id=1 AND redeeming_until=?`
 )
 
 // AIConnection reads the connection, the zero value when there is none.
@@ -49,7 +56,7 @@ func (d *DB) AIConnection(ctx context.Context) (store.AIConnection, error) {
 func readAIConnection(_ context.Context, row rowScanner) (store.AIConnection, error) {
 	var c store.AIConnection
 	var refresh, connected, refreshed, broken sql.NullString
-	err := row.Scan(&c.Generation, &c.Issuer, &c.Instance, &c.ClientID, &c.Account, &refresh,
+	err := row.Scan(&c.Generation, &c.Issuer, &c.Instance, &c.ClientID, &c.Account, &refresh, &c.GrantID,
 		&connected, &refreshed, &broken, &c.LastError)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.AIConnection{}, nil
@@ -130,7 +137,7 @@ func (d *DB) InstallAIConnection(ctx context.Context, gen int64, c store.AIConne
 			return nil
 		}
 		if _, err := tx.ExecContext(ctx, aiInstallSQL, gen+1, c.Issuer, c.Instance, c.ClientID, c.Account,
-			c.RefreshToken, nullTime(c.ConnectedAt), nullTime(c.RefreshedAt)); err != nil {
+			c.RefreshToken, c.GrantID, nullTime(c.ConnectedAt), nullTime(c.RefreshedAt)); err != nil {
 			return err
 		}
 		ok = true
@@ -142,10 +149,10 @@ func (d *DB) InstallAIConnection(ctx context.Context, gen int64, c store.AIConne
 	return prev, true, nil
 }
 
-// RotateAIRefresh stores refresh while the connection is at gen, connected
-// and not broken.
-func (d *DB) RotateAIRefresh(ctx context.Context, gen int64, refresh string, now time.Time) (bool, error) {
-	res, err := d.db.ExecContext(ctx, aiRotateSQL, refresh, fmtTime(now), gen)
+// RotateAIRefresh stores refresh, and grant unless it is empty, while the
+// connection is at gen, connected and not broken.
+func (d *DB) RotateAIRefresh(ctx context.Context, gen int64, refresh, grant string, now time.Time) (bool, error) {
+	res, err := d.db.ExecContext(ctx, aiRotateSQL, refresh, grant, fmtTime(now), gen)
 	if err != nil {
 		return false, err
 	}
@@ -201,4 +208,21 @@ func (d *DB) DisconnectAI(ctx context.Context) (store.AIConnection, error) {
 		return store.AIConnection{}, err
 	}
 	return prev, nil
+}
+
+// LeaseAIRedeem takes the redeem lease until until when none is held at
+// now, making the row (generation 0, not connected) when there is none.
+func (d *DB) LeaseAIRedeem(ctx context.Context, now, until time.Time) (bool, error) {
+	res, err := d.db.ExecContext(ctx, aiLeaseSQL, fmtTime(until), fmtTime(now))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// ReleaseAIRedeem clears the lease taken until until, and no other.
+func (d *DB) ReleaseAIRedeem(ctx context.Context, until time.Time) error {
+	_, err := d.db.ExecContext(ctx, aiReleaseSQL, fmtTime(until))
+	return err
 }

@@ -534,9 +534,17 @@ type Store interface {
 	// only while the generation is gen (false, nothing written,
 	// otherwise), and returns the connection it replaced.
 	InstallAIConnection(ctx context.Context, gen int64, c AIConnection) (AIConnection, bool, error)
-	// RotateAIRefresh stores a rotated refresh token, only while the
-	// connection is at gen, holds a token and is not broken.
-	RotateAIRefresh(ctx context.Context, gen int64, refresh string, now time.Time) (bool, error)
+	// RotateAIRefresh stores a rotated refresh token, and grant as the
+	// grant id unless it is empty, only while the connection is at gen,
+	// holds a token and is not broken.
+	RotateAIRefresh(ctx context.Context, gen int64, refresh, grant string, now time.Time) (bool, error)
+	// LeaseAIRedeem takes the lease on redeeming a handoff until until,
+	// when nobody holds one at now (making the row, at generation 0 and
+	// not connected, when there is none); false when it is held.
+	LeaseAIRedeem(ctx context.Context, now, until time.Time) (bool, error)
+	// ReleaseAIRedeem gives up the lease taken until until; another
+	// holder's is left alone.
+	ReleaseAIRedeem(ctx context.Context, until time.Time) error
 	// BreakAIConnection marks the connection at gen broken with reason,
 	// and on the transition from not broken writes one ai_disconnected
 	// notification in the same transaction; true on that transition.

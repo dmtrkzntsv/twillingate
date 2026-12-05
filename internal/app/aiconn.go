@@ -35,8 +35,16 @@ func (a aiConnStore) InstallAIConnection(ctx context.Context, gen int64, c ai.Co
 	return toAIConn(prev), ok, err
 }
 
-func (a aiConnStore) RotateAIRefresh(ctx context.Context, gen int64, refresh string, now time.Time) (bool, error) {
-	return a.st.RotateAIRefresh(ctx, gen, refresh, now)
+func (a aiConnStore) RotateAIRefresh(ctx context.Context, gen int64, refresh, grant string, now time.Time) (bool, error) {
+	return a.st.RotateAIRefresh(ctx, gen, refresh, grant, now)
+}
+
+func (a aiConnStore) LeaseAIRedeem(ctx context.Context, now, until time.Time) (bool, error) {
+	return a.st.LeaseAIRedeem(ctx, now, until)
+}
+
+func (a aiConnStore) ReleaseAIRedeem(ctx context.Context, until time.Time) error {
+	return a.st.ReleaseAIRedeem(ctx, until)
 }
 
 func (a aiConnStore) BreakAIConnection(ctx context.Context, gen int64, reason string, now time.Time) (bool, error) {

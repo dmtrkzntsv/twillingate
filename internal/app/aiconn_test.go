@@ -23,12 +23,22 @@ func TestAIConnStoreCarriesTheRows(t *testing.T) {
 	if got, ok, err := a.TakeAIAttempt(ctx, "s", "alice", now); err != nil || !ok || got != att {
 		t.Fatalf("take: %+v %v %v", got, ok, err)
 	}
+	until := now.Add(30 * time.Second)
+	if ok, err := a.LeaseAIRedeem(ctx, now, until); err != nil || !ok {
+		t.Fatalf("lease: %v %v", ok, err)
+	}
+	if ok, err := a.LeaseAIRedeem(ctx, now, until); err != nil || ok {
+		t.Fatalf("a second lease: %v %v", ok, err)
+	}
+	if err := a.ReleaseAIRedeem(ctx, until); err != nil {
+		t.Fatal(err)
+	}
 	conn := ai.Connection{Issuer: "https://cloud.example", Instance: "acme", ClientID: "c", Account: "alice",
-		RefreshToken: "rt", ConnectedAt: &now, RefreshedAt: &now}
+		RefreshToken: "rt", GrantID: "g1", ConnectedAt: &now, RefreshedAt: &now}
 	if _, ok, err := a.InstallAIConnection(ctx, 0, conn); err != nil || !ok {
 		t.Fatalf("install: %v %v", ok, err)
 	}
-	if ok, err := a.RotateAIRefresh(ctx, 1, "rt2", now); err != nil || !ok {
+	if ok, err := a.RotateAIRefresh(ctx, 1, "rt2", "g2", now); err != nil || !ok {
 		t.Fatalf("rotate: %v %v", ok, err)
 	}
 	if err := a.SetAIError(ctx, 1, "x"); err != nil {
@@ -38,7 +48,7 @@ func TestAIConnStoreCarriesTheRows(t *testing.T) {
 		t.Fatalf("break: %v %v", ok, err)
 	}
 	got, err := a.AIConnection(ctx)
-	if err != nil || got.Generation != 1 || got.RefreshToken != "rt2" || got.Account != "alice" || got.BrokenAt == nil || got.LastError != "gone" {
+	if err != nil || got.Generation != 1 || got.RefreshToken != "rt2" || got.GrantID != "g2" || got.Account != "alice" || got.BrokenAt == nil || got.LastError != "gone" {
 		t.Fatalf("connection: %+v %v", got, err)
 	}
 	prev, err := a.DisconnectAI(ctx)

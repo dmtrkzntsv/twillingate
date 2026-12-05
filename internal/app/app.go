@@ -280,6 +280,11 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 	apiOpts := []api.Option{aiStatus}
 	if cloud != nil {
 		apiOpts = append(apiOpts, api.WithAIConnect(cloud))
+		// The handoff from the owner's sign-in is taken only while the
+		// instance checks submissions: SPAM_FILTER off answers 204.
+		if cfg.AI.SpamFilter {
+			apiOpts = append(apiOpts, api.WithAIHandoff(cloud))
+		}
 	}
 
 	runner := jobs.New(st, cfg, reg, salter, logger, time.Now)
