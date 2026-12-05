@@ -461,14 +461,16 @@ export default function FormPage({ project, name }: { project: Project; name: st
     if (found) writeLastForm(id, name)
   }, [found, id, name])
 
-  // Opening a form reads it: up to the last submission the list showed, so
-  // one that arrives meanwhile stays new. Once per value, not per refetch.
+  // Opening a form's inbox reads it: up to the last submission the list
+  // showed, so one that arrives meanwhile stays new. Once per value, not per
+  // refetch. Opening the Spam or Archived view marks nothing.
   const markSeen = useMarkFormSeen()
+  const inbox = shown === 'active'
   const until = form?.last_submitted_at
   const unseen = form !== undefined && form.new_submissions > 0
   useEffect(() => {
-    if (until && unseen) markSeen(id, name, until)
-  }, [id, name, until, unseen, markSeen])
+    if (inbox && until && unseen) markSeen(id, name, until)
+  }, [id, name, inbox, until, unseen, markSeen])
 
   return (
     <div className="flex min-w-0 flex-col gap-4">

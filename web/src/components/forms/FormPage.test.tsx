@@ -23,9 +23,9 @@ beforeEach(() => {
   vi.spyOn(endpoints, 'keys').mockResolvedValue({ keys: [{ project_id: 4, label: 'web', key: 'ak_web_123', state: 'active' }] })
 })
 
-function renderPage(name = 'contact') {
+function renderPage(name = 'contact', query = '') {
   return renderWithProviders(
-    <MemoryRouter initialEntries={[`/projects/4/forms/${name}?range=7d`]}>
+    <MemoryRouter initialEntries={[`/projects/4/forms/${name}?range=7d${query}`]}>
       <FormPage project={project} name={name} />
     </MemoryRouter>
   )
@@ -57,6 +57,25 @@ describe('FormPage', () => {
     const invalidate = vi.spyOn(client, 'invalidateQueries')
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['project-activity'] }))
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['forms', 4] })
+  })
+
+  it.each([
+    ['spam', /^Spam/],
+    ['archived', /^Archived/],
+  ] as [string, RegExp][])('marks nothing seen while ?view=%s is shown, and the inbox once it is', async (view, tab) => {
+    const user = userEvent.setup()
+    const last = '2026-10-05T10:00:00Z'
+    vi.spyOn(endpoints, 'forms').mockResolvedValue({
+      action_base: '',
+      forms: [form('contact', { submissions: 2, new_submissions: 2, archived_submissions: 1, spam_submissions: 1, last_submitted_at: last })],
+    })
+    const seen = vi.spyOn(endpoints, 'markFormSeen').mockResolvedValue({ status: 'seen' })
+    const { client } = renderPage('contact', `&view=${view}`)
+    await screen.findByRole('tab', { name: tab, selected: true })
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(seen).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('tab', { name: /^Inbox/ }))
+    await waitFor(() => expect(seen).toHaveBeenCalledWith(4, 'contact', last))
   })
 
   it('marks nothing seen when no submission is new', async () => {
