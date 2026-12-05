@@ -43,7 +43,7 @@ func (d *DB) LoadRegistry(ctx context.Context) ([]store.RegistryProject, []store
 	rows, err := d.db.QueryContext(ctx, `SELECT p.id, p.name,
 		p.allowed_origins,
 		p.archived_at IS NOT NULL,
-		COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', p.archived_at), ''), p.sort_key
+		COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', p.archived_at), ''), p.sort_key, p.spam_filter
 		FROM projects p ORDER BY p.sort_key, p.id`)
 	if err != nil {
 		return nil, nil, err
@@ -52,10 +52,12 @@ func (d *DB) LoadRegistry(ctx context.Context) ([]store.RegistryProject, []store
 	var ps []store.RegistryProject
 	for rows.Next() {
 		var p store.RegistryProject
+		var spamFilter bool
 		if err := rows.Scan(&p.ID, &p.Name,
-			&p.AllowedOrigins, &p.Archived, &p.ArchivedAt, &p.SortKey); err != nil {
+			&p.AllowedOrigins, &p.Archived, &p.ArchivedAt, &p.SortKey, &spamFilter); err != nil {
 			return nil, nil, err
 		}
+		p.SpamFilter = &spamFilter
 		ps = append(ps, p)
 	}
 	if err := rows.Err(); err != nil {
@@ -143,9 +145,11 @@ func insertProject(ctx context.Context, tx *sql.Tx, p store.RegistryProject) (in
 	if err != nil {
 		return 0, fmt.Errorf("create project %q: %w", p.Name, err)
 	}
+	// A nil SpamFilter inserts NULL, which COALESCE turns into the
+	// column's default (on).
 	res, err := tx.ExecContext(ctx, `INSERT INTO projects
-		(name, allowed_origins, sort_key) VALUES (?,?,?)`,
-		p.Name, p.AllowedOrigins, key)
+		(name, allowed_origins, sort_key, spam_filter) VALUES (?,?,?,COALESCE(?,1))`,
+		p.Name, p.AllowedOrigins, key, p.SpamFilter)
 	if err != nil {
 		return 0, fmt.Errorf("create project %q: %w", p.Name, err)
 	}
@@ -159,8 +163,8 @@ func insertProject(ctx context.Context, tx *sql.Tx, p store.RegistryProject) (in
 func (d *DB) UpdateProject(ctx context.Context, p store.RegistryProject, a store.AuditEntry) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE projects SET name=?,
-			allowed_origins=? WHERE id=?`,
-			p.Name, p.AllowedOrigins, p.ID)
+			allowed_origins=?, spam_filter=COALESCE(?, spam_filter) WHERE id=?`,
+			p.Name, p.AllowedOrigins, p.SpamFilter, p.ID)
 		if err != nil {
 			return err
 		}

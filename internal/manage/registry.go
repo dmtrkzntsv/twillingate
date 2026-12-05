@@ -30,6 +30,9 @@ type Project struct {
 	Archived       bool
 	ArchivedAt     string // RFC 3339 UTC, "" = live
 	SortKey        string // its place in the order
+	// SpamFilter: new form submissions are checked for spam (when AI is
+	// configured). On unless the project turned it off.
+	SpamFilter bool
 }
 
 type keyOwner struct {
@@ -137,7 +140,8 @@ func (r *Registry) Reload(ctx context.Context) error {
 		s.rules[er.ProjectID][ruleKey{er.Family, er.Name}] = er
 	}
 	for _, rp := range ps {
-		p := &Project{ID: rp.ID, Name: rp.Name, Archived: rp.Archived, ArchivedAt: rp.ArchivedAt, SortKey: rp.SortKey}
+		p := &Project{ID: rp.ID, Name: rp.Name, Archived: rp.Archived, ArchivedAt: rp.ArchivedAt, SortKey: rp.SortKey,
+			SpamFilter: rp.SpamFilter == nil || *rp.SpamFilter}
 		if rp.AllowedOrigins != "" {
 			if err := json.Unmarshal([]byte(rp.AllowedOrigins), &p.AllowedOrigins); err != nil {
 				return fmt.Errorf("manage: project %d allowed_origins: %w", rp.ID, err)

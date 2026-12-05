@@ -11,14 +11,14 @@ import (
 
 func TestSubmissionsQueryColumns(t *testing.T) {
 	draft := store.Form{Status: store.FormDraft, Fields: []string{"email", "note"}}
-	_, cols := submissionsQuery(draft, false)
+	_, cols := submissionsQuery(draft, store.ViewInbox)
 	if want := []string{"Received", "email", "note"}; !reflect.DeepEqual(cols, want) {
 		t.Errorf("draft columns = %q, want %q", cols, want)
 	}
 	// An approved form shows its expected fields, in their order, not every field seen.
 	approved := store.Form{Status: store.FormApproved, Fields: []string{"email", "note", "spam"},
 		ExpectedFields: []string{"note", "email"}}
-	_, cols = submissionsQuery(approved, false)
+	_, cols = submissionsQuery(approved, store.ViewInbox)
 	if want := []string{"Received", "note", "email"}; !reflect.DeepEqual(cols, want) {
 		t.Errorf("approved columns = %q, want %q", cols, want)
 	}
@@ -27,7 +27,7 @@ func TestSubmissionsQueryColumns(t *testing.T) {
 	// case-insensitive and the two would read one column. Page or a UTM
 	// name is a field like any other.
 	clash := store.Form{Status: store.FormDraft, Fields: []string{"Page", "ID", "utm source", "received"}}
-	q, cols := submissionsQuery(clash, false)
+	q, cols := submissionsQuery(clash, store.ViewInbox)
 	want := []string{"Received", "Page", "ID (field)", "utm source", "received (field)"}
 	if !reflect.DeepEqual(cols, want) {
 		t.Errorf("clash columns = %q, want %q", cols, want)
@@ -37,7 +37,7 @@ func TestSubmissionsQueryColumns(t *testing.T) {
 		{[]string{"id", "id (field)"}, []string{"id (field)", "id (field) (field)"}},
 		{[]string{"Email", "email"}, []string{"Email", "email (field)"}},
 	} {
-		_, cols := submissionsQuery(store.Form{Status: store.FormDraft, Fields: c.fields}, false)
+		_, cols := submissionsQuery(store.Form{Status: store.FormDraft, Fields: c.fields}, store.ViewInbox)
 		if got := cols[1 : 1+len(c.fields)]; !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%q: columns %q, want %q", c.fields, got, c.want)
 		}
@@ -52,14 +52,14 @@ func TestSubmissionsQueryColumns(t *testing.T) {
 // holds only active ones and has no such column, so a field may take it.
 func TestSubmissionsQueryArchived(t *testing.T) {
 	f := store.Form{Status: store.FormDraft, Fields: []string{"archived", "email"}}
-	q, cols := submissionsQuery(f, true)
+	q, cols := submissionsQuery(f, store.ViewArchived)
 	if want := []string{"Received", "Archived", "archived (field)", "email"}; !reflect.DeepEqual(cols, want) {
 		t.Errorf("archived columns = %q, want %q", cols, want)
 	}
 	if !strings.Contains(q, "archived_at AS c2") || !strings.Contains(q, "AND archived_at IS NOT NULL") {
 		t.Errorf("archived query: %s", q)
 	}
-	q, cols = submissionsQuery(f, false)
+	q, cols = submissionsQuery(f, store.ViewInbox)
 	if want := []string{"Received", "archived", "email"}; !reflect.DeepEqual(cols, want) {
 		t.Errorf("active columns = %q, want %q", cols, want)
 	}
@@ -70,7 +70,7 @@ func TestSubmissionsQueryArchived(t *testing.T) {
 
 func TestSubmissionsQueryQuotesNames(t *testing.T) {
 	f := store.Form{Status: store.FormDraft, Fields: []string{`a"b`, "it's", "x.y"}}
-	q, cols := submissionsQuery(f, false)
+	q, cols := submissionsQuery(f, store.ViewInbox)
 	for _, want := range []string{`AS c2`, `AS c3`, `'$."x.y"'`, `key = 'a"b'`, `'$."it''s"'`} {
 		if !strings.Contains(q, want) {
 			t.Errorf("query lacks %s:\n%s", want, q)
@@ -106,7 +106,7 @@ func TestCSVSafeTable(t *testing.T) {
 // as names, so a field called that would otherwise break its table.
 func TestSubmissionsQueryNamesColumnsByPosition(t *testing.T) {
 	f := store.Form{Status: store.FormDraft, Fields: []string{"Meta", "dbstat", "meta", "pragma_y", "sqlite_x"}}
-	q, cols := submissionsQuery(f, false)
+	q, cols := submissionsQuery(f, store.ViewInbox)
 	if want := []string{"Received", "Meta", "dbstat", "meta (field)", "pragma_y", "sqlite_x"}; !reflect.DeepEqual(cols[:6], want) {
 		t.Fatalf("columns = %q", cols)
 	}
@@ -127,10 +127,14 @@ func TestSubmissionsQueryNamesColumnsByPosition(t *testing.T) {
 
 // Neither list of a form's submissions holds spam: the views are exclusive.
 func TestSubmissionsQueryExcludesSpam(t *testing.T) {
-	for _, archived := range []bool{false, true} {
-		q, _ := submissionsQuery(store.Form{Status: store.FormDraft}, archived)
+	for _, view := range []store.SubmissionView{store.ViewInbox, store.ViewArchived} {
+		q, _ := submissionsQuery(store.Form{Status: store.FormDraft}, view)
 		if !strings.Contains(q, "spam_at IS NULL AND archived_at IS ") {
-			t.Errorf("archived=%v query lacks the spam exclusion:\n%s", archived, q)
+			t.Errorf("%s query lacks the spam exclusion:\n%s", view, q)
 		}
+	}
+	q, cols := submissionsQuery(store.Form{Status: store.FormDraft}, store.ViewSpam)
+	if !strings.Contains(q, store.ViewPredicate(store.ViewSpam, "")) || len(cols) != 1 {
+		t.Errorf("spam query = %s, columns %v", q, cols)
 	}
 }

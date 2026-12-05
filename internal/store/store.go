@@ -137,6 +137,10 @@ type RegistryProject struct {
 	Archived       bool
 	ArchivedAt     string // RFC 3339 UTC, "" = live
 	SortKey        string // its place in the order (migration 034)
+	// SpamFilter (migration 053): loaded always non-nil. On a write, nil
+	// keeps the stored value (a new project gets the default, on) and a
+	// value sets it.
+	SpamFilter *bool
 	// MonitorOrigins, on UpdateProject only, is nil when the origins did not
 	// change, else the origins a monitor may now use (none: empty, not nil).
 	// A monitor on any other is deleted in the same transaction (audited

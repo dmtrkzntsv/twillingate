@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dmtrkzntsv/twillingate/internal/shared/readsql"
 	"github.com/dmtrkzntsv/twillingate/internal/store"
@@ -19,7 +20,7 @@ const receivedColumn = "Received"
 const archivedColumn = "Archived"
 
 // submissionsQuery builds the SQL of a form's submissions table (spec
-// D12a): its active submissions, or its archived ones when archived. The
+// D12a): the submissions in one view (inbox, archived or spam). The
 // query takes two arguments, the project id and the form's name, in that
 // order; it selects id first, then the display columns, newest first.
 // columns are the display columns, without id: Received, Archived in the
@@ -34,7 +35,7 @@ const archivedColumn = "Archived"
 // quoted JSON path, so a field called meta, dbstat or sqlite_x (names
 // readsql refuses as identifiers) reads like any other. QuerySubmissions
 // translates between the two.
-func submissionsQuery(f store.Form, archived bool) (query string, columns []string) {
+func submissionsQuery(f store.Form, view store.SubmissionView) (query string, columns []string) {
 	fields := f.Fields
 	if f.Status == store.FormApproved {
 		fields = f.ExpectedFields
@@ -42,14 +43,13 @@ func submissionsQuery(f store.Form, archived bool) (query string, columns []stri
 	used := map[string]bool{"id": true, strings.ToLower(receivedColumn): true}
 	sel := []string{"id AS " + submissionsAlias(0), "received_at AS " + submissionsAlias(1)}
 	columns = []string{receivedColumn}
-	// The views are exclusive (sqlite viewPredicate): neither list holds spam.
-	where := store.ViewPredicate(store.ViewInbox, "")
-	if archived {
+	// The views are exclusive (store.ViewPredicate): a row is in one.
+	if view == store.ViewArchived {
 		used[strings.ToLower(archivedColumn)] = true
 		sel = append(sel, "archived_at AS "+submissionsAlias(2))
 		columns = append(columns, archivedColumn)
-		where = store.ViewPredicate(store.ViewArchived, "")
 	}
+	where := store.ViewPredicate(view, "")
 	for _, name := range fields {
 		shown := name
 		for used[strings.ToLower(shown)] {
@@ -68,15 +68,15 @@ func submissionsQuery(f store.Form, archived bool) (query string, columns []stri
 // 0 is id, i the display column columns[i-1].
 func submissionsAlias(i int) string { return "c" + strconv.Itoa(i) }
 
-// QuerySubmissions runs one page of f's submissions table on db, the
-// archived one when archived. pg names
+// QuerySubmissions runs one page of f's submissions table on db, the one
+// of view. pg names
 // columns as the table shows them (id or a display column); they are
 // translated to the query's positional names and the result's back, so
 // its columns are id and then the display columns (with Distinct, value
 // and rows). An unknown column is refused with ErrInvalid naming the
 // table's columns; other errors are readsql's, unwrapped.
-func QuerySubmissions(ctx context.Context, db *readsql.DB, f store.Form, archived bool, pg readsql.Page) (readsql.PageResult, error) {
-	q, columns := submissionsQuery(f, archived)
+func QuerySubmissions(ctx context.Context, db *readsql.DB, f store.Form, view store.SubmissionView, pg readsql.Page) (readsql.PageResult, error) {
+	q, columns := submissionsQuery(f, view)
 	names := append([]string{"id"}, columns...)
 	alias := func(name string) (string, error) {
 		for i, n := range names {
@@ -142,21 +142,21 @@ func csvSafe(cell string) string {
 }
 
 // AllSubmissions pages through every row of f's submissions table (the
-// archived one when archived) that pg's
+// one of view) that pg's
 // filters match, a page of db.MaxRows() at a time, and returns the ids, the
 // display columns and the rows without their ids. db must be a handle that
 // can read submissions (opened without that name refused). Without a sort
 // it sorts by Received, newest first: a sorted page breaks ties by every
 // column, so the pages neither overlap nor skip a row. Errors are
 // QuerySubmissions'.
-func AllSubmissions(ctx context.Context, db *readsql.DB, f store.Form, archived bool, pg readsql.Page) (ids, columns []string, rows [][]string, err error) {
-	_, columns = submissionsQuery(f, archived)
+func AllSubmissions(ctx context.Context, db *readsql.DB, f store.Form, view store.SubmissionView, pg readsql.Page) (ids, columns []string, rows [][]string, err error) {
+	_, columns = submissionsQuery(f, view)
 	if pg.Sort == nil {
 		pg.Sort = &readsql.Sort{Column: receivedColumn, Desc: true}
 	}
 	pg.Limit = db.MaxRows()
 	for pg.Offset = 0; ; pg.Offset += pg.Limit {
-		res, err := QuerySubmissions(ctx, db, f, archived, pg)
+		res, err := QuerySubmissions(ctx, db, f, view, pg)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -171,17 +171,17 @@ func AllSubmissions(ctx context.Context, db *readsql.DB, f store.Form, archived 
 }
 
 // ExportSubmissions reads an active form's submissions table for a CSV
-// export: the archived one when archived, every row pg's filters match,
+// export: the table of view, every row pg's filters match,
 // sorted as AllSubmissions sorts, its display columns as the header, with
 // every cell made inert (csvSafe). db is AllSubmissions'. An unknown or
 // archived form is ActiveForm's refusal; other errors are
 // AllSubmissions'.
-func (o *Ops) ExportSubmissions(ctx context.Context, db *readsql.DB, projectID int64, name string, archived bool, pg readsql.Page) (header []string, rows [][]string, err error) {
+func (o *Ops) ExportSubmissions(ctx context.Context, db *readsql.DB, projectID int64, name string, view store.SubmissionView, pg readsql.Page) (header []string, rows [][]string, err error) {
 	f, err := o.ActiveForm(ctx, projectID, name)
 	if err != nil {
 		return nil, nil, err
 	}
-	_, header, rows, err = AllSubmissions(ctx, db, f, archived, pg)
+	_, header, rows, err = AllSubmissions(ctx, db, f, view, pg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -203,3 +203,46 @@ func csvSafeTable(header []string, rows [][]string) ([]string, [][]string) {
 	}
 	return header, rows
 }
+
+// SpamStates reads the spam state of the rows of f's table whose ids are
+// given: those with any (spam_at set, or spam_check not NULL), keyed by id.
+// A row with none is absent. db is QuerySubmissions'.
+func SpamStates(ctx context.Context, db *readsql.DB, f store.Form, ids []string) (map[string]store.SpamInfo, error) {
+	out := map[string]store.SpamInfo{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := []any{f.ProjectID, f.Name}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	res, err := db.Run(ctx, `SELECT id, spam_at, spam_by, spam_score, spam_check FROM submissions
+		WHERE project_id = ? AND form = ? AND (spam_at IS NOT NULL OR spam_check IS NOT NULL)
+		AND id IN (`+placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range res.Rows {
+		var si store.SpamInfo
+		if r[1] != "" {
+			at, err := time.Parse(time.RFC3339, r[1])
+			if err != nil {
+				return nil, fmt.Errorf("submission %s: spam_at %q: %w", r[0], r[1], err)
+			}
+			si.At = &at
+		}
+		si.By, si.Check = r[2], r[4]
+		if r[3] != "" {
+			sc, err := strconv.ParseFloat(r[3], 64)
+			if err != nil {
+				return nil, fmt.Errorf("submission %s: spam_score %q: %w", r[0], r[3], err)
+			}
+			si.Score = &sc
+		}
+		out[r[0]] = si
+	}
+	return out, nil
+}
+
+// placeholders is n comma-separated question marks (n > 0).
+func placeholders(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
