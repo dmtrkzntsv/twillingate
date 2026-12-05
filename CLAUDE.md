@@ -13,6 +13,7 @@ internal/api/        private API: MCP endpoint and REST routes, one auth
 internal/jobs/       daily pass: salt rotation, aggregation, prune, view rebuild
 internal/monitor/    availability checks, certificate and domain expiry, written as checks rows
 internal/pipeline/   write buffer between ingest and the store
+internal/ai/         model calls for the form spam filter: chat completions and decisions, at OpenRouter or through the cloud (AI_DSN)
 internal/inbox/      notifications: the type vocabulary's rendering, failing-state tracking for the monitor, delivery to NOTIFY_URL
 internal/manage/     project registry snapshot and its audited operations
 internal/alerts/     metric alerts: definitions and templates, audited operations, evaluation, backtest and the loop

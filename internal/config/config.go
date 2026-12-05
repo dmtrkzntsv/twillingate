@@ -484,9 +484,12 @@ func (c *Config) parseAIDSN(dsn string) (AIConfig, error) {
 		if u.User == nil || u.User.Username() == "" {
 			return AIConfig{}, fmt.Errorf("config: AI_DSN openrouter:// needs an API key (openrouter://<key>@openrouter.ai)")
 		}
+		if _, has := u.User.Password(); has {
+			return AIConfig{}, fmt.Errorf("config: AI_DSN openrouter:// takes the key alone as the user name (openrouter://<key>@openrouter.ai), no password")
+		}
 		a.Mode, a.Key = AIModeOpenRouter, u.User.Username()
 		scheme := "https"
-		if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+		if IsLoopbackHost(host) {
 			scheme, a.Insecure = "http", true
 		}
 		base := scheme + "://" + u.Host + "/api"
@@ -827,10 +830,21 @@ func checkLoginURL(raw string, anyHTTP bool) error {
 	if strings.Contains(raw, "#") {
 		return fmt.Errorf("must not carry a fragment")
 	}
-	if h := u.Hostname(); u.Scheme == "http" && !anyHTTP && h != "localhost" && h != "127.0.0.1" && h != "::1" {
+	if u.Scheme == "http" && !anyHTTP && !IsLoopbackHost(u.Hostname()) {
 		return fmt.Errorf("may only use http on localhost, 127.0.0.1 or [::1], or anywhere with insecure=1 on a network that encrypts the link itself")
 	}
 	return nil
+}
+
+// IsLoopbackHost reports whether host (a URL's Hostname, without port or
+// brackets) is localhost, 127.0.0.1 or ::1: the only hosts plain http may
+// reach without an explicit insecure setting.
+func IsLoopbackHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 // AudienceGiven reports whether oauth:// named its audience= explicitly

@@ -89,8 +89,10 @@ func parseError(status int, raw []byte) (*HTTPError, errorBody) {
 }
 
 // schemaRefused reports a 400 whose error says the reply schema, or
-// response_format itself, is not supported. OpenRouter often wraps the
-// provider's own text in metadata.raw (a string or an object).
+// response_format itself, is not supported: one field of the error names
+// the schema and says unsupported. A 400 that only names the schema (an
+// invalid one, say) is not a refusal, so schemas stay on. OpenRouter often
+// wraps the provider's own text in metadata.raw (a string or an object).
 func schemaRefused(b errorBody) bool {
 	var code string
 	_ = json.Unmarshal(b.Error.Code, &code)
@@ -99,8 +101,25 @@ func schemaRefused(b errorBody) bool {
 		raw = string(b.Error.Metadata.Raw)
 	}
 	for _, s := range []string{b.Error.Message, b.Error.Type, code, b.Error.Metadata.ErrorType, raw} {
-		s = strings.ToLower(s)
-		if strings.Contains(s, "response_format") || strings.Contains(s, "json_schema") || strings.Contains(s, "structured") {
+		if s = words.Replace(strings.ToLower(s)); containsAny(s, schemaWords) && containsAny(s, unsupportedWords) {
+			return true
+		}
+	}
+	return false
+}
+
+// words reads snake and kebab case as spaces, so not_supported is not
+// supported and json_schema is json schema.
+var words = strings.NewReplacer("_", " ", "-", " ")
+
+var (
+	schemaWords      = []string{"response format", "json schema", "structured output"}
+	unsupportedWords = []string{"unsupported", "not supported", "does not support", "not available"}
+)
+
+func containsAny(s string, subs []string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
 			return true
 		}
 	}

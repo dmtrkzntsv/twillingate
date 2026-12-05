@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -210,6 +211,30 @@ func TestCompleteSendsSchemaAndRetriesOnlyOnSchemaError(t *testing.T) {
 			t.Error("schema turned off by an unrelated 400")
 		}
 	})
+	t.Run("an invalid schema is not a refusal", func(t *testing.T) {
+		u := newUpstream(t, func(n int, w http.ResponseWriter, _ map[string]any) {
+			if n == 1 {
+				fail(w, 400, map[string]any{"message": "Invalid schema for response_format 'reply': 'additionalProperties' is required to be supplied and to be false.", "type": "invalid_request_error"})
+				return
+			}
+			chatOK(w, "ok")
+		})
+		c := New(u.cfg(), StaticToken("k"), nil)
+		_, err := c.Complete(context.Background(), ChatRequest{User: "u", Schema: schema})
+		var he *HTTPError
+		if !errors.As(err, &he) || he.Status != 400 {
+			t.Fatalf("err = %v, want HTTPError 400", err)
+		}
+		if u.n.Load() != 1 {
+			t.Fatalf("requests = %d, want exactly 1", u.n.Load())
+		}
+		if _, err := c.Complete(context.Background(), ChatRequest{User: "u", Schema: schema}); err != nil {
+			t.Fatal(err)
+		}
+		if _, has := u.body(1)["response_format"]; !has {
+			t.Error("schema turned off by an invalid-schema 400")
+		}
+	})
 	t.Run("a 400 without a schema sent is not retried", func(t *testing.T) {
 		u := newUpstream(t, func(_ int, w http.ResponseWriter, _ map[string]any) {
 			fail(w, 400, map[string]any{"message": "response_format is broken"})
@@ -398,15 +423,32 @@ func TestHasChatAndDecisions(t *testing.T) {
 }
 
 // Plain http goes only to a loopback host unless the config says insecure.
+// ai.example.com is dialled to the test server, so a request that got
+// through would be counted.
 func TestPlainHTTPOnlyToLoopbackOrInsecure(t *testing.T) {
-	cfg := config.AIConfig{ChatURL: "http://ai.example.com/c", Model: "m"}
-	if _, err := New(cfg, nil, nil).Complete(context.Background(), ChatRequest{User: "u"}); err == nil || !strings.Contains(err.Error(), "http") {
-		t.Errorf("err = %v, want a plain-http refusal", err)
-	}
 	u := newUpstream(t, func(_ int, w http.ResponseWriter, _ map[string]any) { chatOK(w, "x") })
+	addr := u.Listener.Addr().String()
+	hc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}}
+	cfg := config.AIConfig{ChatURL: "http://ai.example.com/api/v1/chat/completions", Model: "m"}
+	_, err := New(cfg, nil, hc).Complete(context.Background(), ChatRequest{User: "u"})
+	if err == nil || !strings.Contains(err.Error(), "refusing plain http") {
+		t.Errorf("err = %v, want the plain-http refusal", err)
+	}
+	if u.n.Load() != 0 {
+		t.Fatalf("requests = %d, want none over plain http to a public name", u.n.Load())
+	}
+	cfg.Insecure = true
+	if _, err := New(cfg, nil, hc).Complete(context.Background(), ChatRequest{User: "u"}); err != nil {
+		t.Errorf("insecure refused: %v", err)
+	}
 	cfg = u.cfg()
 	cfg.Insecure = false // u.URL is 127.0.0.1
 	if _, err := New(cfg, nil, nil).Complete(context.Background(), ChatRequest{User: "u"}); err != nil {
 		t.Errorf("loopback refused: %v", err)
+	}
+	if u.n.Load() != 2 {
+		t.Errorf("requests = %d, want 2", u.n.Load())
 	}
 }

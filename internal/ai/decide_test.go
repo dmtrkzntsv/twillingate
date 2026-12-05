@@ -59,6 +59,7 @@ func TestDecideDropsRefusalsAndWrongTypes(t *testing.T) {
 		_, _ = io.WriteString(w, `{"answers":{
 			"ok_noul":       {"type":"noul","noul":0.2,"confidence":7},
 			"ok_choice":     {"type":"choice","choice":"b","confidence":0.6},
+			"conf_text":     {"type":"noul","noul":0.4,"confidence":"high"},
 			"refused":       {"type":"refusal","reason":"no"},
 			"wrong_type":    {"type":"choice","choice":"a"},
 			"noul_missing":  {"type":"noul"},
@@ -76,13 +77,17 @@ func TestDecideDropsRefusalsAndWrongTypes(t *testing.T) {
 		"ok_noul": noul, "ok_choice": choice, "refused": noul, "wrong_type": noul,
 		"noul_missing": noul, "noul_range": noul, "noul_string": noul,
 		"choice_other": choice, "choice_empty": choice, "garbage": noul, "unanswered": noul,
+		"conf_text": noul,
 	}
 	got, err := New(u.cfg(), StaticToken("k"), nil).Decide(context.Background(), nil, qs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Errorf("answers = %v, want only ok_noul and ok_choice", keys(got))
+	if len(got) != 3 {
+		t.Errorf("answers = %v, want only ok_noul, ok_choice and conf_text", keys(got))
+	}
+	if a, ok := got["conf_text"]; !ok || a.Noul == nil || *a.Noul != 0.4 || a.Confidence != nil {
+		t.Errorf("conf_text = %+v, %v: an unreadable confidence must drop only the confidence", a, ok)
 	}
 	if a := got["ok_noul"]; a.Noul == nil || *a.Noul != 0.2 || a.Confidence != nil {
 		t.Errorf("ok_noul = %+v", a)

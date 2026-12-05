@@ -1133,6 +1133,7 @@ func TestAIDSN(t *testing.T) {
 		{name: "no model", vars: map[string]string{"AI_DSN": "openrouter://k@openrouter.ai"}, err: "model or decision_model"},
 		{name: "empty models", vars: map[string]string{"AI_DSN": "openrouter://k@openrouter.ai?model=&decision_model="}, err: "model or decision_model"},
 		{name: "openrouter without key", vars: map[string]string{"AI_DSN": "openrouter://openrouter.ai?model=m"}, err: "key"},
+		{name: "openrouter with a password", vars: map[string]string{"AI_DSN": "openrouter://k:pw@openrouter.ai?model=m"}, err: "no password"},
 		{name: "openrouter without host", vars: map[string]string{"AI_DSN": "openrouter://k@?model=m"}, err: "host"},
 		{name: "openrouter with a path", vars: map[string]string{"AI_DSN": "openrouter://k@openrouter.ai/api?model=m"}, err: "path"},
 		{name: "unknown parameter", vars: map[string]string{"AI_DSN": "openrouter://k@openrouter.ai?model=m&decision-model=d"}, err: "decision-model"},
@@ -1170,6 +1171,7 @@ func TestAIDSNErrorHidesTheKey(t *testing.T) {
 		"openrouter://sk-or-SECRET@openrouter.ai/x?model=m",
 		"openrouter://sk-or-SECRET@openrouter.ai?model=m&bogus=1",
 		"openrouter://sk-or-SECRET@open%zzrouter.ai?model=m",
+		"openrouter://user:sk-or-SECRET@openrouter.ai?model=m",
 	} {
 		_, err := load(t, map[string]string{"AI_DSN": dsn})
 		if err == nil {
@@ -1177,6 +1179,15 @@ func TestAIDSNErrorHidesTheKey(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "SECRET") {
 			t.Errorf("error repeats the key: %v", err)
+		}
+	}
+}
+
+func TestIsLoopbackHost(t *testing.T) {
+	for host, want := range map[string]bool{"localhost": true, "LOCALHOST": true, "127.0.0.1": true, "::1": true,
+		"127.0.0.2": false, "example.com": false, "": false, "localhost.example.com": false} {
+		if got := IsLoopbackHost(host); got != want {
+			t.Errorf("IsLoopbackHost(%q) = %v, want %v", host, got, want)
 		}
 	}
 }

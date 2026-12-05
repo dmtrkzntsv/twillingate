@@ -233,7 +233,7 @@ func (c *Client) checkURL(endpoint string) error {
 	case "https":
 		return nil
 	case "http":
-		if h := u.Hostname(); c.cfg.Insecure || h == "localhost" || h == "127.0.0.1" || h == "::1" {
+		if c.cfg.Insecure || config.IsLoopbackHost(u.Hostname()) {
 			return nil
 		}
 	}

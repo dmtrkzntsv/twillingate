@@ -49,6 +49,15 @@ type decisionReply struct {
 	Answers map[string]json.RawMessage `json:"answers"`
 }
 
+// wireAnswer is an answer as sent. Confidence is read on its own: an
+// unreadable one is dropped, not the answer.
+type wireAnswer struct {
+	Type       string          `json:"type"`
+	Noul       *float64        `json:"noul"`
+	Choice     string          `json:"choice"`
+	Confidence json.RawMessage `json:"confidence"`
+}
+
 // Decide sends one decisions request about state (marshalled as JSON) and
 // returns the answers by question id. A refusal, a missing answer, an
 // answer of the wrong type or out of range, or one to a question not asked
@@ -86,12 +95,17 @@ func (c *Client) Decide(ctx context.Context, state any, questions map[string]Que
 	answers := make(map[string]Answer, len(out.Answers))
 	for id, rawAnswer := range out.Answers {
 		q, asked := questions[id]
-		var a Answer
-		if !asked || json.Unmarshal(rawAnswer, &a) != nil || !valid(q, a) {
+		var w wireAnswer
+		if !asked || json.Unmarshal(rawAnswer, &w) != nil {
 			continue
 		}
-		if a.Confidence != nil && !unit(*a.Confidence) {
-			a.Confidence = nil
+		a := Answer{Type: w.Type, Noul: w.Noul, Choice: w.Choice}
+		if !valid(q, a) {
+			continue
+		}
+		var conf float64
+		if json.Unmarshal(w.Confidence, &conf) == nil && unit(conf) {
+			a.Confidence = &conf
 		}
 		answers[id] = a
 	}
