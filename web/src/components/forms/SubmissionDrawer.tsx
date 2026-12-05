@@ -106,7 +106,6 @@ export default function SubmissionDrawer({ projectId, form, id, purgeDays, spamP
   // A spam row keeps its archived time but sits in the spam view: Archive, not Restore.
   const archived = q.data?.archived_at !== undefined && !spam
 
-
   // Each button acts on this submission alone, then closes: the row leaves the table it was opened from.
   const act = async (run: (body: { ids: string[] }) => Promise<number | undefined>) => {
     if (!id) return
