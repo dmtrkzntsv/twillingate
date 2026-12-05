@@ -1,6 +1,6 @@
 # Form spam filter, AI through the cloud
 
-Status: revised after review (Codex, rounds 1 and 2). Two repositories: twillingate
+Status: revised after review (Codex, rounds 1–3). Two repositories: twillingate
 (this one) and twillingate-cloud
 (`/home/dmitry/dev/twillingate/twillingate-cloud`, current code on
 `origin/main`).
@@ -131,8 +131,10 @@ One Go/SQL helper builds the view predicate, used by rows, counts, bulk
 selection and CSV export alike.
 
 **Actions.**
-- *Mark as spam* (from inbox or archived): `spam_at=now`, `spam_by='user'`,
-  `archived_at=NULL`.
+- *Mark as spam* (from inbox or archived): `spam_at=now`, `spam_by='user'`.
+  `archived_at` is kept, so an archived row's purge clock (possibly an
+  erasure request) keeps running; the row is in the spam view because
+  `spam_at` is set.
 - *Not spam* (from spam): `spam_at=NULL`, `archived_at=NULL`,
   `spam_by='user'` (back to the inbox; `spam_score` kept).
 - *Archive* on a spam row: `spam_at=NULL`, `archived_at=now`, and its
@@ -155,8 +157,9 @@ releases its held notices (§4.3); *Mark as spam* and *Archive* do not.
 `RETENTION_SPAM_DAYS`, default 30, 0 keeps spam forever. The daily pass
 deletes rows with `spam_at` older than that, beside `PurgeArchived` (one
 transaction per project, audited as `retention` / `submission.purge`), and
-runs whether or not `RETENTION_ARCHIVED_DAYS` is 0. Archived purge is
-unchanged (a row has only one of the two set, §4.1). The UI receives the
+runs whether or not `RETENTION_ARCHIVED_DAYS` is 0. Archived purge keeps
+deleting rows by `archived_at` whether or not `spam_at` is set, so a row
+is deleted at the earlier of its two deadlines. The UI receives the
 value next to `purge_after_days` (`internal/reporting/read.go`).
 
 ### 4.3 Side effects of a held submission
@@ -382,10 +385,12 @@ dispatcher and jobs, `internal/app/app.go`), so there is exactly one.
   than 3 s left is left to the sweep. Network I/O is never inside a SQLite
   transaction. Each sweep drains successive bounded batches until none is
   overdue.
-- **Permission right before sending**: after the token is in hand and
-  immediately before the HTTP call, the worker reads the project's
-  `spam_filter` from the database (not the registry snapshot). Off, or
-  unreadable: release the row locally with `spam_check=NULL`, send nothing.
+- **Permission right before every send**: the AI client calls a
+  `BeforeSend(ctx) error` hook immediately before each HTTP request it
+  makes, the schema-fallback retry included; the checker's hook reads the
+  project's `spam_filter` from the database (not the registry snapshot).
+  Off, or unreadable: the call is abandoned, the row released locally with
+  `spam_check=NULL`, nothing (more) is sent.
 - Apply each verdict in its own short transaction, conditional on
   `spam_check='pending'`, the same `spam_claimed_at`, and `received_at`
   within the deadline (so a verdict that waited on SQLite past the deadline
@@ -462,7 +467,10 @@ a new connection (finish, disconnect) and reads status.
   set `broken_at` and `last_error`, and, only on the transition from not
   broken, write one Inbox notification of a new type `ai_disconnected`
   (closed vocabulary: renderer, docs, sync test); all conditional on the
-  generation. A network error, 5xx or 503 never breaks the connection. AI
+  generation. A network error, 5xx, 503, or the issuer's
+  `temporarily_unavailable` (the instance is archived or not running, §7.1)
+  never breaks the connection: AI is unavailable for the moment, rows fail
+  open, and the next refresh or call resumes on its own. After a break, AI
   is unavailable until a reconnect.
 - The daily pass refreshes once, so a quiet instance stays inside the
   issuer's 90-day idle limit.
@@ -499,6 +507,15 @@ needs a reconnect; documented.
   1 h `exp`, `jti`, same key and `kid` as every token.
 - Tokens without the scope are unchanged; they carry no `scope` and the
   proxy refuses them.
+- An `ai` grant is exempt from the automatic replacement of an account's
+  previous grant for the same client and instance at code exchange; the
+  instance revokes its predecessor itself after a successful install
+  (§6.1), and a Finish that loses the install race revokes only its own
+  new grant.
+- Refreshing an `ai` grant while its instance is archived or not running
+  answers `400 {"error":"temporarily_unavailable"}` instead of
+  `invalid_grant`, and the same refresh token works once the instance runs
+  again.
 - `POST /oauth/revoke` (RFC 7009, refresh tokens only, public client by
   `client_id`): revokes the grant, also when presented with the token
   rotated away within the 60 s grace. Used by Disconnect; idempotent;
@@ -520,7 +537,9 @@ forwarded byte for byte:
   string content), `response_format`, `temperature`, `max_tokens`
   (required, ≤ `AI_MAX_OUTPUT_TOKENS`, default 1,024);
 - decisions: `model`, `state`, `questions` (≤ `AI_MAX_QUESTIONS`, default
-  10);
+  10); text only: every value in `state` and `questions` must be a string,
+  number, boolean, object or array of those, and no key may name media
+  (`image`, `image_url`, `file`, `audio`, `url`) — such a request is a 400;
 - `model` must be in `AI_ALLOWED_MODELS`; anything else in the body
   (`models`, `route`, `provider`, plugins, tools, `stream`) is a 400.
 Body ≤ 64 KiB (413). Reply status, content type and body relayed (≤ 4 MiB),
@@ -534,8 +553,11 @@ in OpenAI's shape `{"error":{"message","type"}}`. No CORS.
 current and previous public keys (`ES256` only), `iss` = PUBLIC_URL, `exp`
 required, `aud` contains `<PUBLIC_URL>/ai`, `scope` contains `ai`. Then one
 query: the `grant` exists, is not revoked, has scope `ai`, and its account
-and instance equal `sub` and the `instance` claim; that instance is
-`running` and `sub` is a member of it. A credential that fails any check
+and instance equal `sub` and the `instance` claim, it has not expired,
+its credentials generation equals the account's current one, the account
+is active; that instance is `running` and `sub` is a member of it. An
+instance that exists but is not running answers 503
+`instance_unavailable` (retryable, never a disconnect). A credential that fails any check
 is 401 `invalid_token`; a database error is 503 (never 401, so an outage
 never disconnects instances). Attribution: `account_id = sub`,
 `instance_id`, `grant_id`.
@@ -554,7 +576,9 @@ index `(account_id, created_at)`.
 
 Plus `reserved_usd numeric NOT NULL`.
 
-- **Admission and reservation**, per account, under a per-account lock:
+- **Admission and reservation**, per account, in one PostgreSQL
+  transaction holding a per-account advisory lock (so several portal
+  processes agree):
   at most `AI_MAX_IN_FLIGHT` (default 4) calls at once (429
   `rate_limited`); the week's charge (UTC week from Monday) is the sum over
   `ai_usage` of `cost_usd` where known, else `reserved_usd` (loaded
@@ -562,8 +586,10 @@ Plus `reserved_usd numeric NOT NULL`.
   in-process running total). If charge + `AI_RESERVE_USD` (default $0.01)
   exceeds `AI_WEEKLY_COST_LIMIT_USD`: 429 `insufficient_quota`. Otherwise
   insert the row `pending` with `reserved_usd` = `AI_RESERVE_USD`, then
-  forward. The cap is exact up to how far one call's real cost exceeds the
-  reserve, which the request bounds (§7.2) keep small.
+  forward. `AI_RESERVE_USD` must be an upper bound of one call's cost for
+  the allowed models under the request bounds (§7.2); the operator sets it
+  with the allowlist, and the reservation is kept in full whenever the
+  real cost is unknown.
 - **Settle after the reply**: `ok` (2xx) with the reply's model, tokens and
   cost (`usage.cost`, plus `cost_details.upstream_inference_cost` when
   `usage.is_byok`, summed exactly), which replaces the reservation in the

@@ -47,12 +47,12 @@
   - `Form.SpamSubmissions int` (ListForms); `Form.Submissions`/`NewSubmissions` count the inbox view only.
   - `func viewPredicate(v store.SubmissionView) string` in `internal/store/sqlite/forms.go`: the one SQL fragment for a view (spec §4.1), used by every list, count, selection and export.
   - `(*DB).SetSubmissionsSpam(ctx, projectID int64, ids []string, spam bool, a store.AuditEntry) (int, error)`: spec §4.1 actions *Mark as spam* / *Not spam*; audit `submission.spam` / `submission.not_spam`. (Task 2 adds the release of held notices on Not spam and Restore.)
-  - `SetSubmissionsArchived` extended: archiving a spam row clears `spam_at`, sets `pending_event=NULL`, `held_notice=0`.
+  - `SetSubmissionsArchived` extended: archiving a spam row clears `spam_at`, sets `pending_event=NULL`, `held_notice=0`. Marking an archived row spam keeps `archived_at`; `PurgeArchived` deletes by `archived_at` regardless of `spam_at` (earlier deadline wins).
   - `(*DB).PurgeSpam(ctx, days int) (int, error)`, same shape and guard as `PurgeArchived` (rows with `unlogged_event` are kept).
   - `config.Retention.SpamDays int` from `RETENTION_SPAM_DAYS` (default `DefaultSpamDays = 30`, negative refused).
   - Daily pass calls `PurgeSpam` when `SpamDays > 0`, independent of `ArchivedDays`.
 
-- [ ] **Step 1: Write failing store tests** — `TestSubmissionViewsAreExclusive` (one row in each view, ListForms counts 1/1/1, a list per view returns exactly its row), `TestMarkSpamThenNotSpamReturnsToInbox` (archived row → spam → not spam lands in inbox with `ArchivedAt == nil`, `Spam.By == "user"`), `TestArchiveSpamRowDropsHeldEvent` (`pending_event` NULL after), `TestPurgeSpamKeepsOutboxRows`, `TestPurgeSpamOldOnly` (31-day-old spam deleted, 29-day-old kept, audit row `submission.purge`).
+- [ ] **Step 1: Write failing store tests** — `TestSubmissionViewsAreExclusive` (one row in each view, ListForms counts 1/1/1, a list per view returns exactly its row), `TestMarkSpamThenNotSpamReturnsToInbox` (archived row → spam → not spam lands in inbox with `ArchivedAt == nil`, `Spam.By == "user"`), `TestArchiveSpamRowDropsHeldEvent` (`pending_event` NULL after), `TestSpamMarkKeepsArchiveDeadline` (archived 31 days ago, marked spam today, spam days 0 → purged by the archived pass), `TestPurgeSpamKeepsOutboxRows`, `TestPurgeSpamOldOnly` (31-day-old spam deleted, 29-day-old kept, audit row `submission.purge`).
 - [ ] **Step 2: Run** `go test ./internal/store/sqlite -run 'Spam|SubmissionViews' -count=1` — expect FAIL (undefined).
 - [ ] **Step 3: Implement** the migration, types, `viewPredicate`, `SetSubmissionsSpam`, the archive change, `PurgeSpam`.
 - [ ] **Step 4: Config and jobs tests** — `TestRetentionSpamDaysDefault` (30), `TestRetentionSpamDaysNegative` (error names the variable); jobs test that the daily pass purges spam with `ArchivedDays=0`. Implement, run `go test ./internal/config ./internal/jobs ./internal/store/... -count=1` — PASS.
@@ -135,8 +135,9 @@
   - `(*Client).Decide(ctx, state any, questions map[string]Question) (map[string]Answer, error)`; `Question{ Type: "noul"|"choice"; Instructions string; Criteria map[string]string }`; `Answer{ Type string; Noul *float64; Choice string; Confidence *float64 }` (refusal/missing/wrong type omitted from the map).
   - `type HTTPError struct{ Status int; Type string }` with `Error()`; helpers `IsUnauthorized(err) bool`, `IsQuota(err) bool`.
   - `(*Client).HasChat() bool`, `HasDecisions() bool`.
+  - Both `Complete` and `Decide` take an optional `BeforeSend func(ctx context.Context) error` (field on the request or a `ai.WithBeforeSend(ctx, fn)` context value) called immediately before **every** HTTP request, the schema-fallback retry included; its error aborts the call.
 
-- [ ] **Step 1: Failing tests** with `httptest.Server`: DSN table (openrouter URLs, cloud URLs from issuer, missing models error, `twillingate://` without oauth console error, loopback http), `TestCompleteSendsSchemaAndRetriesOnlyOnSchemaError` (a 400 mentioning `response_format` → retried without schema; a different 400 → error, schema stays on), `TestDecideDropsRefusalsAndWrongTypes`, `TestNoRedirects` (302 → error), `TestBearerFromTokenSource`, `TestHTTPErrorClassifies401And429`.
+- [ ] **Step 1: Failing tests** with `httptest.Server`: DSN table (openrouter URLs, cloud URLs from issuer, missing models error, `twillingate://` without oauth console error, loopback http), `TestCompleteSendsSchemaAndRetriesOnlyOnSchemaError` (a 400 mentioning `response_format` → retried without schema; a different 400 → error, schema stays on), `TestDecideDropsRefusalsAndWrongTypes`, `TestNoRedirects` (302 → error), `TestBearerFromTokenSource`, `TestHTTPErrorClassifies401And429`, `TestBeforeSendRunsBeforeRetry` (hook fails on the 2nd call → exactly one upstream request).
 - [ ] **Step 2: Run** `go test ./internal/ai ./internal/config -count=1` — FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test ./internal/ai ./internal/config ./internal/archtest -count=1` — PASS.
@@ -195,9 +196,9 @@ Work in a new branch of `/home/dmitry/dev/twillingate/twillingate-cloud` from `o
 
 **Interfaces:**
 - Produces: AI access token claims `aud: ["<PUBLIC_URL>/ai"]`, `instance: "<name>"`, `scope: "ai"`, `grant: "<grant uuid>"`, plus the usual; `POST /oauth/revoke` (form: `token`, `client_id`) → 200 always, revokes the grant also for a token rotated away within the grace.
-- Rules (spec §7.1): `scope` other than `ai` → `invalid_scope`; `scope=ai` only from a client whose sole redirect URI equals `<instance origin>/app/ai/callback`; consent always shown for `ai`; scope carried consent → code → grant → refresh.
+- Rules (spec §7.1, incl. round-3 additions: `ai` grants exempt from auto-replacement at exchange; refresh for a non-running instance answers `temporarily_unavailable`): `scope` other than `ai` → `invalid_scope`; `scope=ai` only from a client whose sole redirect URI equals `<instance origin>/app/ai/callback`; consent always shown for `ai`; scope carried consent → code → grant → refresh.
 
-- [ ] **Step 1: Failing tests** — `TestAIScopeRequiresInstanceAICallback`, `TestAIScopeAlwaysShowsConsent`, `TestAITokenClaims`, `TestRefreshKeepsAIScope`, `TestUnknownScopeRejected`, `TestRevokeByCurrentAndJustRotatedToken`, `TestPlainTokensUnchanged`.
+- [ ] **Step 1: Failing tests** — `TestAIScopeRequiresInstanceAICallback`, `TestAIScopeAlwaysShowsConsent`, `TestAITokenClaims`, `TestRefreshKeepsAIScope`, `TestUnknownScopeRejected`, `TestRevokeByCurrentAndJustRotatedToken`, `TestPlainTokensUnchanged`, `TestAIGrantNotReplacedAtExchange`, `TestAIRefreshWhileArchivedIsTemporarilyUnavailable` (same refresh token works after reactivation).
 - [ ] **Step 2: Run** `go test ./internal/issuer -count=1` — FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `make check` — PASS.
@@ -214,7 +215,7 @@ Work in a new branch of `/home/dmitry/dev/twillingate/twillingate-cloud` from `o
 - Consumes: Task 8 claims.
 - Produces: `aiproxy.New(Options{Upstream ChatURL/DecisionsURL, Key, AllowedModels, Limits..., Keys KeySet, Grants GrantCheck, Usage UsageStore, Issuer string}) *Proxy`, `(*Proxy).Chat`, `(*Proxy).Decisions` (`http.HandlerFunc`). `KeySet{ PublicKeys() map[string]*ecdsa.PublicKey }`; `GrantCheck{ CheckAIGrant(ctx, grantID, accountID uuid.UUID, instanceName string) (instanceID uuid.UUID, err error) }` returning `errs.ErrNotFound` for a credential failure and other errors for outages.
 
-- [ ] **Step 1: Failing tests** — allowlist (extra field 400, `stream` 400, model not allowed 400, `max_tokens` missing/too big 400, >10 questions 400, body >64 KiB 413); auth (wrong aud 401, no scope 401, revoked grant 401, grant DB error 503, non-member 401); upstream 401 → 502; usage (pending row before forward, settled with exact cost incl. BYOK sum, 2xx without usage keeps reservation, upstream 4xx cost 0); admission (5th concurrent 429 `rate_limited`, charge+reserve over limit 429 `insufficient_quota`, cold account loads from DB before deciding); logs contain no body (capture slog).
+- [ ] **Step 1: Failing tests** — allowlist (extra field 400, `stream` 400, model not allowed 400, `max_tokens` missing/too big 400, >10 questions 400, body >64 KiB 413); auth (wrong aud 401, no scope 401, revoked grant 401, grant DB error 503, non-member 401); upstream 401 → 502; usage (pending row before forward, settled with exact cost incl. BYOK sum, 2xx without usage keeps reservation, upstream 4xx cost 0); auth also refuses an inactive account, a stale credentials generation and an expired grant (401), a non-running instance 503 `instance_unavailable`; decisions with media keys 400; admission in one advisory-locked transaction (5th concurrent 429 `rate_limited`, charge+reserve over limit 429 `insufficient_quota`, cold account loads from DB before deciding); logs contain no body (capture slog).
 - [ ] **Step 2: Run** `go test ./internal/aiproxy -count=1` — FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `make check` — PASS.
@@ -244,7 +245,7 @@ Push the cloud branch and open a draft PR there.
 - Consumes: Task 5 `TokenSource`, Task 7 checker, Task 8 issuer behaviour (fake it in tests with the same claims).
 - Produces: `ai.CloudSource` implementing `TokenSource` with `Start(ctx, sub, returnTo) (authorizeURL string, err)`, `Finish(ctx, sub, code, state, iss string) error`, `Disconnect(ctx) error`, `Status(ctx) (Connected bool, Account, LastError string)`, `RefreshDaily(ctx)`; errors map to `manage.ErrInvalid` (bad attempt), `manage.ErrConflict` (generation moved).
 
-- [ ] **Step 1: Failing tests** — `TestFinishRejectsOtherCallerSub`, `TestFinishRejectsExpiredOrUsedAttempt`, `TestFinishAfterDisconnectIsConflictAndRevokes`, `TestFinishChecksAudScopeInstanceSub`, `TestRefreshRotationPersistsBeforeUse`, `TestStaleRefreshCannotOverwriteNewGeneration`, `TestInvalidGrantBreaksOnceAndNotifiesOnce`, `TestProxy503DoesNotBreak`, `TestConnectionIgnoredWhenIssuerChanged`, `TestNoRedirectsFollowed`.
+- [ ] **Step 1: Failing tests** — `TestFinishRejectsOtherCallerSub`, `TestFinishRejectsExpiredOrUsedAttempt`, `TestFinishAfterDisconnectIsConflictAndRevokes`, `TestFinishChecksAudScopeInstanceSub`, `TestRefreshRotationPersistsBeforeUse`, `TestStaleRefreshCannotOverwriteNewGeneration`, `TestInvalidGrantBreaksOnceAndNotifiesOnce`, `TestProxy503DoesNotBreak`, `TestTemporarilyUnavailableDoesNotBreak`, `TestSuccessfulInstallRevokesPredecessor`, `TestTwoFinishesWinnerCanRefresh`, `TestConnectionIgnoredWhenIssuerChanged`, `TestNoRedirectsFollowed`.
 - [ ] **Step 2: Run** `go test ./internal/ai ./internal/api -run 'Finish|Refresh|Grant|Connection|Proxy503|Redirect' -count=1` — FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `make check`; web `npx tsc --noEmit && npx vitest run` for the changed files — PASS.
