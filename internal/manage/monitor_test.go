@@ -486,10 +486,7 @@ func TestSetMonitorConcurrentEditsOfDifferentFieldsBothLand(t *testing.T) {
 			t.Fatal(err)
 		}
 		errs := make(chan error, 2)
-		go func() {
-			_, err := ops.SetMonitor(ctx, "a", p.ID, monA, MonitorSpec{Expect: ExpectSpec{Contains: strp("c")}})
-			errs <- err
-		}()
+		go func() { _, err := ops.SetMonitor(ctx, "a", p.ID, monA, MonitorSpec{Expect: ExpectSpec{Contains: strp("c")}}); errs <- err }()
 		go func() {
 			_, err := ops.SetMonitor(ctx, "b", p.ID, monA, MonitorSpec{Enabled: boolp(false)})
 			errs <- err
