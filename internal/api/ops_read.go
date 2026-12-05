@@ -69,6 +69,10 @@ type host struct {
 	// alerts are the operations on metric alerts; nil in a process built
 	// without them, where every alert tool refuses.
 	alerts *alerts.Ops
+	// aiStatus answers ai_status; nil reports AI as not configured.
+	aiStatus func(context.Context) (AIStatus, error)
+	// aiHandoff takes the cloud's AI handoff; nil answers 204.
+	aiHandoff AIHandoffer
 }
 
 var dayRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
@@ -134,6 +138,7 @@ type projectOut struct {
 	Archived       bool     `json:"archived,omitempty"`
 	ArchivedAt     string   `json:"archived_at,omitempty"`
 	AllowedOrigins []string `json:"allowed_origins"`
+	SpamFilter     bool     `json:"spam_filter" jsonschema:"new form submissions are checked for spam; on unless the project turned it off"`
 }
 
 type listProjectsOut struct {
@@ -148,7 +153,7 @@ func (h *host) listProjects(ctx context.Context, _ struct{}) (listProjectsOut, e
 	for _, p := range h.reg.Snapshot(ctx).Projects() {
 		out.Projects = append(out.Projects, projectOut{
 			ProjectID: p.ID, Name: p.Name, Archived: p.Archived, ArchivedAt: p.ArchivedAt,
-			AllowedOrigins: p.AllowedOrigins,
+			AllowedOrigins: p.AllowedOrigins, SpamFilter: p.SpamFilter,
 		})
 	}
 	return out, nil
@@ -505,6 +510,7 @@ func (h *host) register(r *registrar) {
 		h.integrationGuide)
 
 	h.registerForms(r)
+	h.registerAI(r)
 	h.registerNotifications(r)
 	h.registerAlerts(r)
 	h.registerReporting(r)

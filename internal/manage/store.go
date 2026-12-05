@@ -48,6 +48,7 @@ type Store interface {
 	SetFormArchived(ctx context.Context, projectID int64, name string, archived bool, draftUntil time.Time, a store.AuditEntry) error
 	MoveForm(ctx context.Context, projectID int64, name, after string, a store.AuditEntry) error
 	SetSubmissionsArchived(ctx context.Context, projectID int64, ids []string, archived bool, a store.AuditEntry) (int, error)
+	SetSubmissionsSpam(ctx context.Context, projectID int64, ids []string, spam bool, a store.AuditEntry) (int, error)
 	FindSubmissions(ctx context.Context, projectID int64, search string, limit int, after string) ([]store.Submission, string, error)
 	SubmissionIDsMatching(ctx context.Context, projectID int64, search string) ([]string, error)
 	GetSubmission(ctx context.Context, projectID int64, form, id string) (store.Submission, error)

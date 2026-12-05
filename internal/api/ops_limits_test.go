@@ -27,6 +27,7 @@ func TestLimitsReportsTheLimitsInForce(t *testing.T) {
 	h, cs := newTestHost(t)
 	cfg := &config.Config{IngestLateDays: 2, Forms: config.FormsConfig{DraftDays: 3}}
 	cfg.Retention.Days = 730
+	cfg.Retention.SpamDays = 14
 	h.limits = limitsFrom(cfg)
 	out, err := h.listLimits(context.Background(), struct{}{})
 	if err != nil {
@@ -39,6 +40,7 @@ func TestLimitsReportsTheLimitsInForce(t *testing.T) {
 	settings := []want{
 		{groupRetention, "RETENTION_DAYS", 730, config.DefaultRetentionDays},
 		{groupRetention, "RETENTION_ARCHIVED_DAYS", 0, config.DefaultArchivedDays},
+		{groupRetention, "RETENTION_SPAM_DAYS", 14, config.DefaultSpamDays},
 		{groupRetention, "RETENTION_FORMS_DRAFT_DAYS", 3, config.DefaultFormDraftDays},
 		{groupIngest, "INGEST_LATE_DAYS", 2, config.DefaultIngestLateDays},
 	}

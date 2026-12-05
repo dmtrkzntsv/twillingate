@@ -56,8 +56,8 @@ Projects live in a registry table, managed through the CLI or, over the API
 | Operation | CLI | MCP tool | Tool arguments |
 | --- | --- | --- | --- |
 | Create a project | `twillingate project create` | `create_project` | `{name, allowed_origins}`; `name` required; `skip_key: true` issues no first key; returns the new `project_id` |
-| Change one | `twillingate project update` | `update_project` | `{project_id, …}`; merges, so an omitted field keeps its value and `allowed_origins: []` clears the list |
-| List them | `twillingate project list` | `list_projects` | none; in the order you set, a new project last |
+| Change one | `twillingate project update` | `update_project` | `{project_id, …}`; merges, so an omitted field keeps its value and `allowed_origins: []` clears the list; `spam_filter` (`true` or `false`) turns the spam check of the project's new form submissions on or off (CLI: `-spam-filter` or `-spam-filter=false`; omitted keeps it) |
+| List them | `twillingate project list` | `list_projects` | none; in the order you set, a new project last; each with `spam_filter` (`true` unless the project turned the spam check off) |
 | Reorder them | `twillingate project move` | `move_project` | `{project_id, after}`; `after` is the project to follow, archived ones included, `0` puts it first. The console does the same by dragging a card on the Projects page or a project in the sidebar |
 | Archive / restore | `twillingate project archive` / `restore` | `archive_project` / `restore_project` | `{project_id}` |
 | Issue an ingest key | `twillingate key issue` | `issue_ingest_key` | `{project_id, label}`; returns the key **and** a paste-ready snippet |
@@ -1003,17 +1003,19 @@ tools below do.
 
 | Operation | CLI | MCP tool | Tool arguments |
 | --- | --- | --- | --- |
-| List forms | `twillingate form list` | `list_forms` | `{project_id, archived}`; in the project's order (`move_form`; a new form comes last); each with `status` (`draft` or `approved`), `purpose`, `return_url`, `fields`, `expected_fields`, `draft_until`, `approved_at`, `closes_at`, `submissions` (count of active ones), `last_submitted_at`, `new_submissions` (active, received after `seen_at`), `archived_submissions` (count), `seen_at` (how far the console has read the form; reading over MCP never moves it), `notify_submissions` (whether each submission raises a `form_submission` notification), `archived`. `archived: true` lists the archived forms instead. Beside `forms`, `action_base` is `INGEST_URL` + `/ingest/forms` (empty without `INGEST_URL`), so a plain form's action is `<action_base>/{name}?key=…` |
+| List forms | `twillingate form list` | `list_forms` | `{project_id, archived}`; in the project's order (`move_form`; a new form comes last); each with `status` (`draft` or `approved`), `purpose`, `return_url`, `fields`, `expected_fields`, `draft_until`, `approved_at`, `closes_at`, `submissions` (count of active ones), `last_submitted_at`, `new_submissions` (active, received after `seen_at`), `archived_submissions` (count), `spam_submissions` (count in the spam view), `seen_at` (how far the console has read the form; reading over MCP never moves it), `notify_submissions` (whether each submission raises a `form_submission` notification), `archived`. `archived: true` lists the archived forms instead. Beside `forms`, `action_base` is `INGEST_URL` + `/ingest/forms` (empty without `INGEST_URL`), so a plain form's action is `<action_base>/{name}?key=…` |
 | Create one up front | — | `create_form` | `{project_id, name, purpose, expected_fields, return_url}`; `name` as the ingest path takes it (`^[a-z0-9_-]{1,64}$`); one or more `expected_fields`, deduplicated; `return_url` optional, as `update_form`'s; created approved (`approved_at` now, no `draft_until`, `fields` = `expected_fields`, `notify_submissions` on), last in the order; a name the project already has, archived forms included, is a `conflict`; returns the form as `list_forms` shows it |
 | Approve a draft | `twillingate form approve` | `approve_form` | `{project_id, name, expected_fields}`; one or more fields; an approved form is a `conflict` |
 | Change one | `twillingate form update` | `update_form` | `{project_id, name, purpose, return_url, closes_at, expected_fields, add_fields, notify_submissions}`; merges; `closes_at: null` reopens; `expected_fields` only on an approved form, never empty; `add_fields` join `fields`, and an approved form keeps them, after `expected_fields`; `notify_submissions` `true` or `false` (approving a draft turns it on, whatever the draft's value) |
 | Archive / restore | `twillingate form archive` / `restore` | `archive_form` / `restore_form` | `{project_id, name}`; archiving refuses submissions and hides the form and its submissions from every list, table and export (a search still finds them); a restored draft gets another `RETENTION_FORMS_DRAFT_DAYS`; a restored form goes back to its place in the order |
 | Reorder | — | `move_form` | `{project_id, name, after}`; puts a live form right after the live form `after` (`""` first); an unknown form is `not_found`, an archived one (either) `invalid`; an archived form keeps its place, and a restore brings it back there |
-| Read a form's table | `twillingate form export` (CSV) | `list_submissions` | `{project_id, name, archived, filters, sort, distinct, offset, limit}`; `archived: true` reads the archived submissions instead; returns `columns`, `rows`, `ids`, `matched`, `total`, `offset`, `limit` |
-| Read one submission | — | `get_submission` | `{project_id, name, id}`; archived or not; every stored field (ones no longer expected too), `received_at`, `archived_at` (absent while active), `attribution` (`referrer`, `utm_source`, `utm_medium`, `utm_campaign`, each left out when empty; the last non-direct visit within `ATTRIBUTION_DAYS`, or what the submission sent; `{}` until the job has run, about a minute after arrival, and when the visit was direct) |
-| Find a person | — | `find_submissions` | `{project_id, search, limit, cursor}`; `search` at least 2 characters; returns `submissions` (each as `get_submission` answers it, with its `form` and `archived`, true when it or its form is archived) and `next_cursor` |
-| Archive submissions | `twillingate form erase` | `archive_submissions` | `{project_id}` with exactly one of `ids`, `form` with `filters`, or `search`; returns `archived` |
-| Restore submissions | — | `restore_submissions` | `{project_id}` with exactly one of `ids`, `form` with `filters` (on the archived table), or `search`; returns `restored` |
+| Read a form's table | `twillingate form export` (CSV) | `list_submissions` | `{project_id, name, view, archived, filters, sort, distinct, offset, limit}`; `view` is `inbox` (the default), `archived` or `spam`, and `archived: true` is an alias of `view: "archived"` (the two disagreeing is a 400); returns `columns`, `rows`, `ids`, `spam` (a map by submission id of `{at, by, score, check}`, for the rows that have a spam state; absent with `distinct`), `matched`, `total`, `offset`, `limit` |
+| Read one submission | — | `get_submission` | `{project_id, name, id}`; archived or not; every stored field (ones no longer expected too), `received_at`, `archived_at` (absent while active), `spam` (`{at, by, score, check}`; absent when the submission has no spam state), `attribution` (`referrer`, `utm_source`, `utm_medium`, `utm_campaign`, each left out when empty; the last non-direct visit within `ATTRIBUTION_DAYS`, or what the submission sent; `{}` until the job has run, about a minute after arrival, and when the visit was direct) |
+| Find a person | — | `find_submissions` | `{project_id, search, limit, cursor}`; `search` at least 2 characters; returns `submissions` (each as `get_submission` answers it, `spam` included, with its `form` and `archived`, true when it or its form is archived) and `next_cursor` |
+| Archive submissions | `twillingate form erase` | `archive_submissions` | `{project_id}` with exactly one of `ids`, `form` with `filters` (and `view`, the table they apply to: `inbox` by default), or `search`; returns `archived` |
+| Restore submissions | — | `restore_submissions` | `{project_id}` with exactly one of `ids`, `form` with `filters` (and `view`: `archived` by default), or `search`; returns `restored` |
+| Mark as spam | — | `mark_spam` | `{project_id}` with exactly one of `ids`, `form` with `filters` (and `view`: `inbox` by default), or `search` (every form and view); returns `marked` |
+| Mark as not spam | — | `mark_not_spam` | `{project_id}` with exactly one of `ids`, `form` with `filters` (and `view`: `spam` by default), or `search`; returns `unmarked` |
 
 The CLI works on the database directly, with every flag naming a project by
 `-project-id <id>` and a form by `-name`. `form list -project-id N [-archived]`
@@ -1044,7 +1046,7 @@ are no `ids`), `offset` and `limit`. Without a `sort` it is newest first. It
 lists every submission whatever the date; filter `Received` to narrow it.
 The CSV export (`GET /api/projects/{project_id}/forms/{name}/submissions.csv`
 over REST, `twillingate form export` from the CLI) writes every matching row,
-newest first unless sorted; over REST it takes the same `archived`, `filters`
+newest first unless sorted; over REST it takes the same `view` (or `archived`), `filters`
 and `sort`, the CLI exports every row (`-archived` for the archived ones). The header is the columns. A cell (header included)
 that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed
 with `'`, so a spreadsheet shows what a visitor typed as text instead of
@@ -1076,6 +1078,69 @@ submissions actually archived or restored (one that changes nothing is
 recorded too, with 0), never the search text, the filter values or the
 submissions' contents: those are usually the erased person's email. The
 purge records one `submission.purge` row per project with the count.
+
+**Views and spam.** A submission is in exactly one view, and the latest action
+wins: the `inbox` (not spam, not archived), the `archived` ones, or the `spam`.
+`list_submissions` and the CSV export read one with `view`; `archived: true`
+means `view: "archived"`, and giving both with different values is a 400.
+`mark_spam` moves submissions to the spam view from the inbox or the archive
+(an archived row keeps its archived time), and `mark_not_spam` brings them back
+to the inbox, releasing the notification and the `$form_submit` event a held
+submission still owed. They choose submissions as `archive_submissions` does:
+exactly one of `ids`, `form` with `filters`, or `search`. `view` names the table
+`form` with `filters` applies to (`inbox` for `archive_submissions` and
+`mark_spam`, `archived` for `restore_submissions`, `spam` for `mark_not_spam`);
+`ids` ignore it and `search` matches every view. Spam is purged
+`RETENTION_SPAM_DAYS` (default 30; 0 keeps it forever) after it was marked,
+archived or not (an archived one at the earlier of its two deadlines), with the
+`$form_submit` event it held; one whose event was already queued for the event
+files waits until it is written. The audit log records `submission.spam` or
+`submission.not_spam` with the selector's kind and the count, as for archiving.
+The `spam` map and object are `{at, by, score, check}`: `at` is when it was
+marked (RFC 3339; absent while it is not spam), `by` is `ai` or `user` (who made
+the latest call), `score` is the AI's probability (0 to 1) when it answered, and
+`check` is `pending` (waiting for the AI), `done` or `failed`; a row with no
+state at all has none. A project's `spam_filter` (`update_project`; on by
+default) turns the check of its new submissions off.
+
+**The spam check.** With AI configured on the instance and the check turned
+on for it (`AI_DSN` and `SPAM_FILTER=on`, see [deployment.md](deployment.md);
+`ai_status` says both) and the project's `spam_filter` on, a new submission
+is held: its `check` is
+`pending`, it shows in the inbox, and it notifies nothing and its
+`$form_submit` event waits. The check runs in the background, a few seconds
+after the submission arrives. Spam moves it to the spam view (`by` `ai`, with
+its `score`) silently; anything else (not spam, or no usable answer from the
+model) settles it as `done` and delivers what it held: the submission
+notification, and `form_draft_created` for a draft it created, both stamped at
+release. A submission still unjudged 2 minutes after it arrived is released
+as genuine with `check` `failed`, so a slow, failing or removed model never
+loses one. The project's `spam_filter` is read again right before anything is
+sent: turned off meanwhile, nothing is sent and the submission is released
+with no `check` at all. A person's call made while a check is pending is
+final, and a verdict that arrives after the 2 minutes is dropped. A spent
+quota, a rate limit or a server error at the model pauses the checks for 30
+seconds; `ai_status` shows the error.
+
+**AI through twillingate cloud.** With `AI_DSN=twillingate://…` and
+`SPAM_FILTER=on`, the instance gets its AI grant from its owner's console
+sign-in: the cloud adds a one-time handoff code to the sign-in's token
+response, and the console posts it to `POST /api/ai/handoff` by itself, in
+the background. There is nothing to click and no Connect or Disconnect: the
+grant applies to every project on the instance, its use is attributed to the
+owner's account, and `ai_status` shows it (`connected`, the cloud `account`,
+and `last_error`). Until the owner's first sign-in after it is set up,
+nothing is held or checked. When the cloud refuses the grant for good
+(revoked from the cloud's Connected apps, expired, replayed, or the account
+no longer the instance's owner), the connection is marked broken, one
+`ai_disconnected` notification is raised, and submissions are not checked
+until the owner's next sign-in to the console hands a new grant over. To
+stop the checks, set `SPAM_FILTER=off` or turn the projects' `spam_filter`
+off. A cloud that is down, or an instance that is paused there, only pauses
+the checks, and `ai_status` says `paused` (still `connected`): the
+submission whose check failed is released as genuine at its 2 minutes
+(`check` `failed`), new ones go straight to the inbox unchecked, and checking
+resumes on its own once the cloud answers again.
 
 An archived form's submissions are left out of every list, table and
 export (so of an archive or restore by filters too) until it is restored, and
@@ -1165,6 +1230,7 @@ its own way. The examples are titles.
 | `alert_still_breached` | a reminder while it stays breached: `Signup conversion: still 2.1%`; a metric alert reminds once for each later day its window ends on, a silence alert every `NOTIFY_REMIND_HOURS` |
 | `alert_recovered` | an evaluation no longer breaches: `Signup conversion: back to 3.4%`, with how long it was breached (`fields.since`, `fields.until`) |
 | `alert_broken` | the alert cannot be evaluated (for instance an event it names was renamed): `Signup conversion is broken`, once; `fields.reason` says why. An evaluation that is ok or has no data clears the break silently. A breach under it is kept, so a later breach does not announce again, and an ok then recovers it as usual (`alert_recovered`) |
+| `ai_disconnected` | twillingate cloud refused the instance's AI connection for good (the grant was revoked, expired or replayed, the account it is attributed to is no longer the owner, or the client or instance is gone at the cloud): `AI disconnected from twillingate cloud`, once per break; `fields.reason` says why, and the body opens with it when there is one, then says "Spam checks are paused until the instance owner signs in to the console again." It has no project; the console's inbox shows it with an **Open spam filter settings** link. Form submissions are not checked for spam until the owner's next console sign-in hands a new grant over |
 
 ### Delivery
 
@@ -1924,7 +1990,7 @@ form submissions](#collect-form-submissions).
 
 ## Answer questions with the data
 
-A connected session gets eighty-two tools: the thirty-four below, the twelve
+A connected session gets eighty-five tools: the thirty-five below, the fourteen
 in [Collect form submissions](#collect-form-submissions), the three in
 [Notifications](#notifications), the eight in [Alerts](#alerts), and twenty-five
 that build the dashboards served at `/app/`, which are documented in
@@ -1941,8 +2007,9 @@ history starts where the files' does. `query`, the count of events in
 
 | Tool | Extra parameters | Returns |
 | --- | --- | --- |
-| `list_projects` | none | Every project with its `project_id`, name, `archived` and `archived_at` (RFC 3339, only when archived), and `allowed_origins`, in the order `move_project` sets. Call this first — every other tool needs a `project_id` |
-| `limits` | none (no `project_id`) | The limits in force, each with a `group`, `name`, `value`, `unit` (`days`, `bytes`, `characters`, `seconds`; absent for a count) and `description`, in three groups: `retention` (`RETENTION_DAYS`, `RETENTION_ARCHIVED_DAYS`, `RETENTION_FORMS_DRAFT_DAYS`), `ingest`: `INGEST_LATE_DAYS`, then the wire format's fixed [limits](#limits) and [form limits](#form-submissions), and `alerts`: the live [alerts](#alerts) a project may have (100). A setting carries its `setting` and `default`; a fixed limit neither. `zero` says what 0 means where it is not the number (`kept forever`). Nothing in ingest is capped; `alerts` holds the live alerts a project may have. The output also carries `events_30d`, `{count, from, to}`: the events in the event files from `from` through `to` (the 30 days ending today, UTC), of every project and every family but the availability checks, rules applied (what the server's disk and its dashboards' scans of a month follow), counted at most every 5 minutes: a call past the 5 minutes answers the previous count and starts the next, one past 10 waits for it, so the count is never more than 10 minutes old. Absent when the last count failed, `CONSOLE_QUERY_TIMEOUT` included (a failure is logged once and kept for the same 5 minutes), and on a server that cannot read the files. And `ingest_disabled`, `true` when `INGEST_DISABLED` is set and every ingest route refuses with `429` |
+| `list_projects` | none | Every project with its `project_id`, name, `archived` and `archived_at` (RFC 3339, only when archived), `allowed_origins` and `spam_filter`, in the order `move_project` sets. Call this first — every other tool needs a `project_id` |
+| `limits` | none (no `project_id`) | The limits in force, each with a `group`, `name`, `value`, `unit` (`days`, `bytes`, `characters`, `seconds`; absent for a count) and `description`, in three groups: `retention` (`RETENTION_DAYS`, `RETENTION_ARCHIVED_DAYS`, `RETENTION_SPAM_DAYS`, `RETENTION_FORMS_DRAFT_DAYS`), `ingest`: `INGEST_LATE_DAYS`, then the wire format's fixed [limits](#limits) and [form limits](#form-submissions), and `alerts`: the live [alerts](#alerts) a project may have (100). A setting carries its `setting` and `default`; a fixed limit neither. `zero` says what 0 means where it is not the number (`kept forever`). Nothing in ingest is capped; `alerts` holds the live alerts a project may have. The output also carries `events_30d`, `{count, from, to}`: the events in the event files from `from` through `to` (the 30 days ending today, UTC), of every project and every family but the availability checks, rules applied (what the server's disk and its dashboards' scans of a month follow), counted at most every 5 minutes: a call past the 5 minutes answers the previous count and starts the next, one past 10 waits for it, so the count is never more than 10 minutes old. Absent when the last count failed, `CONSOLE_QUERY_TIMEOUT` included (a failure is logged once and kept for the same 5 minutes), and on a server that cannot read the files. And `ingest_disabled`, `true` when `INGEST_DISABLED` is set and every ingest route refuses with `429` |
+| `ai_status` | none (no `project_id`) | The AI the form [spam check](#collect-form-submissions) uses, for the whole instance: `configured` (`AI_DSN` is set), `spam_filter` (`SPAM_FILTER=on`: the instance checks submissions at all; `false`, nothing is held or sent whatever the projects' `spam_filter` says), `mode` (`openrouter`: OpenRouter with the instance's own key; `cloud`: through twillingate cloud; `null` when not configured), `connected` (AI can be used: always `true` for `openrouter`; for `cloud`, a grant handed over by the owner's console sign-in and not broken), `paused` (`connected` to the cloud, but it is unreachable for now with no access token still good, so new submissions go straight to the inbox unchecked until it answers again; always `false` for `openrouter` and on a console-only server, which runs no checks), `account` (the connected cloud account; empty otherwise), `models` (`{chat, decision}`, empty for a kind turned off) and `last_error` (the latest failed check's HTTP status and error type, or why the endpoint could not be reached; empty once a check succeeds again, and always on a console-only server, which runs no checks). Set in the server's environment; a project opts out with `update_project` `spam_filter` |
 | `list_attributes` | `from`, `to` (optional: the last 30 days; at most 400 days) | The project's attributes from the event files, rules applied, busiest first: each key's `events` (the product events and measures of the range that carried it) and `values` (its distinct values over the range), `received`, `blocked` and `aliases` (the keys renamed or merged into it; absent when none) — for the 500 busiest keys plus every key a rule names (`received` false when none carried it: a blocked key always, its values hidden from every read); a key renamed away reads as its target and is listed only in its target's `aliases`. Also `keys_total`, the distinct keys received. A key's `values` past 1,024 are estimated (about ±2%). A range with more keys than the engine counts in one pass is refused: narrow it |
 | `usage` | `project_id` (optional: every project), `from`, `to` (optional: the last 30 days) | Per project, from the event files: `views`, product `events` and measure `samples` per day and in total, and apart from those the availability `checks` (every row of the `checks` table, see [Monitoring](#monitoring)), `last_received_at` (when the newest event arrived, availability checks aside, whatever the range; `null` for an archived project unless `project_id` names it), `first_day` (the oldest day the files hold; a month's file counts from its first day), and `size` (`{total_bytes, measured_at}`: the project's event file bytes as the daily pass of the process that keeps the files last measured them, at 03:00 UTC and at start; `null` until the first measurement), with each day's measured `total_bytes` in the series (`null` on days not measured); plus the database's size on disk now and per day (`database_series`), and what the server keeps on disk, the database file and every project's event files (Parquet, logs and derived tables, as the daily pass last measured them), now (`disk_bytes`) and per day (`disk_series`, `null` on days the database was not measured) |
 | `views_overview` | `kind` (optional) | Per day: visitors (distinct per day: an actor seen under two kinds on one day counts once), views, and the `sessions` table's sessions, bounces, `duration_sec`, `bounce_rate` and `avg_session_sec` (a day with views but no session reads `0` for each), over every kind unless `kind` filters one. Today included. At most 1,000 days, the earliest |
@@ -2041,6 +2108,8 @@ curl -H "Authorization: Bearer $TOKEN" \
 | `GET` | `/api/projects` | `list_projects` | — |
 | `GET` | `/api/project-activity` | `project_activity`, REST only: no MCP tool | — → `{"projects":[{"project_id","last_event_day","new_submissions","forms","draft_forms"}]}` for every live project: the day of the newest event in the event files (availability checks aside), looked for from the month of the newest file back to the oldest, so null only when there is none. The days are read in the background at most every 5 minutes, every 30 seconds after a read that failed, and a request answers the last days at once (a project with files but no day yet is looked at again, in its newest month, every 30 seconds), the submissions to live forms the console has not read, its live forms, and how many of them are drafts waiting to be approved |
 | `GET` | `/api/limits` | `limits` | — |
+| `GET` | `/api/ai` | `ai_status` | — → `{"configured","spam_filter","mode","connected","paused","account","models":{"chat","decision"},"last_error"}` |
+| `POST` | `/api/ai/handoff` | `ai_handoff`, REST only: no MCP tool | body: `code` (the `ai_handoff` of the console sign-in's token response), `live_grant` (its `ai_grant`, the cloud's live AI grant for the instance; empty when none) → `{"connected":true,"account"}` once the grant is redeemed at the cloud, checked and installed; `204` with no body when there is nothing to do: `SPAM_FILTER` off, `AI_DSN` not `twillingate://`, or a usable connection already holding `live_grant`. The console posts it by itself after the owner signs in. `400` for a static or API token (it names no account), a code the cloud refused, or an access token that fails its checks or whose signing keys cannot be read (the code is spent by then; the owner's next sign-in tries again); `409` while another handoff is being redeemed (the same code can be posted again once it is done) or when the connection changed meanwhile; `504` when the cloud cannot be reached before it redeemed the code. A code already redeemed by the server answers as it did the first time |
 | `GET` | `/api/usage` | `usage` | query: `project_id`, `from`, `to` |
 | `GET` | `/api/projects/{project_id}/attributes` | `list_attributes` | query: `from`, `to` → `{"project_id","from","to","attributes":[{"key","events","values","received","blocked","aliases"}],"keys_total"}`; `aliases` is absent when empty |
 | `POST` | `/api/projects` | `create_project` | body: `name`, `allowed_origins`, `attributes`, `skip_key` → 201 |
@@ -2073,12 +2142,14 @@ curl -H "Authorization: Bearer $TOKEN" \
 | `POST` | `/api/projects/{project_id}/forms/{name}/restore` | `restore_form` | — |
 | `POST` | `/api/projects/{project_id}/forms/{name}/move` | `move_form` | body: `after` (a live form's name, `""` first) → `{"status":"moved"}` |
 | `POST` | `/api/projects/{project_id}/forms/{name}/seen` | `mark_form_seen`, REST only: no MCP tool | body: `until` (RFC 3339, the form's `last_submitted_at` as the page loaded it) → `{"status":"seen"}`; moves `seen_at` forward only |
-| `GET` | `/api/projects/{project_id}/forms/{name}/submissions` | `list_submissions` | query: `archived`, `filters`, `sort`, `distinct`, `offset`, `limit` |
+| `GET` | `/api/projects/{project_id}/forms/{name}/submissions` | `list_submissions` | query: `view`, `archived`, `filters`, `sort`, `distinct`, `offset`, `limit` |
 | `GET` | `/api/projects/{project_id}/forms/{name}/submissions/{id}` | `get_submission` | — |
-| `GET` | `/api/projects/{project_id}/forms/{name}/submissions.csv` | `export_submissions`, REST only: no MCP tool | query: `archived`, `filters`, `sort` (text/csv, every matching row) |
+| `GET` | `/api/projects/{project_id}/forms/{name}/submissions.csv` | `export_submissions`, REST only: no MCP tool | query: `view`, `archived`, `filters`, `sort` (text/csv, every matching row) |
 | `GET` | `/api/projects/{project_id}/submissions` | `find_submissions` | query: `search`, `limit`, `cursor` |
-| `POST` | `/api/projects/{project_id}/submissions/archive` | `archive_submissions` | body: one of `ids`, `form` with `filters`, `search` → `{"archived": n}` |
-| `POST` | `/api/projects/{project_id}/submissions/restore` | `restore_submissions` | body: one of `ids`, `form` with `filters` (archived table), `search` → `{"restored": n}` |
+| `POST` | `/api/projects/{project_id}/submissions/archive` | `archive_submissions` | body: one of `ids`, `form` with `filters` (and `view`), `search` → `{"archived": n}` |
+| `POST` | `/api/projects/{project_id}/submissions/restore` | `restore_submissions` | body: one of `ids`, `form` with `filters` (and `view`; archived table by default), `search` → `{"restored": n}` |
+| `POST` | `/api/projects/{project_id}/submissions/spam` | `mark_spam` | body: one of `ids`, `form` with `filters` (and `view`; inbox by default), `search` → `{"marked": n}` |
+| `POST` | `/api/projects/{project_id}/submissions/not-spam` | `mark_not_spam` | body: one of `ids`, `form` with `filters` (and `view`; spam by default), `search` → `{"unmarked": n}` |
 | `GET` | `/api/notifications` | `list_notifications` | query: `archived`, `project_id`, `limit`, `cursor` |
 | `POST` | `/api/notifications/archive` | `archive_notifications` | body: one of `ids`, `all: true` → `{"archived": n}` |
 | `POST` | `/api/notifications/restore` | `restore_notifications` | body: `ids` → `{"restored": n}` |

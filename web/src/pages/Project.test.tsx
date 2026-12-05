@@ -52,6 +52,8 @@ beforeEach(() => {
   })
   vi.spyOn(endpoints, 'eventNames').mockResolvedValue({ events: [{ family: 'product', name: 'checkout', events: 120 }] })
   vi.spyOn(endpoints, 'eventRules').mockResolvedValue({ rules: [{ family: 'product', name: 'a', action: 'rename', to: 'b' }] })
+  vi.spyOn(endpoints, 'aiStatus').mockResolvedValue({ configured: true, spam_filter: true, mode: 'openrouter', connected: true, paused: false, account: '',
+    models: { chat: '', decision: 'google/gemini-2.5-flash-lite' }, last_error: '' })
   vi.spyOn(endpoints, 'limits').mockResolvedValue({ limits: [], events_30d: { count: 10, from: '2026-09-11', to: '2026-10-10' } })
   vi.spyOn(endpoints, 'projectTabs').mockResolvedValue({ tabs })
   vi.spyOn(endpoints, 'projectActivity').mockResolvedValue({
@@ -96,6 +98,21 @@ function renderAt(path: string, client = testClient()) {
 }
 
 describe('Project', () => {
+  it('shows the instance-wide AI state in the Overview spam filter card', async () => {
+    renderAt('/projects/4/settings')
+    const card = await screen.findByRole('region', { name: 'Spam filter' })
+    expect(await within(card).findByText('google/gemini-2.5-flash-lite')).toBeInTheDocument()
+    expect(endpoints.aiStatus).toHaveBeenCalled()
+  })
+
+  it('says in the spam filter card when the AI state could not be read', async () => {
+    vi.spyOn(endpoints, 'aiStatus').mockRejectedValue(new ApiError(500, 'boom', 'internal'))
+    renderAt('/projects/4/settings')
+    const card = await screen.findByRole('region', { name: 'Spam filter' })
+    expect(await within(card).findByText(/Couldn't load the AI connection/)).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
   it('heads the page with a breadcrumb back to the projects', async () => {
     renderAt('/projects/4/settings')
     const nav = await screen.findByRole('navigation', { name: 'breadcrumb' })
@@ -648,7 +665,9 @@ describe('Project tabs', () => {
     await vi.waitFor(() => expect(location()).toBe('/projects/7/forms/contact?range=30d'))
     expect(await screen.findByRole('table')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /^Forms/ })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['contact', 'survey'])
+    // The form tabs, not the submissions' view selector (Inbox, Archived, Spam) below them.
+    const formTabs = screen.getAllByRole('tab').filter((t) => !t.closest('[aria-label="Submissions shown"]'))
+    expect(formTabs.map((t) => t.textContent)).toEqual(['contact', 'survey'])
     expect(screen.getByRole('tab', { name: 'contact' })).toHaveAttribute('aria-selected', 'true')
     await user.click(screen.getByRole('tab', { name: 'survey' }))
     expect(location()).toBe('/projects/7/forms/survey?range=30d')

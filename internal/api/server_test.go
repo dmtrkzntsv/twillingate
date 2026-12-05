@@ -18,7 +18,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-func newHandlerFixture(t *testing.T, over map[string]string) http.Handler {
+func newHandlerFixture(t *testing.T, over map[string]string, opts ...Option) http.Handler {
 	t.Helper()
 	path := seedDB(t) // from seed_test.go: migrated DB with project 1 (My blog)
 	base := map[string]string{
@@ -49,7 +49,7 @@ func newHandlerFixture(t *testing.T, over map[string]string) http.Handler {
 	if err := reg.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	h, closeDB, err := NewHandler(context.Background(), cfg, reg, manage.NewOps(reg, st), st, logger, nil, nil, nil)
+	h, closeDB, err := NewHandler(context.Background(), cfg, reg, manage.NewOps(reg, st), st, logger, nil, nil, nil, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

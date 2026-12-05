@@ -94,6 +94,8 @@ export interface DashboardsResponse {
   dashboards: DashboardInfo[]
   /** Days until an archived dashboard is purged; absent when retention is off (D17a). */
   purge_after_days?: number
+  /** RETENTION_SPAM_DAYS: days until a submission marked as spam is deleted; absent when 0 (kept until marked as not spam). */
+  spam_purge_after_days?: number
   /** How often a dashboard with auto-refresh on reloads: max(REPORTING_CACHE_MAX_AGE, REPORTING_REFRESH_MAX_AGE); absent when both are 0. */
   auto_refresh_seconds?: number
   /** CONSOLE_URL, where /mcp is; absent when it is not set. */
@@ -289,6 +291,8 @@ export interface Project {
   /** When it was archived (RFC 3339); absent while live. */
   archived_at?: string
   allowed_origins: string[]
+  /** Whether the project's new form submissions are checked for spam; on unless it turned the check off. */
+  spam_filter?: boolean
 }
 
 /** One origin's availability monitor; empty strings mean unknown. */
@@ -402,6 +406,24 @@ interface Events30d {
 }
 
 /**
+ * The instance-wide AI the form spam filter uses (`ai_status`): whether AI_DSN is set and how (`mode` null when not),
+ * whether it can be used, whether a connected cloud is unreachable for now (`paused`: new submissions go to the inbox
+ * unchecked; always false on a console-only server), the connected cloud account, the models (empty for a kind turned
+ * off) and the latest failed check's error.
+ */
+export interface AIStatus {
+  configured: boolean
+  /** SPAM_FILTER=on: the instance checks submissions at all. */
+  spam_filter: boolean
+  mode: 'openrouter' | 'cloud' | null
+  connected: boolean
+  paused: boolean
+  account: string
+  models: { chat: string; decision: string }
+  last_error: string
+}
+
+/**
  * The limits answer: the limits in force, the events of the last 30 days (absent when the server could not count
  * them), and whether INGEST_DISABLED refuses every ingest route (absent from a server older than the switch).
  */
@@ -446,6 +468,8 @@ interface UsageResponse {
 export interface CreateProjectBody {
   name: string
   allowed_origins?: string[]
+  /** update_project only: turns the spam check of the project's new form submissions on or off. */
+  spam_filter?: boolean
 }
 
 export interface CreatedProject {
@@ -667,6 +691,8 @@ export interface Form {
   new_submissions: number
   /** Archived submissions, purged RETENTION_ARCHIVED_DAYS after archiving unless restored. */
   archived_submissions: number
+  /** Submissions in the spam view, deleted RETENTION_SPAM_DAYS after being marked. */
+  spam_submissions: number
   /** The time up to which the console marked this form read; absent until it has. */
   seen_at?: string
   /** An approved, active form raises a form_submission notification for each submission; approval turns it on. */
@@ -718,15 +744,21 @@ export interface SubmissionsPage {
   columns: string[]
   rows: string[][]
   ids: string[]
+  /** Spam state by submission id, for the rows that have one. */
+  spam?: Record<string, SpamState>
   matched: number
   total: number
   offset: number
   limit: number
 }
 
-/** list_submissions' arguments, a remote table's as widget_data takes them; `archived` reads the archived submissions. */
+/** Which table list_submissions reads: the inbox is the default, so it is left out of a query. */
+export type SubmissionsView = 'inbox' | 'archived' | 'spam'
+
+/** list_submissions' arguments, a remote table's as widget_data takes them; `archived` reads the archived submissions, `view: 'spam'` the spam. */
 export interface SubmissionsQuery {
   archived?: boolean
+  view?: SubmissionsView
   filters?: string
   sort?: string
   distinct?: string
@@ -746,6 +778,20 @@ export interface Attribution {
 }
 
 /**
+ * A submission's spam state as the API answers it (`at` absent while it is
+ * not spam): who made the latest call, the AI's probability when it
+ * answered, and where its check stands.
+ */
+export interface SpamState {
+  /** When it was marked as spam (RFC 3339); absent while it is not spam. */
+  at?: string
+  by?: 'ai' | 'user'
+  /** 0 to 1; null without an AI answer. */
+  score: number | null
+  check: 'pending' | 'done' | 'failed' | null
+}
+
+/**
  * What a visitor typed, and where the visit it arrived in came from. The
  * page, the visitor and their environment are on its `$form_submit` event.
  */
@@ -756,6 +802,8 @@ export interface Submission {
   fields: Record<string, string>
   /** When it was archived; absent while active. */
   archived_at?: string
+  /** Absent when the submission has no spam state at all. */
+  spam?: SpamState
   attribution: Attribution
 }
 
@@ -769,7 +817,7 @@ export interface FoundSubmission extends Submission {
  * archive_submissions and restore_submissions take exactly one selector:
  * ids, a form's table filters (its archived table to restore), or a search.
  */
-export type SubmissionsSelector = { ids: string[] } | { form: string; filters: string } | { search: string }
+export type SubmissionsSelector = { ids: string[] } | { form: string; filters: string; view?: SubmissionsView } | { search: string }
 
 /** The closed list of notification types (docs/twillingate.md, Notification types). */
 export type NotificationType =
@@ -792,6 +840,7 @@ export type NotificationType =
   | 'alert_still_breached'
   | 'alert_recovered'
   | 'alert_broken'
+  | 'ai_disconnected'
 
 /** How the send to NOTIFY_URL went: `none` with no NOTIFY_URL configured. */
 export type Delivery = 'pending' | 'sent' | 'failed' | 'none' | 'skipped'
@@ -968,6 +1017,7 @@ export const endpoints = {
   enableKey: (id: number, label: string) =>
     api<{ status: string }>(`/api/projects/${id}/keys/${encodeURIComponent(label)}/enable`, json('POST', {})),
   limits: () => api<LimitsResponse>('/api/limits'),
+  aiStatus: () => api<AIStatus>('/api/ai'),
   usage: (q: RangeQuery & { project_id?: number }) => api<UsageResponse>(`/api/usage${toQuery(q)}`),
   eventRules: (id: number) => api<{ rules: EventRule[] }>(`/api/projects/${id}/event-rules`),
   eventNames: (id: number, q: RangeQuery) => api<{ events: EventName[] }>(`/api/projects/${id}/event-names${toQuery(q)}`),
@@ -1043,6 +1093,10 @@ export const endpoints = {
   /** Every active form's submissions with a field value containing `search`, for an erasure request. */
   findSubmissions: (projectId: number, q: { search: string; limit?: number; cursor?: string }) =>
     api<{ submissions: FoundSubmission[]; next_cursor?: string }>(`/api/projects/${projectId}/submissions${toQuery(q)}`),
+  markSpam: (projectId: number, body: SubmissionsSelector) =>
+    api<{ marked: number }>(`/api/projects/${projectId}/submissions/spam`, json('POST', body)),
+  markNotSpam: (projectId: number, body: SubmissionsSelector) =>
+    api<{ unmarked: number }>(`/api/projects/${projectId}/submissions/not-spam`, json('POST', body)),
   archiveSubmissions: (projectId: number, body: SubmissionsSelector) =>
     api<{ archived: number }>(`/api/projects/${projectId}/submissions/archive`, json('POST', body)),
   restoreSubmissions: (projectId: number, body: SubmissionsSelector) =>
@@ -1054,6 +1108,6 @@ export const endpoints = {
     api<{ archived: number }>('/api/notifications/archive', json('POST', body)),
   restoreNotifications: (ids: number[]) => api<{ restored: number }>('/api/notifications/restore', json('POST', { ids })),
   /** The submissions table as CSV, every row the filters match, read with the console's auth. */
-  exportSubmissions: (projectId: number, name: string, q: { archived?: boolean; filters?: string; sort?: string }) =>
+  exportSubmissions: (projectId: number, name: string, q: { archived?: boolean; view?: SubmissionsView; filters?: string; sort?: string }) =>
     apiBlob(`${formPath(projectId, name)}/submissions.csv${toQuery(q)}`),
 }

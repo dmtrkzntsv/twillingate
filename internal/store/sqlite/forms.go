@@ -81,9 +81,15 @@ func closedReason(f store.Form, now time.Time) string {
 // refusal returns the form beside ErrFormClosed. The event's id, ts and
 // project are the submission's, whatever n.Event carries, so a later delete
 // finds it by (family product, project_id, day, id). An inserted
-// submission that created its form adds a form_draft_created
-// notification; one to an approved, active form with notify on goes
-// through notifySubmission's burst folding.
+// submission announces a draft nobody was told of yet (the one it
+// created, or one whose earlier submissions were all held) with a
+// form_draft_created notification; one to an approved, active form with
+// notify on goes through notifySubmission's burst folding.
+//
+// A held submission (n.Hold) notifies nothing: its spam check is queued
+// (spam_check 'pending') and held_notice records what it owes, for
+// releaseHeld to deliver once the check clears it. A draft it creates
+// stays unannounced (draft_announced 0) until then.
 func (d *DB) WriteSubmission(ctx context.Context, n store.NewSubmission) (store.Form, bool, error) {
 	sub := n.Submission
 	var form store.Form
@@ -112,8 +118,10 @@ func (d *DB) WriteSubmission(ctx context.Context, n store.NewSubmission) (store.
 			if kerr != nil {
 				return kerr
 			}
-			created, ierr := tx.ExecContext(ctx, `INSERT INTO forms (project_id, name, created_at, draft_until, sort_key)
-				VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING`,
+			// Unannounced until a genuine submission (this one, unless
+			// held) announces it.
+			created, ierr := tx.ExecContext(ctx, `INSERT INTO forms (project_id, name, created_at, draft_until, sort_key, draft_announced)
+				VALUES (?,?,?,?,?,0) ON CONFLICT DO NOTHING`,
 				sub.ProjectID, sub.Form, fmtTime(sub.ReceivedAt), fmtTime(n.DraftUntil), key)
 			if ierr != nil {
 				return ierr
@@ -155,11 +163,24 @@ func (d *DB) WriteSubmission(ctx context.Context, n store.NewSubmission) (store.
 		if n.ConnectionID != "" {
 			connection = n.ConnectionID
 		}
+		notifies := form.Status == store.FormApproved && form.ArchivedAt == nil && form.Notify
+		var check any // NULL: not checked
+		held := 0
+		if n.Hold {
+			check = spamCheckPending
+			if notifies {
+				held |= heldSubmissionNotice
+			}
+			if newDraft == 1 {
+				held |= heldDraftCreated
+			}
+		}
 		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO submissions
-			(project_id, id, form, received_at, fields, attribution, pending_event, pending_write, pending_connection)
-			VALUES (?,?,?,?,?,?,?,?,?)`,
+			(project_id, id, form, received_at, fields, attribution, pending_event, pending_write, pending_connection,
+			 spam_check, held_notice)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
 			sub.ProjectID, sub.ID, sub.Form, received, string(blob), attribution, string(pending),
-			form.Status == store.FormApproved, connection)
+			form.Status == store.FormApproved, connection, check, held)
 		if err != nil {
 			return fmt.Errorf("submission %s: %w", sub.ID, err)
 		}
@@ -188,14 +209,13 @@ func (d *DB) WriteSubmission(ctx context.Context, n store.NewSubmission) (store.
 		last := sub.ReceivedAt.UTC().Truncate(time.Second)
 		form.LastSubmittedAt = &last
 
-		if newDraft == 1 {
-			if _, err := insertNotification(ctx, tx, store.NewNotification{Type: store.NotifyFormDraftCreated,
-				ProjectID: sub.ProjectID, Subject: sub.Form, Fields: map[string]string{"form": sub.Form},
-				At: sub.ReceivedAt}); err != nil {
-				return err
-			}
+		if n.Hold {
+			return nil
 		}
-		if form.Status == store.FormApproved && form.ArchivedAt == nil && form.Notify {
+		if err := announceDraft(ctx, tx, sub.ProjectID, sub.Form, sub.ReceivedAt); err != nil {
+			return err
+		}
+		if notifies {
 			return notifySubmission(ctx, tx, sub.ProjectID, sub.Form, sub.ReceivedAt)
 		}
 		return nil
@@ -212,15 +232,23 @@ func (d *DB) WriteSubmission(ctx context.Context, n store.NewSubmission) (store.
 	return form, inserted, nil
 }
 
+// pendingSubmissionsSQL is PendingSubmissions' query: its spam terms
+// match the submissions_pending partial index's WHERE (migration 053), so
+// the index serves it and spam rows holding their event are not walked.
+const pendingSubmissionsSQL = `SELECT project_id, id, received_at, pending_event, pending_write, pending_connection
+	FROM submissions WHERE pending_event IS NOT NULL AND spam_at IS NULL AND spam_check IS NOT 'pending'
+	  AND received_at <= ?
+	ORDER BY received_at, project_id, id LIMIT ?`
+
 // PendingSubmissions lists up to limit submissions received at or before
-// `before` and not yet attributed, oldest first. A row whose pending event
+// `before` and not yet attributed, oldest first, leaving out the spam ones
+// and those whose spam check is pending: their events wait for a verdict
+// (a row never checked, spam_check NULL, is listed). A row whose pending event
 // does not read is listed with Err set (and a zero Event): it counts
 // toward limit, and the job clears it, so one bad row cannot hold the
 // queue.
 func (d *DB) PendingSubmissions(ctx context.Context, before time.Time, limit int) ([]store.PendingSubmission, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT project_id, id, received_at, pending_event, pending_write, pending_connection
-		FROM submissions WHERE pending_event IS NOT NULL AND received_at <= ?
-		ORDER BY received_at, project_id, id LIMIT ?`, fmtTime(before), limit)
+	rows, err := d.db.QueryContext(ctx, pendingSubmissionsSQL, fmtTime(before), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -254,8 +282,9 @@ func (d *DB) PendingSubmissions(ctx context.Context, before time.Time, limit int
 // AttributeSubmission stores ev's referrer and UTMs as p's attribution
 // and, when p.WriteEvent, leaves ev in the outbox (unlogged_event) for
 // the job to append to the event files, in one statement. The event is
-// never a row of SQLite's events. A submission no longer pending changes
-// nothing.
+// never a row of SQLite's events. A submission no longer pending, or
+// marked spam or held for a check since PendingSubmissions listed it,
+// changes nothing: its event stays held.
 func (d *DB) AttributeSubmission(ctx context.Context, p store.PendingSubmission, ev store.Event) error {
 	var attribution any // NULL: nothing found
 	if a := (store.Attribution{Referrer: ev.ReferrerSource, UTMSource: ev.UTMSource,
@@ -275,7 +304,8 @@ func (d *DB) AttributeSubmission(ctx context.Context, p store.PendingSubmission,
 		unlogged = string(b)
 	}
 	_, err := d.db.ExecContext(ctx, `UPDATE submissions SET attribution=?, unlogged_event=?, pending_event=NULL,
-		pending_write=NULL, pending_connection=NULL WHERE project_id=? AND id=? AND pending_event IS NOT NULL`,
+		pending_write=NULL, pending_connection=NULL WHERE project_id=? AND id=? AND pending_event IS NOT NULL
+		AND spam_at IS NULL AND spam_check IS NOT 'pending'`,
 		attribution, unlogged, p.ProjectID, p.ID)
 	return err
 }
@@ -370,8 +400,9 @@ func nextFormKey(ctx context.Context, tx *sql.Tx, projectID int64) (string, erro
 }
 
 // ListForms lists the project's active or archived forms by sort key
-// (name breaks a tie, which only a hand-written key leaves), with their active, new and
-// archived submission counts.
+// (name breaks a tie, which only a hand-written key leaves), with their
+// inbox, new, archived and spam submission counts (the views are
+// exclusive: viewPredicate).
 func (d *DB) ListForms(ctx context.Context, projectID int64, archived bool) ([]store.Form, error) {
 	where := `f.archived_at IS NULL`
 	if archived {
@@ -379,11 +410,13 @@ func (d *DB) ListForms(ctx context.Context, projectID int64, archived bool) ([]s
 	}
 	rows, err := d.db.QueryContext(ctx, `SELECT `+formColumns+`,
 		(SELECT COUNT(*) FROM submissions s WHERE s.project_id=f.project_id AND s.form=f.name
-		   AND s.archived_at IS NULL),
+		   AND `+viewInboxSQL+`),
 		(SELECT COUNT(*) FROM submissions s WHERE s.project_id=f.project_id AND s.form=f.name
-		   AND s.archived_at IS NULL AND s.received_at > COALESCE(f.seen_at, '')),
+		   AND `+viewInboxSQL+` AND s.received_at > COALESCE(f.seen_at, '')),
 		(SELECT COUNT(*) FROM submissions s WHERE s.project_id=f.project_id AND s.form=f.name
-		   AND s.archived_at IS NOT NULL)
+		   AND `+viewArchivedSQL+`),
+		(SELECT COUNT(*) FROM submissions s WHERE s.project_id=f.project_id AND s.form=f.name
+		   AND `+viewSpamSQL+`)
 		FROM forms f WHERE f.project_id=? AND `+where+`
 		ORDER BY f.sort_key, f.name`, projectID)
 	if err != nil {
@@ -392,12 +425,12 @@ func (d *DB) ListForms(ctx context.Context, projectID int64, archived bool) ([]s
 	defer rows.Close()
 	var out []store.Form
 	for rows.Next() {
-		var n, fresh, archived int
-		f, err := scanForm(rows, &n, &fresh, &archived)
+		var n, fresh, archived, spam int
+		f, err := scanForm(rows, &n, &fresh, &archived, &spam)
 		if err != nil {
 			return nil, err
 		}
-		f.Submissions, f.NewSubmissions, f.ArchivedSubmissions = n, fresh, archived
+		f.Submissions, f.NewSubmissions, f.ArchivedSubmissions, f.SpamSubmissions = n, fresh, archived, spam
 		out = append(out, f)
 	}
 	return out, rows.Err()
@@ -714,16 +747,18 @@ func (d *DB) SetFormArchived(ctx context.Context, projectID int64, name string, 
 }
 
 // ExpireDrafts archives every active draft past its draft_until, in one
-// transaction, with one audit row and one form_draft_discarded
-// notification each.
+// transaction, with one audit row each and one form_draft_discarded
+// notification for each draft that was announced: nobody was told of an
+// unannounced one (its submissions were all held).
 func (d *DB) ExpireDrafts(ctx context.Context, now time.Time) (int, error) {
 	var expired int
 	err := d.tx(ctx, func(tx *sql.Tx) error {
 		type key struct {
-			project int64
-			name    string
+			project   int64
+			name      string
+			announced bool
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT project_id, name FROM forms
+		rows, err := tx.QueryContext(ctx, `SELECT project_id, name, draft_announced FROM forms
 			WHERE status='draft' AND archived_at IS NULL AND draft_until <= ?
 			ORDER BY project_id, name`, fmtTime(now))
 		if err != nil {
@@ -732,7 +767,7 @@ func (d *DB) ExpireDrafts(ctx context.Context, now time.Time) (int, error) {
 		var due []key
 		for rows.Next() {
 			var k key
-			if err := rows.Scan(&k.project, &k.name); err != nil {
+			if err := rows.Scan(&k.project, &k.name, &k.announced); err != nil {
 				rows.Close()
 				return err
 			}
@@ -750,6 +785,9 @@ func (d *DB) ExpireDrafts(ctx context.Context, now time.Time) (int, error) {
 				Actor: "retention", Action: "form.expire", Subject: formSubject(k.project, k.name)}); err != nil {
 				return err
 			}
+			if !k.announced {
+				continue
+			}
 			if _, err := insertNotification(ctx, tx, store.NewNotification{Type: store.NotifyFormDraftDiscarded,
 				ProjectID: k.project, Subject: k.name, Fields: map[string]string{"form": k.name}, At: now}); err != nil {
 				return err
@@ -764,18 +802,57 @@ func (d *DB) ExpireDrafts(ctx context.Context, now time.Time) (int, error) {
 	return expired, nil
 }
 
+// viewPredicate is the SQL condition for a submission being in view v,
+// over submissions aliased s: the one place the three views are defined,
+// used by every list, count, selection and export.
+func viewPredicate(v store.SubmissionView) string {
+	switch v {
+	case store.ViewArchived:
+		return viewArchivedSQL
+	case store.ViewSpam:
+		return viewSpamSQL
+	}
+	return viewInboxSQL
+}
+
+// The three views as constants, so internal/sqlcheck can read a query that
+// names one; code that picks a view at run time calls viewPredicate.
+const (
+	viewInboxSQL    = `(s.spam_at IS NULL AND s.archived_at IS NULL)`
+	viewArchivedSQL = `(s.spam_at IS NULL AND s.archived_at IS NOT NULL)`
+	viewSpamSQL     = `(s.spam_at IS NOT NULL)`
+)
+
+// nowRFC3339 is the SQL expression for the current instant as stored.
+const nowRFC3339 = `strftime('%Y-%m-%dT%H:%M:%SZ','now')`
+
 // SetSubmissionsArchived archives or restores the submissions with these
 // ids in one transaction, and audits it with a.Detail plus the count it
 // changed, " (<n> archived)" or " (<n> restored)", 0 included. Their
 // $form_submit events stay in the event files, which hold no field.
+//
+// Archiving drops the notices any row still owes (held_notice), and
+// archiving a spam row takes it out of the spam view (spam_at cleared,
+// archived_at set, or kept when the row was archived before it was marked
+// spam, so its purge clock keeps running) and discards its held event too:
+// archiving is not a "this was genuine" correction. Restoring releases what a row owes
+// (releaseHeld). A user action on a row whose spam check is pending
+// settles it (spam_check 'done').
 func (d *DB) SetSubmissionsArchived(ctx context.Context, projectID int64, ids []string, archived bool, a store.AuditEntry) (int, error) {
-	q, verb := `UPDATE submissions SET archived_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')
-		WHERE project_id=? AND id=? AND archived_at IS NULL`, "archived"
+	q, verb := `UPDATE submissions SET archived_at=COALESCE(archived_at, `+nowRFC3339+`),
+		spam_at=NULL,
+		pending_event=CASE WHEN spam_at IS NOT NULL THEN NULL ELSE pending_event END,
+		held_notice=0,
+		spam_check=CASE WHEN spam_check='pending' THEN 'done' ELSE spam_check END
+		WHERE project_id=? AND id=? AND (archived_at IS NULL OR spam_at IS NOT NULL)`, "archived"
 	if !archived {
-		q, verb = `UPDATE submissions SET archived_at=NULL WHERE project_id=? AND id=? AND archived_at IS NOT NULL`, "restored"
+		q, verb = `UPDATE submissions SET archived_at=NULL,
+			spam_check=CASE WHEN spam_check='pending' THEN 'done' ELSE spam_check END
+			WHERE project_id=? AND id=? AND archived_at IS NOT NULL AND spam_at IS NULL`, "restored"
 	}
 	var changed int
 	err := d.tx(ctx, func(tx *sql.Tx) error {
+		var moved []string
 		for _, id := range ids {
 			res, err := tx.ExecContext(ctx, q, projectID, id)
 			if err != nil {
@@ -785,7 +862,64 @@ func (d *DB) SetSubmissionsArchived(ctx context.Context, projectID int64, ids []
 			if err != nil {
 				return err
 			}
-			changed += int(n)
+			if n == 1 {
+				moved = append(moved, id)
+			}
+		}
+		changed = len(moved)
+		if !archived {
+			if err := d.releaseHeld(ctx, tx, projectID, moved, time.Now()); err != nil {
+				return err
+			}
+		}
+		a.Detail += fmt.Sprintf(" (%d %s)", changed, verb)
+		return audit(ctx, tx, a)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return changed, nil
+}
+
+// SetSubmissionsSpam marks or un-marks the submissions with these ids as
+// spam in one transaction and audits it (submission.spam or
+// submission.not_spam) with a.Detail plus " (<n> spam)" or " (<n> not
+// spam)", 0 included. Marking keeps archived_at, so the purge clock of an
+// archived row keeps running; un-marking clears it too and the row is back
+// in the inbox. Both settle a pending check: a person's call is final.
+// Un-marking releases what a row owes (releaseHeld); marking keeps it
+// owed, so a later un-marking still delivers it.
+func (d *DB) SetSubmissionsSpam(ctx context.Context, projectID int64, ids []string, spam bool, a store.AuditEntry) (int, error) {
+	const settle = `spam_check=CASE WHEN spam_check='pending' THEN 'done' ELSE spam_check END`
+	q, verb := `UPDATE submissions SET spam_at=`+nowRFC3339+`, spam_by='user', `+settle+`
+		WHERE project_id=? AND id=? AND spam_at IS NULL`, "spam"
+	a.Action = "submission.spam"
+	if !spam {
+		q, verb = `UPDATE submissions SET spam_at=NULL, archived_at=NULL, spam_by='user', `+settle+`
+			WHERE project_id=? AND id=? AND spam_at IS NOT NULL`, "not spam"
+		a.Action = "submission.not_spam"
+	}
+	var changed int
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		var moved []string
+		for _, id := range ids {
+			res, err := tx.ExecContext(ctx, q, projectID, id)
+			if err != nil {
+				return fmt.Errorf("mark submission %s as %s: %w", id, verb, err)
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n == 1 {
+				moved = append(moved, id)
+			}
+		}
+		changed = len(moved)
+		if !spam {
+			if err := d.releaseHeld(ctx, tx, projectID, moved, time.Now()); err != nil {
+				return err
+			}
 		}
 		a.Detail += fmt.Sprintf(" (%d %s)", changed, verb)
 		return audit(ctx, tx, a)
@@ -835,16 +969,18 @@ const defaultFindLimit = 100
 
 // submissionColumns is the select list scanSubmission reads, from
 // submissions aliased s.
-const submissionColumns = `s.project_id, s.id, s.form, s.received_at, s.fields, s.attribution, s.archived_at`
+const submissionColumns = `s.project_id, s.id, s.form, s.received_at, s.fields, s.attribution, s.archived_at,
+	s.spam_at, s.spam_by, s.spam_score, s.spam_check`
 
 // scanSubmission reads one row selected with submissionColumns, then
 // into extra any columns selected after them.
 func scanSubmission(row rowScanner, extra ...any) (store.Submission, error) {
 	var s store.Submission
 	var received, fields string
-	var attribution, archived sql.NullString
+	var attribution, archived, spamAt, spamBy, spamCheck sql.NullString
+	var spamScore sql.NullFloat64
 	if err := row.Scan(append([]any{&s.ProjectID, &s.ID, &s.Form, &received, &fields,
-		&attribution, &archived}, extra...)...); err != nil {
+		&attribution, &archived, &spamAt, &spamBy, &spamScore, &spamCheck}, extra...)...); err != nil {
 		return store.Submission{}, err
 	}
 	var err error
@@ -857,6 +993,17 @@ func scanSubmission(row rowScanner, extra ...any) (store.Submission, error) {
 			return store.Submission{}, fmt.Errorf("submission %s archived_at: %w", s.ID, err)
 		}
 		s.ArchivedAt = &at
+	}
+	if spamAt.Valid {
+		at, err := time.Parse(tsFormat, spamAt.String)
+		if err != nil {
+			return store.Submission{}, fmt.Errorf("submission %s spam_at: %w", s.ID, err)
+		}
+		s.Spam.At = &at
+	}
+	s.Spam.By, s.Spam.Check = spamBy.String, spamCheck.String
+	if spamScore.Valid {
+		s.Spam.Score = &spamScore.Float64
 	}
 	if err := json.Unmarshal([]byte(fields), &s.Fields); err != nil {
 		return store.Submission{}, fmt.Errorf("submission %s fields: %w", s.ID, err)
@@ -939,3 +1086,16 @@ func (d *DB) SubmissionIDsMatching(ctx context.Context, projectID int64, search 
 	return queryColumn[string](ctx, d.db, `SELECT s.id `+matchedSubmissions+` ORDER BY s.received_at DESC, s.id DESC`,
 		projectID, pattern)
 }
+
+// held_notice bits: what a held submission owes, delivered by releaseHeld.
+const (
+	// heldSubmissionNotice: a form_submission notification, as an unheld
+	// write would have sent (approved, active form with notify on).
+	heldSubmissionNotice = 1
+	// heldDraftCreated: the write created its draft form. Informational:
+	// release announces a draft by the form's draft_announced.
+	heldDraftCreated = 2
+)
+
+// spamCheckPending is spam_check while a submission waits for its check.
+const spamCheckPending = "pending"

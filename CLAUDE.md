@@ -13,6 +13,8 @@ internal/api/        private API: MCP endpoint and REST routes, one auth
 internal/jobs/       daily pass: salt rotation, aggregation, prune, view rebuild
 internal/monitor/    availability checks, certificate and domain expiry, written as checks rows
 internal/pipeline/   write buffer between ingest and the store
+internal/ai/         model calls for the form spam filter: chat completions and decisions, at OpenRouter or through the cloud (AI_DSN)
+internal/spam/       the form spam classifier: prompt, verdict parsing and the checker that holds, scores and releases submissions
 internal/inbox/      notifications: the type vocabulary's rendering, failing-state tracking for the monitor, delivery to NOTIFY_URL
 internal/manage/     project registry snapshot and its audited operations
 internal/alerts/     metric alerts: definitions and templates, audited operations, evaluation, backtest and the loop
@@ -84,7 +86,7 @@ appear in the notes, so anything a user should read about needs one of the
 three published types. `!` before the colon (or a `BREAKING CHANGE:` footer)
 marks a breaking change. Scopes match the tree: `store`, `server`, `jobs`,
 `config`, `api`, `manage`, `pipeline`, `archive`, `geo`, `reporting`,
-`shared`, `sdk`, `web`, `cmd`, `deploy`, `ci`; omit for repo-wide changes.
+`shared`, `ai`, `spam`, `sdk`, `web`, `cmd`, `deploy`, `ci`; omit for repo-wide changes.
 
 Releases are cut by hand with `gh workflow run release.yml` (optional `version`
 input; blank means next patch). Pushing to `main` publishes no release, only the `edge` channel (below). Pre-1.0:

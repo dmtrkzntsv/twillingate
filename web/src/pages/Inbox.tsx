@@ -15,6 +15,7 @@ import {
   ShieldAlertIcon,
   ShieldCheckIcon,
   TriangleAlertIcon,
+  UnplugIcon,
   ZapIcon,
   type LucideIcon,
 } from 'lucide-react'
@@ -26,7 +27,8 @@ import LoadError from '@/components/projects/LoadError'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { endpoints, type Notification, type NotificationsPage, type NotificationType } from '@/lib/api'
-import { dashboardsQuery, notificationsQuery } from '@/lib/queries'
+import { settingsPath } from '@/lib/project-tabs'
+import { dashboardsQuery, notificationsQuery, projectsQuery } from '@/lib/queries'
 import { toastError } from '@/lib/toast-error'
 import { formatAgo } from '@/lib/units'
 import { cn } from '@/lib/utils'
@@ -36,7 +38,7 @@ const RECOVERED = 'text-emerald-600 dark:text-emerald-400'
 const EXPIRING = 'text-amber-600 dark:text-amber-400'
 const NEUTRAL = 'text-muted-foreground'
 
-/** Each type's icon and tone: failing or breached red, recovered green, expiring, brief outages or a broken alert amber, forms neutral. */
+/** Each type's icon and tone: failing, breached or a broken AI connection red, recovered green, expiring, brief outages or a broken alert amber, forms neutral. */
 const LOOK: Record<NotificationType, { icon: LucideIcon; tone: string }> = {
   uptime_down: { icon: ServerCrashIcon, tone: FAILING },
   uptime_still_down: { icon: ServerCrashIcon, tone: FAILING },
@@ -57,6 +59,7 @@ const LOOK: Record<NotificationType, { icon: LucideIcon; tone: string }> = {
   alert_still_breached: { icon: BellRingIcon, tone: FAILING },
   alert_recovered: { icon: CircleCheckIcon, tone: RECOVERED },
   alert_broken: { icon: TriangleAlertIcon, tone: EXPIRING },
+  ai_disconnected: { icon: UnplugIcon, tone: FAILING },
 }
 
 /** A type this console does not know yet (a newer server's) still shows, plainly. */
@@ -67,7 +70,17 @@ function fullTime(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-function Item({ n, archived, pending, onMove }: { n: Notification; archived: boolean; pending: boolean; onMove: () => void }) {
+/**
+ * Where an item's action leads, beyond its title: a broken AI connection
+ * (instance-wide, no project) to the Spam filter card, on a project's
+ * settings since every project's shows the shared connection.
+ */
+function actionOf(n: Notification, settings: string | undefined): { to: string; label: string } | undefined {
+  if (n.type === 'ai_disconnected' && settings) return { to: settings, label: 'Open spam filter settings' }
+  return undefined
+}
+
+function Item({ n, archived, pending, onMove, settings }: { n: Notification; archived: boolean; pending: boolean; onMove: () => void; settings?: string }) {
   const { icon: Icon, tone } = LOOK[n.type] ?? UNKNOWN
   // An item about nothing else leads here: its title is no link to the page it is on.
   const to = n.path && n.path !== '/inbox' ? n.path : ''
@@ -84,6 +97,11 @@ function Item({ n, archived, pending, onMove }: { n: Notification; archived: boo
           <p className="font-medium break-words">{n.title}</p>
         )}
         {n.body && <p className="text-sm break-words whitespace-pre-line text-muted-foreground">{n.body}</p>}
+        {actionOf(n, settings) && (
+          <Link to={actionOf(n, settings)!.to} className="self-start text-sm font-medium text-primary hover:underline hover:underline-offset-2">
+            {actionOf(n, settings)!.label}
+          </Link>
+        )}
         <p className="text-xs break-words text-muted-foreground">
           {n.project && n.project_id ? (
             <>
@@ -140,6 +158,10 @@ export default function Inbox() {
   const [pending, setPending] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const items = listQ.data?.pages.flatMap((p) => p.notifications)
+  // The settings a broken AI connection's item links to: the first active project's (every project's card shows the shared connection).
+  const needsSettings = items?.some((n) => n.type === 'ai_disconnected') ?? false
+  const firstProject = useQuery({ ...projectsQuery, enabled: needsSettings }).data?.projects.find((p) => !p.archived)
+  const settings = firstProject ? settingsPath(firstProject.project_id) : undefined
 
   /** Runs an archive or a restore; on success drops `ids` (every row when absent) from the list at once, then refetches. */
   const move = async (send: () => Promise<unknown>, ids?: number[]) => {
@@ -195,7 +217,7 @@ export default function Inbox() {
         {items && items.length > 0 && (
           <ul aria-label="Notifications" className="flex max-w-4xl min-w-0 flex-col">
             {items.map((n) => (
-              <Item key={n.id} n={n} archived={archived} pending={pending} onMove={() => moveOne(n)} />
+              <Item key={n.id} n={n} archived={archived} pending={pending} onMove={() => moveOne(n)} settings={settings} />
             ))}
           </ul>
         )}

@@ -27,6 +27,7 @@ func TestEveryToolChoosesATransport(t *testing.T) {
 		"widget_stream":      true,                           // the console's dashboard load, as Server-Sent Events
 		"mark_form_seen":     true, "project_activity": true, // the console's own read mark and badges
 		"event_names": true, // the Settings → Events tab's event list
+		"ai_handoff":  true, // the console's own sign-in hands the AI grant over
 	}
 	seen := map[string]string{}
 	tools := 0
@@ -52,8 +53,8 @@ func TestEveryToolChoosesATransport(t *testing.T) {
 		}
 		seen[key] = s.Name
 	}
-	if tools != 82 {
-		t.Errorf("registered %d tools, want 82", tools)
+	if tools != 85 {
+		t.Errorf("registered %d tools, want 85", tools)
 	}
 	listed, err := cs.ListTools(context.Background(), nil)
 	if err != nil {

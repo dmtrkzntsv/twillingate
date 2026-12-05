@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -293,5 +294,46 @@ func TestEventRuleAudit(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("audit rows:\n got %v\nwant %v", got, want)
+	}
+}
+
+// A project update records the spam filter's new value in the audit detail,
+// and only when it changes.
+func TestUpdateProjectAuditsSpamFilterChange(t *testing.T) {
+	ops, _, _, p, path := ruleOps(t)
+	ctx := context.Background()
+	on, off := true, false
+	for _, spec := range []ProjectSpec{
+		{ID: p, SpamFilter: &on},  // already on: no detail
+		{ID: p, SpamFilter: &off}, // changes
+		{ID: p, Name: "renamed"},  // omitted: no detail
+		{ID: p, SpamFilter: &on},  // changes back
+	} {
+		if _, err := ops.UpdateProject(ctx, "alice", spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT COALESCE(detail, '') FROM audit_log
+		WHERE action = 'project.update' ORDER BY rowid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var d string
+		if err := rows.Scan(&d); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, d)
+	}
+	want := []string{"", "spam_filter off", "", "spam_filter on"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("details = %q, want %q", got, want)
 	}
 }
