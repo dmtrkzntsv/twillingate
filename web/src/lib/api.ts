@@ -407,13 +407,15 @@ interface Events30d {
 
 /**
  * The instance-wide AI the form spam filter uses (`ai_status`): whether AI_DSN is set and how (`mode` null when not),
- * whether it can be used now, the connected cloud account, the models (empty for a kind turned off) and the latest
- * failed check's error.
+ * whether it can be used, whether a connected cloud is unreachable for now (`paused`: new submissions go to the inbox
+ * unchecked; always false on a console-only server), the connected cloud account, the models (empty for a kind turned
+ * off) and the latest failed check's error.
  */
 export interface AIStatus {
   configured: boolean
   mode: 'openrouter' | 'cloud' | null
   connected: boolean
+  paused: boolean
   account: string
   models: { chat: string; decision: string }
   last_error: string

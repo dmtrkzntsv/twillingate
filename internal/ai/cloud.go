@@ -339,17 +339,35 @@ func (s *CloudSource) Disconnect(ctx context.Context) error {
 	return nil
 }
 
-// Status is the connection's state: whether it can be used, the account
-// that granted it (also while broken) and its last error.
-func (s *CloudSource) Status(ctx context.Context) (connected bool, account, lastError string) {
+// CloudStatus is the connection's state as the console shows it.
+type CloudStatus struct {
+	// Connected: the grant can be used (connected, not broken, made for
+	// this cloud).
+	Connected bool
+	// Paused: connected, but the cloud is unreachable for now with no
+	// access token still good, so Available is false and new submissions
+	// are released unchecked until a refresh succeeds. Only the process
+	// that refreshes (the checker's) can know it.
+	Paused bool
+	// Account is the account that granted it, also while broken.
+	Account string
+	// LastError is the connection's own last error.
+	LastError string
+}
+
+// Status is the connection's state. A connection that cannot be read is
+// an error, never "not connected".
+func (s *CloudSource) Status(ctx context.Context) (CloudStatus, error) {
 	c, err := s.st.AIConnection(ctx)
 	if err != nil {
-		return false, "", "the AI connection could not be read"
+		return CloudStatus{}, fmt.Errorf("ai: reading the connection: %w", err)
 	}
 	if c.RefreshToken == "" || c.Issuer != s.cfg.Issuer || c.Instance != s.cfg.Instance {
-		return false, "", c.LastError
+		return CloudStatus{LastError: c.LastError}, nil
 	}
-	return s.usable(c), c.Account, c.LastError
+	st := CloudStatus{Connected: s.usable(c), Account: c.Account, LastError: c.LastError}
+	st.Paused = st.Connected && s.backingOff(c.Generation)
+	return st, nil
 }
 
 // Available reports whether AI can be used now: a usable connection, as
@@ -364,13 +382,19 @@ func (s *CloudSource) Available() bool {
 	if err != nil || !s.usable(c) {
 		return false
 	}
+	return !s.backingOff(c.Generation)
+}
+
+// backingOff reports whether generation gen is in a temporary-failure
+// backoff with no access token still good for it.
+func (s *CloudSource) backingOff(gen int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	if s.tok.value != "" && s.tok.gen == c.Generation && s.tok.exp.Sub(now) > tokenMinLeft {
-		return true
+	if s.tok.value != "" && s.tok.gen == gen && s.tok.exp.Sub(now) > tokenMinLeft {
+		return false
 	}
-	return !(s.retryErr != nil && s.retryGen == c.Generation && now.Before(s.retryAt))
+	return s.retryErr != nil && s.retryGen == gen && now.Before(s.retryAt)
 }
 
 // RefreshDaily refreshes a usable connection once, whatever its access

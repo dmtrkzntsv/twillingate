@@ -61,7 +61,7 @@ func Build(ctx context.Context, cfg *config.Config, reg *manage.Registry, ops *m
 		ingestDisabled: cfg.IngestDisabled, monitorInterval: cfg.Monitor.Interval, monitorTimeout: cfg.Monitor.Timeout, sql: sql, native: nat, eventsDir: cfg.EventsDir,
 		queryTimeout: cfg.Console.QueryTimeout, queryRows: cfg.Console.QueryMaxRows, alerts: al}
 	aiCfg := cfg.AI
-	h.aiStatus = func(context.Context) AIStatus { return AIStatusFrom(aiCfg) }
+	h.aiStatus = func(context.Context) (AIStatus, error) { return AIStatusFrom(aiCfg), nil }
 	for _, o := range opts {
 		o(h)
 	}

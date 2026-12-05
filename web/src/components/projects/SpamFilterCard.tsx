@@ -42,6 +42,7 @@ function effectiveState(on: boolean, status?: AIStatus): string | undefined {
   if (!status.configured) return 'Checks will start when AI is configured.'
   if (broken(status)) return 'Spam checks are paused. Reconnect to twillingate cloud to resume them.'
   if (!status.connected) return 'Connect to twillingate cloud to start checking submissions.'
+  if (status.paused) return 'Spam checks are paused while twillingate cloud is unreachable. New submissions go straight to the inbox.'
   return 'New submissions are checked for spam.'
 }
 

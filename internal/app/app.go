@@ -255,15 +255,19 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 	// ai_status: what AI_DSN says, with the cloud connection's state and
 	// the checker's last error where it runs in this process (the
 	// connection's own error first: it says why AI is off).
-	aiStatus := api.WithAIStatus(func(ctx context.Context) api.AIStatus {
+	aiStatus := api.WithAIStatus(func(ctx context.Context) (api.AIStatus, error) {
 		s := api.AIStatusFrom(cfg.AI)
 		if cloud != nil {
-			s.Connected, s.Account, s.LastError = cloud.Status(ctx)
+			c, err := cloud.Status(ctx)
+			if err != nil {
+				return api.AIStatus{}, err
+			}
+			s.Connected, s.Paused, s.Account, s.LastError = c.Connected, c.Paused, c.Account, c.LastError
 		}
 		if checker != nil && s.LastError == "" {
 			s.LastError = checker.LastError()
 		}
-		return s
+		return s, nil
 	})
 	apiOpts := []api.Option{aiStatus}
 	if cloud != nil {

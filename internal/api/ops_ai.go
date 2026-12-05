@@ -23,13 +23,15 @@ type AIModels struct {
 // AIStatus is the instance-wide state of the AI the form spam filter
 // uses: whether AI_DSN is set and how (Mode "openrouter", "cloud" or ""),
 // whether it can be used now (Connected: always for OpenRouter's own key,
-// the cloud connection's state for the cloud), the connected account (the
-// cloud's; "" otherwise), the models, and the latest failed call's error
-// (a status and an error type, never a prompt).
+// the cloud connection's state for the cloud), whether a connected cloud
+// is unreachable for now so checks are skipped (Paused), the connected
+// account (the cloud's; "" otherwise), the models, and the latest failed
+// call's error (a status and an error type, never a prompt).
 type AIStatus struct {
 	Configured bool
 	Mode       string
 	Connected  bool
+	Paused     bool
 	Account    string
 	Models     AIModels
 	LastError  string
@@ -52,15 +54,17 @@ type Option func(*host)
 
 // WithAIStatus makes fn the source of ai_status (GET /api/ai), in place
 // of AIStatusFrom over AI_DSN: the process adds what only it knows (the
-// checker's last error, the cloud connection).
-func WithAIStatus(fn func(context.Context) AIStatus) Option {
+// checker's last error, the cloud connection). An error (the connection
+// could not be read) fails the call rather than reading as not connected.
+func WithAIStatus(fn func(context.Context) (AIStatus, error)) Option {
 	return func(h *host) { h.aiStatus = fn }
 }
 
 type aiStatusOut struct {
 	Configured bool     `json:"configured" jsonschema:"AI_DSN is set: new form submissions of a project with spam_filter on can be checked"`
 	Mode       *string  `json:"mode" jsonschema:"openrouter (OpenRouter with the instance's own key) or cloud (through twillingate cloud); null when not configured"`
-	Connected  bool     `json:"connected" jsonschema:"AI can be used now: always for openrouter, the cloud connection's state for cloud"`
+	Connected  bool     `json:"connected" jsonschema:"AI can be used: always for openrouter; for cloud, a connection that is approved, not broken and made for this cloud (see paused for one unreachable for now)"`
+	Paused     bool     `json:"paused" jsonschema:"connected to twillingate cloud, but it is unreachable for now with no access token still good: new submissions go straight to the inbox unchecked until a refresh succeeds; always false for openrouter and in a process that does not run the checks (console only)"`
 	Account    string   `json:"account" jsonschema:"the connected cloud account; empty otherwise"`
 	Models     AIModels `json:"models"`
 	LastError  string   `json:"last_error" jsonschema:"the latest failed check's error: an HTTP status and error type, or why the endpoint could not be reached; empty when none failed since the last verdict, and always in a process that does not run the checks (console only)"`
@@ -69,9 +73,12 @@ type aiStatusOut struct {
 func (h *host) aiStatusTool(ctx context.Context, _ struct{}) (aiStatusOut, error) {
 	var s AIStatus
 	if h.aiStatus != nil {
-		s = h.aiStatus(ctx)
+		var err error
+		if s, err = h.aiStatus(ctx); err != nil {
+			return aiStatusOut{}, err
+		}
 	}
-	out := aiStatusOut{Configured: s.Configured, Connected: s.Connected, Account: s.Account,
+	out := aiStatusOut{Configured: s.Configured, Connected: s.Connected, Paused: s.Paused, Account: s.Account,
 		Models: s.Models, LastError: s.LastError}
 	if s.Mode != "" {
 		out.Mode = &s.Mode

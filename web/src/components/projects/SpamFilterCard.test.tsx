@@ -15,7 +15,7 @@ vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), succe
 
 const project = { project_id: 1, name: 'dev', allowed_origins: [], spam_filter: true } as Project
 
-const off: AIStatus = { configured: false, mode: null, connected: false, account: '', models: { chat: '', decision: '' }, last_error: '' }
+const off: AIStatus = { configured: false, mode: null, connected: false, paused: false, account: '', models: { chat: '', decision: '' }, last_error: '' }
 const openrouter: AIStatus = { ...off, configured: true, mode: 'openrouter', connected: true, models: { chat: 'openai/gpt-5-mini', decision: 'google/gemini-2.5-flash-lite' } }
 const cloud: AIStatus = { ...off, configured: true, mode: 'cloud', models: { chat: '', decision: 'd1' } }
 
@@ -62,6 +62,8 @@ describe('SpamFilterCard', () => {
     ['AI not configured', { status: off }, 'Checks will start when AI is configured.'],
     ['cloud not connected', { status: cloud }, 'Connect to twillingate cloud to start checking submissions.'],
     ['cloud broken', { status: { ...cloud, account: 'acct-1', last_error: 'x' } }, 'Spam checks are paused. Reconnect to twillingate cloud to resume them.'],
+    ['cloud unreachable for now', { status: { ...cloud, connected: true, paused: true, account: 'acct-1' } },
+      'Spam checks are paused while twillingate cloud is unreachable. New submissions go straight to the inbox.'],
     ['on and available', { status: { ...cloud, connected: true, account: 'acct-1' } }, 'New submissions are checked for spam.'],
   ] as [string, CardProps, string][])('says whether checks run: %s', (_, props, line) => {
     renderCard(props)
@@ -96,7 +98,7 @@ describe('AI connection for all projects', () => {
   it("says it couldn't load, with Retry", async () => {
     const user = userEvent.setup()
     const onRetry = vi.fn()
-    renderCard({ statusError: new Error('500'), onRetry })
+    renderCard({ statusError: new ApiError(500, 'internal error', 'internal'), onRetry })
     expect(within(section()).getByText(/Couldn't load the AI connection/)).toBeInTheDocument()
     await user.click(within(section()).getByRole('button', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalled()

@@ -362,6 +362,8 @@ type memStore struct {
 	rotateErr error
 	// rotateFails fails that many rotate writes before they succeed.
 	rotateFails int
+	// readErr fails every AIConnection read.
+	readErr error
 }
 
 func newMemStore() *memStore { return &memStore{attempts: map[string]Attempt{}} }
@@ -369,6 +371,9 @@ func newMemStore() *memStore { return &memStore{attempts: map[string]Attempt{}} 
 func (m *memStore) AIConnection(context.Context) (Connection, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.readErr != nil {
+		return Connection{}, m.readErr
+	}
 	return m.conn, nil
 }
 
@@ -705,8 +710,8 @@ func TestFinishChecksAudScopeInstanceSub(t *testing.T) {
 		if c.Generation != 1 || c.Issuer != f.URL || c.Instance != testInstance || c.ClientID == "" || c.Account != "alice" {
 			t.Fatalf("connection: %+v", c)
 		}
-		if ok, acct, _ := cs.Status(context.Background()); !ok || acct != "alice" {
-			t.Fatalf("status: %v %q", ok, acct)
+		if st, err := cs.Status(context.Background()); err != nil || !st.Connected || st.Paused || st.Account != "alice" {
+			t.Fatalf("status: %+v %v", st, err)
 		}
 	})
 }
@@ -862,8 +867,8 @@ func TestInvalidGrantBreaksOnceAndNotifiesOnce(t *testing.T) {
 	if cs.Available() {
 		t.Error("available after a break")
 	}
-	if ok, acct, lastErr := cs.Status(context.Background()); ok || acct != "alice" || lastErr == "" {
-		t.Errorf("status: %v %q %q", ok, acct, lastErr)
+	if st, err := cs.Status(context.Background()); err != nil || st.Connected || st.Paused || st.Account != "alice" || st.LastError == "" {
+		t.Errorf("status: %+v %v", st, err)
 	}
 	// Reconnecting heals it.
 	if err := connect(t, cs, f, "alice"); err != nil {
@@ -1089,8 +1094,8 @@ func TestConnectionIgnoredWhenIssuerChanged(t *testing.T) {
 			if cs.Available() {
 				t.Error("available")
 			}
-			if ok, _, _ := cs.Status(context.Background()); ok {
-				t.Error("status connected")
+			if st, err := cs.Status(context.Background()); err != nil || st.Connected || st.Paused {
+				t.Errorf("status: %+v %v", st, err)
 			}
 			cs.RefreshDaily(context.Background())
 			if err := cs.Disconnect(context.Background()); err != nil {
@@ -1301,11 +1306,18 @@ func TestAvailableDuringTemporaryBackoff(t *testing.T) {
 	if cs.Available() {
 		t.Error("available during the backoff with no access token")
 	}
+	// The console says so: still connected, but paused.
+	if st, err := cs.Status(context.Background()); err != nil || !st.Connected || !st.Paused || st.Account != "alice" {
+		t.Errorf("status during the backoff: %+v %v", st, err)
+	}
 	f.setTokenErr("")
 	now := time.Now()
 	cs.now = func() time.Time { return now.Add(retryAfter + time.Second) }
 	if !cs.Available() {
 		t.Error("not available after the backoff ends")
+	}
+	if st, err := cs.Status(context.Background()); err != nil || !st.Connected || st.Paused {
+		t.Errorf("status after the backoff: %+v %v", st, err)
 	}
 	if _, err := cs.Token(context.Background()); err != nil {
 		t.Fatal(err)
@@ -1329,5 +1341,25 @@ func TestAvailableKeepsACachedTokenThroughBackoff(t *testing.T) {
 	cs.RefreshDaily(context.Background())
 	if !cs.Available() {
 		t.Error("a good cached token was not enough to be available")
+	}
+	if st, err := cs.Status(context.Background()); err != nil || !st.Connected || st.Paused {
+		t.Errorf("paused with a good cached token: %+v %v", st, err)
+	}
+}
+
+// A connection that cannot be read is an error, not "not connected".
+func TestStatusReadErrorIsAnError(t *testing.T) {
+	f := newFakeIssuer(t)
+	st := newMemStore()
+	cs, _ := newCloud(t, f, st)
+	if err := connect(t, cs, f, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("disk I/O error")
+	st.mu.Lock()
+	st.readErr = boom
+	st.mu.Unlock()
+	if got, err := cs.Status(context.Background()); !errors.Is(err, boom) {
+		t.Fatalf("status = %+v, %v; want %v", got, err, boom)
 	}
 }

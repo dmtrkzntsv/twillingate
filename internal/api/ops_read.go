@@ -70,7 +70,7 @@ type host struct {
 	// without them, where every alert tool refuses.
 	alerts *alerts.Ops
 	// aiStatus answers ai_status; nil reports AI as not configured.
-	aiStatus func(context.Context) AIStatus
+	aiStatus func(context.Context) (AIStatus, error)
 	// aiConnect makes and clears the cloud AI connection; nil refuses.
 	aiConnect AIConnector
 }
