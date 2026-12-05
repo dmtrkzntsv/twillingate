@@ -203,7 +203,7 @@ function connectError(state: unknown): string | undefined {
 
 /**
  * Connect sends the browser to the cloud, which signs the user in and asks
- * them to approve AI billed to their account, then comes back to
+ * them to approve AI use attributed to their account, then comes back to
  * /ai/callback and on to this page; a failed or cancelled one comes back
  * here with why, and **Try again** starts afresh. Disconnect asks first.
  */
@@ -252,7 +252,7 @@ function CloudActions({ status }: { status: AIStatus }) {
           </Button>
         )}
       </div>
-      {!status.connected && <p className="text-xs text-muted-foreground">You sign in at twillingate cloud; AI use is billed to your account.</p>}
+      {!status.connected && <p className="text-xs text-muted-foreground">You sign in at twillingate cloud; AI use is attributed to your account.</p>}
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
