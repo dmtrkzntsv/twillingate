@@ -145,10 +145,11 @@ func (h *harness) notices(t *testing.T) int {
 	return n
 }
 
-// eventually polls cond for up to two seconds.
+// eventually polls cond for up to ten seconds (SQLite is far slower under
+// the race detector).
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
 		if cond() {
 			return
 		}

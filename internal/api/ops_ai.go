@@ -58,7 +58,7 @@ type aiStatusOut struct {
 	Connected  bool     `json:"connected" jsonschema:"AI can be used now: always for openrouter, the cloud connection's state for cloud"`
 	Account    string   `json:"account" jsonschema:"the connected cloud account; empty otherwise"`
 	Models     AIModels `json:"models"`
-	LastError  string   `json:"last_error" jsonschema:"the latest failed check's error (an HTTP status and error type); empty when none failed since the last verdict"`
+	LastError  string   `json:"last_error" jsonschema:"the latest failed check's error: an HTTP status and error type, or why the endpoint could not be reached; empty when none failed since the last verdict, and always in a process that does not run the checks (console only)"`
 }
 
 func (h *host) aiStatusTool(ctx context.Context, _ struct{}) (aiStatusOut, error) {
@@ -76,6 +76,6 @@ func (h *host) aiStatusTool(ctx context.Context, _ struct{}) (aiStatusOut, error
 
 func (h *host) registerAI(r *registrar) {
 	expose(r, spec{Name: "ai_status", Annotations: ro, Method: "GET", Path: "/api/ai",
-		Description: "The instance-wide AI the form spam filter uses: configured (AI_DSN is set), mode (openrouter, cloud, or null when not configured), connected (AI can be used now; always true for openrouter), account (the connected cloud account), models (chat and decision, empty for a kind turned off) and last_error (the latest failed check's HTTP status and error type). Set in the server's environment, not here; a project opts out with update_project spam_filter."},
+		Description: "The instance-wide AI the form spam filter uses: configured (AI_DSN is set), mode (openrouter, cloud, or null when not configured), connected (AI can be used now; always true for openrouter), account (the connected cloud account), models (chat and decision, empty for a kind turned off) and last_error (the latest failed check's HTTP status and error type, or why the endpoint could not be reached; empty in a console-only process, which runs no checks). Set in the server's environment, not here; a project opts out with update_project spam_filter."},
 		h.aiStatusTool)
 }
