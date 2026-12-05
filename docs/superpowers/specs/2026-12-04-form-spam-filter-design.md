@@ -539,7 +539,8 @@ owner's next completed console sign-in; documented.
   own console, which the issuer auto-approves), when the instance is
   `running`, `INSTANCE_SPAM_FILTER=on` (§7.5) and the account is the
   instance's owner (the only role today), the response gains `ai_handoff`
-  and `ai_grant` (the id of the instance's live AI grant, empty if none).
+  and `ai_grant` (the id of the instance's live AI grant whose account is
+  active and still a member, empty if none).
   It is offered on every such sign-in, so a broken instance repairs itself
   at the owner's next sign-in; a healthy instance declines it. A
   refresh-token grant never carries one. Failing to create a handoff never
@@ -548,10 +549,12 @@ owner's next completed console sign-in; documented.
   console_grant_id, credentials_generation, created_at, expires_at,
   redeemed_at)`: 32 random bytes, sha256 stored, 10-minute expiry, purged
   by the issuer's existing purge job.
-- **AI client.** The cloud's own: one internal client per instance
-  ("Twillingate AI", sole redirect URI `<origin>/app/ai/callback`, never
-  visited), created on first redemption and reused, exempt from the
-  unused-client purge while it has a live grant (the existing rule).
+- **AI client.** The cloud's own: one internal client per instance with
+  the fixed id `twc_ai_<instance id>` ("Twillingate AI", sole redirect URI
+  `<origin>/app/ai/callback`, never visited), created on first redemption
+  and reused. Registered clients get plain UUIDs, so none can stand in for
+  it; `/oauth/authorize` and the code exchange refuse `twc_ai_` ids (it
+  only refreshes and revokes).
 - **Redeem.** Token endpoint grant type
   `urn:twillingate:params:oauth:grant-type:ai-handoff`: `code`, `resource`
   = the instance origin (must equal the handoff's instance). Under the
@@ -563,8 +566,11 @@ owner's next completed console sign-in; documented.
   code redeemed, revoke every other live `ai` grant for that instance,
   create the new `ai` grant. The reply: `access_token`, `refresh_token`,
   `token_type`, `expires_in`, `client_id`. A redeemed, unknown or expired
-  code is `invalid_grant`. Redeeming is the only way an `ai` grant is
-  created.
+  code is `invalid_grant`; a `resource` naming another or no instance is
+  `invalid_target`; a deleted instance is `invalid_grant`. A mismatched
+  resource or a not-running instance leaves the code unspent (all checks
+  re-run on retry within its 10 minutes). Redeeming is the only way an
+  `ai` grant is created.
 - **Revoking an `ai` grant** (Connected apps, `/oauth/revoke`) also marks
   every unredeemed handoff for that instance redeemed, in the same
   transaction and under the same account lock, so only a later sign-in can
