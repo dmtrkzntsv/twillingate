@@ -44,7 +44,7 @@ type Connection struct {
 // are store.Store's, over this package's types.
 type ConnStore interface {
 	AIConnection(ctx context.Context) (Connection, error)
-	InstallAIConnection(ctx context.Context, gen int64, c Connection) (Connection, bool, error)
+	InstallAIConnection(ctx context.Context, gen int64, c Connection) (int64, bool, error)
 	RotateAIRefresh(ctx context.Context, gen int64, refresh, grant string, now time.Time) (bool, error)
 	LeaseAIRedeem(ctx context.Context, now, until time.Time) (bool, error)
 	ReleaseAIRedeem(ctx context.Context, until time.Time) error
@@ -182,7 +182,8 @@ func NewCloud(cfg CloudConfig, st ConnStore, hc *http.Client, logger *slog.Logge
 }
 
 // usable reports whether c can be used under the current configuration:
-// connected, not broken, and made for this issuer, instance and client.
+// connected, not broken, holding the client the cloud named, and made for
+// this issuer and instance.
 func (s *CloudSource) usable(c Connection) bool {
 	return c.RefreshToken != "" && c.BrokenAt == nil && c.ClientID != "" &&
 		c.Issuer == s.cfg.Issuer && c.Instance == s.cfg.Instance
@@ -550,7 +551,7 @@ func (s *CloudSource) Handoff(ctx context.Context, sub, code, liveGrant string) 
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handoffTimeout)
 	c.installed, c.err = s.handoff(hctx, sub, code, liveGrant)
 	cancel()
-	if c.err != nil && !errors.Is(c.err, ErrInvalid) && !errors.Is(c.err, ErrConflict) {
+	if c.err != nil && !final(c.err) {
 		s.hmu.Lock()
 		delete(s.handoffs, key)
 		s.hmu.Unlock()
@@ -558,6 +559,17 @@ func (s *CloudSource) Handoff(ctx context.Context, sub, code, liveGrant string) 
 	close(c.done)
 	return c.installed, c.err
 }
+
+// final reports an outcome a second post of the code must get again: a
+// refusal of the code or its grant, or a lost install. A held lease or a
+// temporary failure is not: the same code may be redeemed later.
+func final(err error) bool {
+	var held *leaseHeld
+	return !errors.As(err, &held) && (errors.Is(err, ErrInvalid) || errors.Is(err, ErrConflict))
+}
+
+// leaseHeld is the ErrConflict of a lease another redemption holds.
+type leaseHeld struct{ refusal }
 
 func closed(ch chan struct{}) bool {
 	select {
@@ -573,7 +585,7 @@ func (s *CloudSource) handoff(ctx context.Context, sub, code, liveGrant string) 
 	if err != nil {
 		return false, fmt.Errorf("ai: reading the connection: %w", err)
 	}
-	if s.usable(conn) && conn.GrantID != "" && conn.GrantID == liveGrant {
+	if s.holds(conn, liveGrant) {
 		return false, nil
 	}
 	now := s.now()
@@ -583,16 +595,20 @@ func (s *CloudSource) handoff(ctx context.Context, sub, code, liveGrant string) 
 		return false, fmt.Errorf("ai: taking the redeem lease: %w", err)
 	}
 	if !leased {
-		return false, refuse(ErrConflict, "another sign-in's AI handoff is being redeemed")
+		return false, &leaseHeld{refusal{kind: ErrConflict, msg: "another sign-in's AI handoff is being redeemed"}}
 	}
 	defer s.cleanup(func(ctx context.Context) {
 		if err := s.st.ReleaseAIRedeem(ctx, until); err != nil {
 			s.logger.Error("ai: releasing the redeem lease", "error", err)
 		}
 	})
-	// The generation to install on, read under the lease.
+	// The generation to install on, read under the lease; another process
+	// may have installed the live grant while this one waited for it.
 	if conn, err = s.st.AIConnection(ctx); err != nil {
 		return false, fmt.Errorf("ai: reading the connection: %w", err)
+	}
+	if s.holds(conn, liveGrant) {
+		return false, nil
 	}
 	tr, err := s.tokenRequest(ctx, url.Values{
 		"grant_type": {handoffGrantType},
@@ -615,11 +631,12 @@ func (s *CloudSource) handoff(ctx context.Context, sub, code, liveGrant string) 
 		// A grant that fails its checks is not left live.
 		s.cleanup(func(ctx context.Context) { s.revoke(ctx, tr.ClientID, tr.RefreshToken) })
 		if errors.Is(err, errKeysUnavailable) {
-			return false, refuse(ErrUnavailable, "the cloud's signing keys could not be read, try again: %v", err)
+			// The code is spent: no retry of it can succeed.
+			return false, refuse(ErrInvalid, "the cloud's signing keys could not be read, so the AI grant was not taken; the owner's next sign-in will retry: %v", err)
 		}
 		return false, refuse(ErrInvalid, "%v", err)
 	}
-	_, ok, err := s.st.InstallAIConnection(ctx, conn.Generation, Connection{Issuer: s.cfg.Issuer, Instance: s.cfg.Instance,
+	gen, ok, err := s.st.InstallAIConnection(ctx, conn.Generation, Connection{Issuer: s.cfg.Issuer, Instance: s.cfg.Instance,
 		ClientID: tr.ClientID, Account: sub, RefreshToken: tr.RefreshToken, GrantID: grant, ConnectedAt: &received, RefreshedAt: &received})
 	if err != nil {
 		s.cleanup(func(ctx context.Context) { s.revoke(ctx, tr.ClientID, tr.RefreshToken) })
@@ -633,8 +650,14 @@ func (s *CloudSource) handoff(ctx context.Context, sub, code, liveGrant string) 
 		exp = received.Add(time.Duration(tr.ExpiresIn) * time.Second)
 	}
 	s.mu.Lock()
-	s.tok, s.retryErr = cachedToken{value: tr.AccessToken, gen: conn.Generation + 1, exp: exp}, nil
+	s.tok, s.retryErr = cachedToken{value: tr.AccessToken, gen: gen, exp: exp}, nil
 	s.mu.Unlock()
-	s.logger.Info("ai connected to twillingate cloud by the owner's sign-in", "generation", conn.Generation+1, "account", sub)
+	s.logger.Info("ai connected to twillingate cloud by the owner's sign-in", "generation", gen, "account", sub)
 	return true, nil
+}
+
+// holds reports whether c is usable and holds liveGrant, the grant the
+// cloud says is live: a handoff then has nothing to do.
+func (s *CloudSource) holds(c Connection, liveGrant string) bool {
+	return s.usable(c) && c.GrantID != "" && c.GrantID == liveGrant
 }

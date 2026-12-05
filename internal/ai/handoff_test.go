@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -201,7 +202,8 @@ func TestHandoffWhenTheCloudIsDown(t *testing.T) {
 	if installed, err := cs.Handoff(context.Background(), "alice", code, ""); err != nil || !installed {
 		t.Fatalf("the retry = %v, %v", installed, err)
 	}
-	// Signing keys that cannot be read verify nothing: temporary, and the
+	// Signing keys that cannot be read verify nothing. The code is spent by
+	// then, so this is final: the owner's next sign-in tries again; the
 	// unchecked grant is revoked.
 	f.setOverride(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/.well-known/jwks.json" {
@@ -211,8 +213,8 @@ func TestHandoffWhenTheCloudIsDown(t *testing.T) {
 		f.mux.ServeHTTP(w, r)
 	}))
 	cs2, _ := newCloud(t, f, newMemStore())
-	if _, err := handoff(t, cs2, f, "alice", ""); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("unreadable JWKS: err = %v, want ErrUnavailable", err)
+	if _, err := handoff(t, cs2, f, "alice", ""); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "next sign-in") {
+		t.Fatalf("unreadable JWKS: err = %v, want ErrInvalid saying the next sign-in retries", err)
 	}
 	if l := f.live(); l[len(l)-1] {
 		t.Fatal("the unchecked grant is live")
@@ -334,5 +336,51 @@ func TestHandoffLostRaceIsAConflict(t *testing.T) {
 	}
 	if st.lease() != (time.Time{}) {
 		t.Error("the redeem lease was not released")
+	}
+}
+
+// Another process installed the live grant while this one waited for the
+// lease: re-read under the lease, it is declined, and nothing is sent.
+func TestHandoffDeclinesWhatAnotherInstalledMeanwhile(t *testing.T) {
+	f := newFakeIssuer(t)
+	st := newMemStore()
+	cs, _ := newCloud(t, f, st)
+	if _, err := handoff(t, cs, f, "alice", ""); err != nil {
+		t.Fatal(err)
+	}
+	live := st.get().GrantID
+	// A connection holding another grant at the first read, replaced by
+	// the live one just before the lease is taken.
+	st.mu.Lock()
+	st.conn.GrantID = "grant-old"
+	st.beforeLease = func() {
+		st.conn.GrantID = live
+	}
+	st.mu.Unlock()
+	n := f.tokenRequests.Load()
+	if installed, err := handoff(t, cs, f, "alice", live); err != nil || installed || f.tokenRequests.Load() != n {
+		t.Fatalf("handoff = %v, %v (requests %d → %d), want declined", installed, err, n, f.tokenRequests.Load())
+	}
+	if st.lease() != (time.Time{}) {
+		t.Error("the redeem lease was not released")
+	}
+}
+
+// A 409 for a held lease is not remembered: the same code is redeemed once
+// the lease is free.
+func TestHandoffRetriesACodeOnceTheLeaseFrees(t *testing.T) {
+	f := newFakeIssuer(t)
+	st := newMemStore()
+	cs, clk := newCloud(t, f, st)
+	if ok, _ := st.LeaseAIRedeem(context.Background(), clk.now(), clk.now().Add(30*time.Second)); !ok {
+		t.Fatal("lease")
+	}
+	code := f.handoff("alice")
+	if _, err := cs.Handoff(context.Background(), "alice", code, ""); !errors.Is(err, ErrConflict) {
+		t.Fatalf("under the lease: err = %v, want ErrConflict", err)
+	}
+	clk.add(31 * time.Second)
+	if installed, err := cs.Handoff(context.Background(), "alice", code, ""); err != nil || !installed {
+		t.Fatalf("the same code once the lease freed = %v, %v", installed, err)
 	}
 }

@@ -73,13 +73,12 @@ func readAIConnection(_ context.Context, row rowScanner) (store.AIConnection, er
 }
 
 // InstallAIConnection writes c at generation gen+1 while the generation is
-// gen, and returns what it replaced.
-func (d *DB) InstallAIConnection(ctx context.Context, gen int64, c store.AIConnection) (store.AIConnection, bool, error) {
-	var prev store.AIConnection
+// gen, and returns the generation it installed.
+func (d *DB) InstallAIConnection(ctx context.Context, gen int64, c store.AIConnection) (int64, bool, error) {
 	ok := false
 	err := d.tx(ctx, func(tx *sql.Tx) error {
-		var err error
-		if prev, err = readAIConnection(ctx, tx.QueryRowContext(ctx, aiConnectionSQL)); err != nil {
+		prev, err := readAIConnection(ctx, tx.QueryRowContext(ctx, aiConnectionSQL))
+		if err != nil {
 			return err
 		}
 		if prev.Generation != gen {
@@ -93,9 +92,9 @@ func (d *DB) InstallAIConnection(ctx context.Context, gen int64, c store.AIConne
 		return nil
 	})
 	if err != nil || !ok {
-		return store.AIConnection{}, false, err
+		return 0, false, err
 	}
-	return prev, true, nil
+	return gen + 1, true, nil
 }
 
 // RotateAIRefresh stores refresh, and grant unless it is empty, while the

@@ -352,6 +352,8 @@ type memStore struct {
 	readErr error
 	// beforeRotate runs once, at the start of the next rotate write.
 	beforeRotate func()
+	// beforeLease runs once, under mu, at the start of the next lease.
+	beforeLease func()
 	// leaseUntil is the redeem lease's end, zero when none is held.
 	leaseUntil time.Time
 	leases     int // leases taken
@@ -360,6 +362,10 @@ type memStore struct {
 func (m *memStore) LeaseAIRedeem(_ context.Context, now, until time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if hook := m.beforeLease; hook != nil {
+		m.beforeLease = nil
+		hook()
+	}
 	if !m.leaseUntil.IsZero() && m.leaseUntil.After(now) {
 		return false, nil
 	}
@@ -394,16 +400,15 @@ func (m *memStore) AIConnection(context.Context) (Connection, error) {
 	return m.conn, nil
 }
 
-func (m *memStore) InstallAIConnection(_ context.Context, gen int64, c Connection) (Connection, bool, error) {
+func (m *memStore) InstallAIConnection(_ context.Context, gen int64, c Connection) (int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.conn.Generation != gen {
-		return Connection{}, false, nil
+		return 0, false, nil
 	}
-	prev := m.conn
 	c.Generation, c.BrokenAt, c.LastError = gen+1, nil, ""
 	m.conn = c
-	return prev, true, nil
+	return c.Generation, true, nil
 }
 
 func (m *memStore) RotateAIRefresh(_ context.Context, gen int64, refresh, grant string, now time.Time) (bool, error) {

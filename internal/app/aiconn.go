@@ -21,9 +21,8 @@ func (a aiConnStore) AIConnection(ctx context.Context) (ai.Connection, error) {
 	return toAIConn(c), err
 }
 
-func (a aiConnStore) InstallAIConnection(ctx context.Context, gen int64, c ai.Connection) (ai.Connection, bool, error) {
-	prev, ok, err := a.st.InstallAIConnection(ctx, gen, fromAIConn(c))
-	return toAIConn(prev), ok, err
+func (a aiConnStore) InstallAIConnection(ctx context.Context, gen int64, c ai.Connection) (int64, bool, error) {
+	return a.st.InstallAIConnection(ctx, gen, fromAIConn(c))
 }
 
 func (a aiConnStore) RotateAIRefresh(ctx context.Context, gen int64, refresh, grant string, now time.Time) (bool, error) {

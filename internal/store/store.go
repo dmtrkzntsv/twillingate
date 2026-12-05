@@ -525,10 +525,10 @@ type Store interface {
 	// The cloud AI connection (spec §6.1, ai.go). AIConnection reads the
 	// one row, the zero value when there is none.
 	AIConnection(ctx context.Context) (AIConnection, error)
-	// InstallAIConnection writes c as the connection at generation gen+1,
-	// only while the generation is gen (false, nothing written,
-	// otherwise), and returns the connection it replaced.
-	InstallAIConnection(ctx context.Context, gen int64, c AIConnection) (AIConnection, bool, error)
+	// InstallAIConnection writes c as the connection at the next
+	// generation, only while the generation is gen (false, nothing
+	// written, otherwise), and returns the generation it installed.
+	InstallAIConnection(ctx context.Context, gen int64, c AIConnection) (int64, bool, error)
 	// RotateAIRefresh stores a rotated refresh token, and grant as the
 	// grant id unless it is empty, only while the connection is at gen,
 	// holds a token and is not broken.

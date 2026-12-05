@@ -168,7 +168,7 @@ func (h *host) registerAI(r *registrar) {
 		h.aiStatusTool)
 	// The console posts the handoff from its own sign-in: no MCP tool.
 	s := spec{Name: "ai_handoff", Method: "POST", Path: "/api/ai/handoff", RESTOnly: true,
-		Description: "Take the AI grant twillingate cloud offers in the instance owner's console sign-in: code is the token response's ai_handoff, live_grant its ai_grant. 200 {connected, account} once the grant is redeemed, checked and installed; 204 with no body when there is nothing to do (SPAM_FILTER off, AI_DSN not twillingate://, or a usable connection already holding the live grant). 400 for a static or API token, a code the cloud refused or a token that fails its checks; 409 while another handoff is being redeemed or when the connection changed meanwhile; 504 when the cloud cannot be reached (try again)."}
+		Description: "Take the AI grant twillingate cloud offers in the instance owner's console sign-in: code is the token response's ai_handoff, live_grant its ai_grant. 200 {connected, account} once the grant is redeemed, checked and installed; 204 with no body when there is nothing to do (SPAM_FILTER off, AI_DSN not twillingate://, or a usable connection already holding the live grant). 400 for a static or API token, a code the cloud refused, or a token that fails its checks or whose signing keys cannot be read (the owner's next sign-in retries); 409 while another handoff is being redeemed or when the connection changed meanwhile; 504 when the cloud cannot be reached (try again)."}
 	r.add(s, schemaFor[aiHandoffIn](), schemaFor[aiHandoffOut](), restWith(r, h.aiHandoffTool,
 		func(w http.ResponseWriter, _ *http.Request, out aiHandoffOut) {
 			if out.declined {

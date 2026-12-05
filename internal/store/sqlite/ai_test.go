@@ -25,13 +25,13 @@ func readConn(t *testing.T, db *DB) store.AIConnection {
 	return c
 }
 
-func install(t *testing.T, db *DB, gen int64, c store.AIConnection) (store.AIConnection, bool) {
+func install(t *testing.T, db *DB, gen int64, c store.AIConnection) (int64, bool) {
 	t.Helper()
-	prev, ok, err := db.InstallAIConnection(context.Background(), gen, c)
+	installed, ok, err := db.InstallAIConnection(context.Background(), gen, c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return prev, ok
+	return installed, ok
 }
 
 func aiNotifications(t *testing.T, db *DB) []store.Notification {
@@ -55,9 +55,9 @@ func TestAIConnectionAbsentIsZero(t *testing.T) {
 func TestInstallAIConnectionIsConditionalOnGeneration(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
-	prev, ok := install(t, db, 0, aiConn("acct-1", "rt-1"))
-	if !ok || prev.RefreshToken != "" {
-		t.Fatalf("first install: ok=%v prev=%+v", ok, prev)
+	installed, ok := install(t, db, 0, aiConn("acct-1", "rt-1"))
+	if !ok || installed != 1 {
+		t.Fatalf("first install: ok=%v generation=%d", ok, installed)
 	}
 	c := readConn(t, db)
 	if c.Generation != 1 || c.RefreshToken != "rt-1" || c.Account != "acct-1" || c.Issuer != "https://cloud.example" ||
@@ -71,13 +71,13 @@ func TestInstallAIConnectionIsConditionalOnGeneration(t *testing.T) {
 	if c := readConn(t, db); c.RefreshToken != "rt-1" || c.Generation != 1 {
 		t.Fatalf("a lost install changed the row: %+v", c)
 	}
-	// Broken, then replaced: the new one is not broken and the previous comes back.
+	// Broken, then replaced: the new one is not broken, at the next generation.
 	if _, err := db.BreakAIConnection(ctx, 1, "refused", aiNow); err != nil {
 		t.Fatal(err)
 	}
-	prev, ok = install(t, db, 1, aiConn("acct-2", "rt-2"))
-	if !ok || prev.RefreshToken != "rt-1" || prev.ClientID != "client-1" || prev.Generation != 1 {
-		t.Fatalf("replace: ok=%v prev=%+v", ok, prev)
+	installed, ok = install(t, db, 1, aiConn("acct-2", "rt-2"))
+	if !ok || installed != 2 {
+		t.Fatalf("replace: ok=%v generation=%d", ok, installed)
 	}
 	if c := readConn(t, db); c.Generation != 2 || c.BrokenAt != nil || c.LastError != "" || c.RefreshToken != "rt-2" {
 		t.Fatalf("after replace: %+v", c)
