@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -720,4 +721,67 @@ func TestFormClosedPrefersRedirect(t *testing.T) {
 	w := postURLEncoded(h, "contact", url.Values{"email": {"a"}, "$redirect": {"https://app.com/thanks"}},
 		map[string]string{"Referer": "https://app.com/contact"})
 	wantRedirect(t, w, "https://app.com/thanks#twillingate-form-error-contact")
+}
+
+// fakeWaker counts the checker's wakes.
+type fakeWaker struct{ n atomic.Int32 }
+
+func (w *fakeWaker) Wake() { w.n.Add(1) }
+
+// A submission is held for a spam check when AI is available and the
+// project's filter is on, and the checker is woken; otherwise it is not.
+func TestFormIngestHoldsWhenAIAvailableAndFilterOn(t *testing.T) {
+	off := false
+	for _, tc := range []struct {
+		name      string
+		available bool
+		filter    *bool
+		hold      bool
+	}{
+		{"available, filter on", true, nil, true},
+		{"available, filter off", true, &off, false},
+		{"unavailable", false, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forms := newFakeForms()
+			cfg := configtest.Load(t, nil)
+			reg := newTestRegistry(t,
+				[]manage.ProjectSpec{{Name: "App", AllowedOrigins: []string{testOrigin}, SpamFilter: tc.filter}},
+				map[int][2]string{0: {testKey, "web"}})
+			g, _ := geo.New("cloudflare://", t.TempDir(), slog.Default())
+			s := New(cfg, reg, &fakeQueue{}, g, fixedSalt{}, forms, slog.Default())
+			waker := &fakeWaker{}
+			s.WithSpamCheck(func() bool { return tc.available }, waker)
+			body := `{"key":"` + testKey + `","fields":{"email":"a@b.c"}}`
+			if w := postJSON(s, "contact", body, map[string]string{"Origin": testOrigin}); w.Code != http.StatusCreated {
+				t.Fatalf("status %d", w.Code)
+			}
+			if got := forms.calls[0].Hold; got != tc.hold {
+				t.Fatalf("Hold = %v, want %v", got, tc.hold)
+			}
+			wantWakes := int32(0)
+			if tc.hold {
+				wantWakes = 1
+			}
+			// A retry of the same id stores nothing new and wakes nobody.
+			postJSON(s, "contact", `{"key":"`+testKey+`","id":"`+forms.calls[0].Submission.ID+
+				`","fields":{"email":"a@b.c"}}`, map[string]string{"Origin": testOrigin})
+			if n := waker.n.Load(); n != wantWakes {
+				t.Fatalf("%d wakes, want %d", n, wantWakes)
+			}
+		})
+	}
+}
+
+// Without WithSpamCheck (a process that checks nothing) nothing is held.
+func TestFormIngestWithoutSpamCheckHoldsNothing(t *testing.T) {
+	forms := newFakeForms()
+	h := formServer(t, forms, slog.Default())
+	if w := postJSON(h, "contact", `{"key":"`+testKey+`","fields":{"email":"a@b.c"}}`,
+		map[string]string{"Origin": testOrigin}); w.Code != http.StatusCreated {
+		t.Fatalf("status %d", w.Code)
+	}
+	if forms.calls[0].Hold {
+		t.Fatal("held without a checker")
+	}
 }

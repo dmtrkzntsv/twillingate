@@ -52,6 +52,8 @@ beforeEach(() => {
   })
   vi.spyOn(endpoints, 'eventNames').mockResolvedValue({ events: [{ family: 'product', name: 'checkout', events: 120 }] })
   vi.spyOn(endpoints, 'eventRules').mockResolvedValue({ rules: [{ family: 'product', name: 'a', action: 'rename', to: 'b' }] })
+  vi.spyOn(endpoints, 'aiStatus').mockResolvedValue({ configured: true, mode: 'openrouter', connected: true, account: '',
+    models: { chat: '', decision: 'google/gemini-2.5-flash-lite' }, last_error: '' })
   vi.spyOn(endpoints, 'limits').mockResolvedValue({ limits: [], events_30d: { count: 10, from: '2026-09-11', to: '2026-10-10' } })
   vi.spyOn(endpoints, 'projectTabs').mockResolvedValue({ tabs })
   vi.spyOn(endpoints, 'projectActivity').mockResolvedValue({
@@ -96,6 +98,13 @@ function renderAt(path: string, client = testClient()) {
 }
 
 describe('Project', () => {
+  it('shows the instance-wide AI state in the Overview spam filter card', async () => {
+    renderAt('/projects/4/settings')
+    const card = await screen.findByRole('region', { name: 'Spam filter' })
+    expect(await within(card).findByText('google/gemini-2.5-flash-lite')).toBeInTheDocument()
+    expect(endpoints.aiStatus).toHaveBeenCalled()
+  })
+
   it('heads the page with a breadcrumb back to the projects', async () => {
     renderAt('/projects/4/settings')
     const nav = await screen.findByRole('navigation', { name: 'breadcrumb' })

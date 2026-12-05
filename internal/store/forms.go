@@ -218,3 +218,37 @@ type UnloggedEvent struct {
 	// it is set. It is still listed, so the job can mark it logged.
 	Err error
 }
+
+// SpamCheckDeadline is how long after its receipt a held submission waits
+// for its spam check. Past it the check is given up (spam_check 'failed')
+// and the submission released as genuine: the filter fails open, so a
+// slow or absent model never loses a lead.
+const SpamCheckDeadline = 2 * time.Minute
+
+// ClaimedCheck is a held submission a spam checker claimed
+// (ClaimSpamCheck): what the classifier is shown of it, and the claim
+// (ClaimedAt) that every later write for it must still match.
+type ClaimedCheck struct {
+	ProjectID  int64
+	ID         string
+	Form       string
+	ReceivedAt time.Time
+	ClaimedAt  time.Time
+	// Site is the page's host, Page its path, Referrer the referrer's
+	// host and Country the visitor's, from the held $form_submit event;
+	// empty when it does not read.
+	Site, Page, Referrer, Country string
+	// Purpose and ExpectedFields are the form's (its description, written
+	// by the owner, and the field names it keeps).
+	Purpose        string
+	ExpectedFields []string
+	Fields         map[string]string // as stored
+}
+
+// SpamVerdict is a spam check's outcome as the store writes it: Spam moves
+// the submission to the spam view silently, else it is released. Score is
+// the model's probability, nil when it did not answer.
+type SpamVerdict struct {
+	Spam  bool
+	Score *float64
+}

@@ -41,8 +41,9 @@ const (
 // widgets run on (nil: none, and both are refused), under the same
 // CONSOLE_QUERY_TIMEOUT and CONSOLE_QUERY_ROWS_MAX;
 // nat answers the query tool's structured queries and query widgets; al
-// are the alert operations (nil: every alert tool refuses).
-func Build(ctx context.Context, cfg *config.Config, reg *manage.Registry, ops *manage.Ops, rst reporting.Store, logger *slog.Logger, sql SQL, nat Native, al *alerts.Ops) (http.Handler, func() error, error) {
+// are the alert operations (nil: every alert tool refuses); opts add what
+// only the process knows (WithAIStatus).
+func Build(ctx context.Context, cfg *config.Config, reg *manage.Registry, ops *manage.Ops, rst reporting.Store, logger *slog.Logger, sql SQL, nat Native, al *alerts.Ops, opts ...Option) (http.Handler, func() error, error) {
 	db, err := readsql.Open(cfg.Console.DBPath, cfg.Console.QueryTimeout, cfg.Console.QueryMaxRows)
 	if err != nil {
 		return nil, nil, err
@@ -59,6 +60,11 @@ func Build(ctx context.Context, cfg *config.Config, reg *manage.Registry, ops *m
 		ingestURL: cfg.IngestURL, logger: logger, limits: limitsFrom(cfg),
 		ingestDisabled: cfg.IngestDisabled, monitorInterval: cfg.Monitor.Interval, monitorTimeout: cfg.Monitor.Timeout, sql: sql, native: nat, eventsDir: cfg.EventsDir,
 		queryTimeout: cfg.Console.QueryTimeout, queryRows: cfg.Console.QueryMaxRows, alerts: al}
+	aiCfg := cfg.AI
+	h.aiStatus = func(context.Context) AIStatus { return AIStatusFrom(aiCfg) }
+	for _, o := range opts {
+		o(h)
+	}
 	if nat != nil {
 		h.events = h.newHostEventCount()
 		// Counted from the start, so the first limits read (the Projects
@@ -149,8 +155,8 @@ func registryRules(reg *manage.Registry) reporting.RulesFunc {
 // server's routes in token mode with a password configured; a browser
 // opening any other address gets the console's 404 page (NotFoundPages).
 // The func() error closes the read DB.
-func NewHandler(ctx context.Context, cfg *config.Config, reg *manage.Registry, ops *manage.Ops, rst reporting.Store, logger *slog.Logger, sql SQL, nat Native, al *alerts.Ops) (http.Handler, func() error, error) {
-	protected, closeDB, err := Build(ctx, cfg, reg, ops, rst, logger, sql, nat, al)
+func NewHandler(ctx context.Context, cfg *config.Config, reg *manage.Registry, ops *manage.Ops, rst reporting.Store, logger *slog.Logger, sql SQL, nat Native, al *alerts.Ops, opts ...Option) (http.Handler, func() error, error) {
+	protected, closeDB, err := Build(ctx, cfg, reg, ops, rst, logger, sql, nat, al, opts...)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -409,6 +409,20 @@ interface Events30d {
  * The limits answer: the limits in force, the events of the last 30 days (absent when the server could not count
  * them), and whether INGEST_DISABLED refuses every ingest route (absent from a server older than the switch).
  */
+/**
+ * The instance-wide AI the form spam filter uses (`ai_status`): whether AI_DSN is set and how (`mode` null when not),
+ * whether it can be used now, the connected cloud account, the models (empty for a kind turned off) and the latest
+ * failed check's error.
+ */
+export interface AIStatus {
+  configured: boolean
+  mode: 'openrouter' | 'cloud' | null
+  connected: boolean
+  account: string
+  models: { chat: string; decision: string }
+  last_error: string
+}
+
 interface LimitsResponse {
   limits: Limit[]
   events_30d?: Events30d
@@ -998,6 +1012,7 @@ export const endpoints = {
   enableKey: (id: number, label: string) =>
     api<{ status: string }>(`/api/projects/${id}/keys/${encodeURIComponent(label)}/enable`, json('POST', {})),
   limits: () => api<LimitsResponse>('/api/limits'),
+  aiStatus: () => api<AIStatus>('/api/ai'),
   usage: (q: RangeQuery & { project_id?: number }) => api<UsageResponse>(`/api/usage${toQuery(q)}`),
   eventRules: (id: number) => api<{ rules: EventRule[] }>(`/api/projects/${id}/event-rules`),
   eventNames: (id: number, q: RangeQuery) => api<{ events: EventName[] }>(`/api/projects/${id}/event-names${toQuery(q)}`),

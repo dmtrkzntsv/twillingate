@@ -1101,6 +1101,24 @@ the latest call), `score` is the AI's probability (0 to 1) when it answered, and
 state at all has none. A project's `spam_filter` (`update_project`; on by
 default) turns the check of its new submissions off.
 
+**The spam check.** With AI configured on the instance (`AI_DSN`, see
+[deployment.md](deployment.md); `ai_status` says whether it is) and the
+project's `spam_filter` on, a new submission is held: its `check` is
+`pending`, it shows in the inbox, and it notifies nothing and its
+`$form_submit` event waits. The check runs in the background, a few seconds
+after the submission arrives. Spam moves it to the spam view (`by` `ai`, with
+its `score`) silently; anything else (not spam, or no usable answer from the
+model) settles it as `done` and delivers what it held: the submission
+notification, and `form_draft_created` for a draft it created, both stamped at
+release. A submission still unjudged 2 minutes after it arrived is released
+as genuine with `check` `failed`, so a slow, failing or removed model never
+loses one. The project's `spam_filter` is read again right before anything is
+sent: turned off meanwhile, nothing is sent and the submission is released
+with no `check` at all. A person's call made while a check is pending is
+final, and a verdict that arrives after the 2 minutes is dropped. A spent
+quota, a rate limit or a server error at the model pauses the checks for 30
+seconds; `ai_status` shows the error.
+
 An archived form's submissions are left out of every list, table and
 export (so of an archive or restore by filters too) until it is restored, and
 are purged with it `RETENTION_ARCHIVED_DAYS` after archiving, with their
@@ -1948,7 +1966,7 @@ form submissions](#collect-form-submissions).
 
 ## Answer questions with the data
 
-A connected session gets eighty-four tools: the thirty-four below, the fourteen
+A connected session gets eighty-five tools: the thirty-five below, the fourteen
 in [Collect form submissions](#collect-form-submissions), the three in
 [Notifications](#notifications), the eight in [Alerts](#alerts), and twenty-five
 that build the dashboards served at `/app/`, which are documented in
@@ -1967,6 +1985,7 @@ history starts where the files' does. `query`, the count of events in
 | --- | --- | --- |
 | `list_projects` | none | Every project with its `project_id`, name, `archived` and `archived_at` (RFC 3339, only when archived), `allowed_origins` and `spam_filter`, in the order `move_project` sets. Call this first — every other tool needs a `project_id` |
 | `limits` | none (no `project_id`) | The limits in force, each with a `group`, `name`, `value`, `unit` (`days`, `bytes`, `characters`, `seconds`; absent for a count) and `description`, in three groups: `retention` (`RETENTION_DAYS`, `RETENTION_ARCHIVED_DAYS`, `RETENTION_SPAM_DAYS`, `RETENTION_FORMS_DRAFT_DAYS`), `ingest`: `INGEST_LATE_DAYS`, then the wire format's fixed [limits](#limits) and [form limits](#form-submissions), and `alerts`: the live [alerts](#alerts) a project may have (100). A setting carries its `setting` and `default`; a fixed limit neither. `zero` says what 0 means where it is not the number (`kept forever`). Nothing in ingest is capped; `alerts` holds the live alerts a project may have. The output also carries `events_30d`, `{count, from, to}`: the events in the event files from `from` through `to` (the 30 days ending today, UTC), of every project and every family but the availability checks, rules applied (what the server's disk and its dashboards' scans of a month follow), counted at most every 5 minutes: a call past the 5 minutes answers the previous count and starts the next, one past 10 waits for it, so the count is never more than 10 minutes old. Absent when the last count failed, `CONSOLE_QUERY_TIMEOUT` included (a failure is logged once and kept for the same 5 minutes), and on a server that cannot read the files. And `ingest_disabled`, `true` when `INGEST_DISABLED` is set and every ingest route refuses with `429` |
+| `ai_status` | none (no `project_id`) | The AI the form [spam check](#collect-form-submissions) uses, for the whole instance: `configured` (`AI_DSN` is set), `mode` (`openrouter`: OpenRouter with the instance's own key; `cloud`: through twillingate cloud; `null` when not configured), `connected` (AI can be used now; always `true` for `openrouter`), `account` (the connected cloud account; empty otherwise), `models` (`{chat, decision}`, empty for a kind turned off) and `last_error` (the latest failed check's HTTP status and error type, empty once a check succeeds again). Set in the server's environment; a project opts out with `update_project` `spam_filter` |
 | `list_attributes` | `from`, `to` (optional: the last 30 days; at most 400 days) | The project's attributes from the event files, rules applied, busiest first: each key's `events` (the product events and measures of the range that carried it) and `values` (its distinct values over the range), `received`, `blocked` and `aliases` (the keys renamed or merged into it; absent when none) — for the 500 busiest keys plus every key a rule names (`received` false when none carried it: a blocked key always, its values hidden from every read); a key renamed away reads as its target and is listed only in its target's `aliases`. Also `keys_total`, the distinct keys received. A key's `values` past 1,024 are estimated (about ±2%). A range with more keys than the engine counts in one pass is refused: narrow it |
 | `usage` | `project_id` (optional: every project), `from`, `to` (optional: the last 30 days) | Per project, from the event files: `views`, product `events` and measure `samples` per day and in total, and apart from those the availability `checks` (every row of the `checks` table, see [Monitoring](#monitoring)), `last_received_at` (when the newest event arrived, availability checks aside, whatever the range; `null` for an archived project unless `project_id` names it), `first_day` (the oldest day the files hold; a month's file counts from its first day), and `size` (`{total_bytes, measured_at}`: the project's event file bytes as the daily pass of the process that keeps the files last measured them, at 03:00 UTC and at start; `null` until the first measurement), with each day's measured `total_bytes` in the series (`null` on days not measured); plus the database's size on disk now and per day (`database_series`), and what the server keeps on disk, the database file and every project's event files (Parquet, logs and derived tables, as the daily pass last measured them), now (`disk_bytes`) and per day (`disk_series`, `null` on days the database was not measured) |
 | `views_overview` | `kind` (optional) | Per day: visitors (distinct per day: an actor seen under two kinds on one day counts once), views, and the `sessions` table's sessions, bounces, `duration_sec`, `bounce_rate` and `avg_session_sec` (a day with views but no session reads `0` for each), over every kind unless `kind` filters one. Today included. At most 1,000 days, the earliest |
@@ -2065,6 +2084,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 | `GET` | `/api/projects` | `list_projects` | — |
 | `GET` | `/api/project-activity` | `project_activity`, REST only: no MCP tool | — → `{"projects":[{"project_id","last_event_day","new_submissions","forms","draft_forms"}]}` for every live project: the day of the newest event in the event files (availability checks aside), looked for from the month of the newest file back to the oldest, so null only when there is none. The days are read in the background at most every 5 minutes, every 30 seconds after a read that failed, and a request answers the last days at once (a project with files but no day yet is looked at again, in its newest month, every 30 seconds), the submissions to live forms the console has not read, its live forms, and how many of them are drafts waiting to be approved |
 | `GET` | `/api/limits` | `limits` | — |
+| `GET` | `/api/ai` | `ai_status` | — → `{"configured","mode","connected","account","models":{"chat","decision"},"last_error"}` |
 | `GET` | `/api/usage` | `usage` | query: `project_id`, `from`, `to` |
 | `GET` | `/api/projects/{project_id}/attributes` | `list_attributes` | query: `from`, `to` → `{"project_id","from","to","attributes":[{"key","events","values","received","blocked","aliases"}],"keys_total"}`; `aliases` is absent when empty |
 | `POST` | `/api/projects` | `create_project` | body: `name`, `allowed_origins`, `attributes`, `skip_key` → 201 |

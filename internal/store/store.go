@@ -494,6 +494,31 @@ type Store interface {
 	// A row whose stored event does not read is listed with Err set and a
 	// zero Event, and counts toward limit; only a failed read is an error.
 	PendingSubmissions(ctx context.Context, before time.Time, limit int) ([]PendingSubmission, error)
+	// ClaimSpamCheck claims up to limit held submissions, oldest first,
+	// for a spam check: those pending, unclaimed and received within
+	// SpamCheckDeadline of now. A claim sets spam_claimed_at to now and is
+	// never taken again, so a second claimant never pays for the same row;
+	// a claim left by a crash is given up at the deadline.
+	ClaimSpamCheck(ctx context.Context, now time.Time, limit int) ([]ClaimedCheck, error)
+	// ApplySpamVerdict writes v for c in one transaction, only while c is
+	// still pending under the same claim and within the deadline at now
+	// (false, and nothing written, otherwise: a person's call, a give-up
+	// or a late verdict stands). Spam sets spam_at (now) and spam_by 'ai'
+	// and notifies nothing; not spam releases what the row owes. Both
+	// record the score and settle the check (done).
+	ApplySpamVerdict(ctx context.Context, c ClaimedCheck, v SpamVerdict, now time.Time) (bool, error)
+	// GiveUpSpamChecks settles up to limit held submissions whose deadline
+	// has passed at now as failed and releases what they owe, in one
+	// transaction, and returns how many.
+	GiveUpSpamChecks(ctx context.Context, now time.Time, limit int) (int, error)
+	// ReleaseUnchecked releases c without a check (spam_check NULL: never
+	// subject to one), only while it is pending under the same claim and
+	// within the deadline: the project turned its filter off, or AI is
+	// unavailable.
+	ReleaseUnchecked(ctx context.Context, c ClaimedCheck, now time.Time) error
+	// ProjectSpamFilter reads a live project's spam_filter from the
+	// database; ErrNotFound for an unknown or archived project.
+	ProjectSpamFilter(ctx context.Context, projectID int64) (bool, error)
 	// AttributeSubmission stores ev's referrer and UTMs as p's attribution
 	// and, when p.WriteEvent, leaves ev in the outbox (UnloggedEvents),
 	// all in one write. A submission no longer pending (deleted, or

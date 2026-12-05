@@ -9,14 +9,14 @@ import InstallSection from '@/components/projects/InstallSection'
 import KeysSection from '@/components/projects/KeysSection'
 import DomainsSection from '@/components/projects/DomainsSection'
 import MonitoringSection from '@/components/projects/MonitoringSection'
-import SpamFilterCard from '@/components/projects/SpamFilterCard'
+import SpamFilterCard, { AIStatusNote } from '@/components/projects/SpamFilterCard'
 import OriginsSection from '@/components/projects/OriginsSection'
 import UsageSection from '@/components/projects/UsageSection'
 import { Button } from '@/components/ui/button'
 import type { ProjectActions } from '@/hooks/use-project-actions'
 import type { DashboardsResponse, Project } from '@/lib/api'
 import { rangeParams, SETTINGS_SECTIONS, settingsPath, type SettingsSection } from '@/lib/project-tabs'
-import { keysQuery } from '@/lib/queries'
+import { aiStatusQuery, keysQuery } from '@/lib/queries'
 import { resolve } from '@/lib/ranges'
 import { chooseSelection } from '@/lib/selection'
 import { readStoredRange } from '@/lib/stored-range'
@@ -53,6 +53,7 @@ const defaultRange = (section: SettingsSection) => (section === 'overview' ? '30
 export default function SetupTab({ project, dash, actions, section }: Props) {
   const id = project.project_id
   const keysQ = useQuery({ ...keysQuery(id), enabled: section === 'overview' && !project.archived })
+  const aiQ = useQuery({ ...aiStatusQuery, enabled: section === 'overview' && !project.archived })
   const [url, setURL] = useSearchParams()
   const sel = chooseSelection(url, readStoredRange() ?? { range: defaultRange(section) }, [], { project: false, range: true })
   const tz = dash?.timezone ?? 'UTC'
@@ -74,7 +75,7 @@ export default function SetupTab({ project, dash, actions, section }: Props) {
       {section === 'overview' && !project.archived && (
         <>
           <InstallSection project={project} keys={keysQ.data?.keys} error={keysQ.error} onRetry={() => void keysQ.refetch()} note={keysQ.data?.note} domainsPath={settingsPath(id, 'domains', rangeParams(url).toString())} />
-          <SpamFilterCard project={project} pending={actions.pending} onSave={(body) => actions.update(id, body)} />
+          <SpamFilterCard project={project} pending={actions.pending} onSave={(body) => actions.update(id, body)} aiStatus={<AIStatusNote status={aiQ.data} />} />
           <KeysSection
             keys={keysQ.data?.keys}
             error={keysQ.error}

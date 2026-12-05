@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Switch } from '@/components/ui/switch'
-import type { Project } from '@/lib/api'
+import type { AIStatus, Project } from '@/lib/api'
 
 interface Props {
   project: Project
@@ -35,5 +35,46 @@ export default function SpamFilterCard({ project, pending, onSave, aiStatus }: P
       </p>
       {aiStatus}
     </section>
+  )
+}
+
+/**
+ * The instance's AI state under the card: not configured, OpenRouter with
+ * its models, or the cloud (whose Connect comes with the cloud connection),
+ * and the latest failed check's error. Nothing until the status arrives.
+ */
+export function AIStatusNote({ status }: { status?: AIStatus }) {
+  if (!status) return null
+  if (!status.configured) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        AI is not configured on this instance, so nothing is checked. The switch still applies once it is (AI_DSN).
+      </p>
+    )
+  }
+  const models = [
+    { label: 'Decision model', name: status.models.decision },
+    { label: 'Chat model', name: status.models.chat },
+  ].filter((m) => m.name)
+  return (
+    <div className="flex min-w-0 flex-col gap-1 rounded-md bg-muted/50 p-3 text-sm">
+      <p>
+        {status.mode === 'openrouter' ? 'AI: OpenRouter, with this instance\'s key' : `AI: through twillingate cloud, ${status.connected ? 'connected' : 'not connected'}`}
+        {status.account && <> as {status.account}</>}
+        {' · '}
+        <span className="text-muted-foreground">applies to every project on this instance</span>
+      </p>
+      {models.length > 0 && (
+        <dl className="grid grid-cols-1 gap-x-3 sm:grid-cols-[auto_1fr]">
+          {models.map((m) => (
+            <div key={m.label} className="contents">
+              <dt className="text-muted-foreground">{m.label}</dt>
+              <dd className="min-w-0 break-all font-mono text-xs leading-5">{m.name}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {status.last_error && <p className="break-words text-destructive">Last error: {status.last_error}</p>}
+    </div>
   )
 }
