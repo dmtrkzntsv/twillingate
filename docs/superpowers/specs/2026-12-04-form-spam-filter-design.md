@@ -244,7 +244,7 @@ lost). The deadline is short (§5.4).
 - `update_project`: `spam_filter` boolean; `list_projects` shows it.
 - `ai_status` (MCP) / `GET /api/ai`: `{configured, mode:
   "openrouter"|"cloud"|null, connected, account, models: {chat, decision},
-  last_error}`.
+  last_error, paused}` (`paused`: connected, but the cloud is briefly unreachable and new submissions go straight to the inbox).
 - REST only, console: `POST /api/ai/connect` (start), `POST
   /api/ai/connect/finish`, `POST /api/ai/disconnect` (§6).
 
