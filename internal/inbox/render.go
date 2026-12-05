@@ -89,7 +89,7 @@ func Render(n store.Notification) notify.Message {
 		m.Body = n.Fields["reason"] + "."
 	case store.NotifyAIDisconnected:
 		m.Title = "AI disconnected from twillingate cloud"
-		m.Body = sentences(strings.TrimSuffix(n.Fields["reason"], ".")+".",
+		m.Body = sentences(sentence(n.Fields["reason"]),
 			"Form submissions are not checked for spam until someone connects again from a project's settings.")
 	default:
 		m.Title = n.Type
@@ -186,6 +186,15 @@ func sentences(parts ...string) string {
 		}
 	}
 	return strings.Join(kept, " ")
+}
+
+// sentence is s ended by one full stop; empty when s is.
+func sentence(s string) string {
+	s = strings.TrimSuffix(strings.TrimSpace(s), ".")
+	if s == "" {
+		return ""
+	}
+	return s + "."
 }
 
 // subject is what n is about: its Subject, else the named field.

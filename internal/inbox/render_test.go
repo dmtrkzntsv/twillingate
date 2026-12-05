@@ -100,6 +100,9 @@ func TestRenderGolden(t *testing.T) {
 	long := sample(store.NotifyUptimeStillDown)
 	long.CreatedAt = time.Date(2026, 11, 9, 11, 0, 0, 0, time.UTC)
 	cases["uptime_still_down_2d3h"] = long
+	bare := sample(store.NotifyAIDisconnected)
+	bare.Fields = map[string]string{}
+	cases["ai_disconnected_no_reason"] = bare
 
 	for key, n := range cases {
 		got := rendered{Inbox: inbox.Render(n), Outgoing: inbox.Outgoing(n, "https://c.example")}

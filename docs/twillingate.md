@@ -1224,7 +1224,7 @@ its own way. The examples are titles.
 | `alert_still_breached` | a reminder while it stays breached: `Signup conversion: still 2.1%`; a metric alert reminds once for each later day its window ends on, a silence alert every `NOTIFY_REMIND_HOURS` |
 | `alert_recovered` | an evaluation no longer breaches: `Signup conversion: back to 3.4%`, with how long it was breached (`fields.since`, `fields.until`) |
 | `alert_broken` | the alert cannot be evaluated (for instance an event it names was renamed): `Signup conversion is broken`, once; `fields.reason` says why. An evaluation that is ok or has no data clears the break silently. A breach under it is kept, so a later breach does not announce again, and an ok then recovers it as usual (`alert_recovered`) |
-| `ai_disconnected` | twillingate cloud refused the instance's AI connection for good (the grant was revoked, expired or replayed, the account that approved it is no longer a member, or the client or instance is gone at the cloud): `AI disconnected from twillingate cloud`, once per break; `fields.reason` says why. It has no project. Form submissions are not checked for spam until someone connects again |
+| `ai_disconnected` | twillingate cloud refused the instance's AI connection for good (the grant was revoked, expired or replayed, the account that approved it is no longer a member, or the client or instance is gone at the cloud): `AI disconnected from twillingate cloud`, once per break; `fields.reason` says why, and the body opens with it when there is one. It has no project; the console's inbox shows it with an **Open spam filter settings** link. Form submissions are not checked for spam until someone connects again |
 
 ### Delivery
 
