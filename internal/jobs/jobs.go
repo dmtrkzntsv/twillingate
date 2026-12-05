@@ -124,7 +124,7 @@ type Runner struct {
 
 // AIRefresher is the cloud AI connection (ai.CloudSource): the daily pass
 // refreshes it once, so a quiet instance stays inside the cloud's idle
-// limit, and it drops its expired connect attempts.
+// limit.
 type AIRefresher interface {
 	RefreshDaily(ctx context.Context)
 }

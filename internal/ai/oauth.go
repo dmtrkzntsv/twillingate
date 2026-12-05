@@ -3,8 +3,6 @@ package ai
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,8 +13,8 @@ import (
 	"github.com/dmtrkzntsv/twillingate/internal/config"
 )
 
-// The OAuth transport to the cloud issuer: registration, the token
-// endpoint (code exchange, handoff redemption and refresh), revocation, and the requests under
+// The OAuth transport to the cloud issuer: the token endpoint (handoff
+// redemption and refresh), revocation, and the requests under
 // them, which follow no redirect and go over plain http only where allowed.
 
 type tokenReply struct {
@@ -65,31 +63,6 @@ func readOAuthError(status int, body []byte) error {
 		oe.Code = b.Error
 	}
 	return oe
-}
-
-// register registers the instance's public client and returns its id.
-func (s *CloudSource) register(ctx context.Context) (string, error) {
-	body, _ := json.Marshal(map[string]any{
-		"client_name":                clientName,
-		"redirect_uris":              []string{s.redirectURI()},
-		"grant_types":                []string{"authorization_code", "refresh_token"},
-		"response_types":             []string{"code"},
-		"token_endpoint_auth_method": "none",
-	})
-	status, raw, err := s.post(ctx, "/oauth/register", "application/json", body)
-	if err != nil {
-		return "", refuse(ErrUnavailable, "registering with twillingate cloud: %v", err)
-	}
-	if status != http.StatusCreated && status != http.StatusOK {
-		return "", refuse(ErrUnavailable, "registering with twillingate cloud: %v", readOAuthError(status, raw))
-	}
-	var out struct {
-		ClientID string `json:"client_id"`
-	}
-	if json.Unmarshal(raw, &out) != nil || out.ClientID == "" {
-		return "", refuse(ErrUnavailable, "registering with twillingate cloud: no client_id in the answer")
-	}
-	return out.ClientID, nil
 }
 
 // revoke asks the cloud to revoke the grant refresh belongs to. Best
@@ -166,14 +139,4 @@ func (s *CloudSource) checkIssuer() error {
 		return nil
 	}
 	return fmt.Errorf("ai: refusing plain http to a non-loopback cloud issuer")
-}
-
-// randomToken is 32 random bytes, base64url: a state or a PKCE verifier
-// (43 characters).
-func randomToken() string {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
 }

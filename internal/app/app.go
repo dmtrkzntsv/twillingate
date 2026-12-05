@@ -220,9 +220,9 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 	}
 
 	// The cloud AI connection (AI_DSN=twillingate://, spec §6): every
-	// process with the console starts, finishes and clears it and reads
-	// its state; the one that runs the checker refreshes it and holds the
-	// access token, in memory.
+	// process with the console reads its state and takes the handoff the
+	// owner's sign-in carries; the one that runs the checker refreshes it
+	// and holds the access token, in memory.
 	var cloud *ai.CloudSource
 	if cfg.AI.Mode == config.AIModeCloud {
 		cloud = ai.NewCloud(ai.CloudConfigFrom(cfg), aiConnStore{st}, nil, logger)
@@ -233,7 +233,7 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 	// sweep runs whether or not AI is configured, so a row an earlier run
 	// held is released at its deadline. With twillingate:// AI is
 	// available while the cloud connection is usable, as the database
-	// says (the console may change it).
+	// says (a handoff may replace it).
 	var checker *spam.Checker
 	aiAvailable := func() bool { return false }
 	if archiveLog != nil {
@@ -254,7 +254,7 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 		case config.AIModeCloud:
 			cls = spam.New(ai.New(cfg.AI, cloud, nil))
 			aiAvailable = cloud.Available
-			logger.Info("form submissions are checked for spam through twillingate cloud once it is connected from the console",
+			logger.Info("form submissions are checked for spam through twillingate cloud once the owner signs in to the console",
 				"chat_model", cfg.AI.Model, "decision_model", cfg.AI.DecisionModel, "connected", cloud.Available())
 		}
 		checker = spam.NewChecker(st, cls, logger)
@@ -278,13 +278,11 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 		return s, nil
 	})
 	apiOpts := []api.Option{aiStatus}
-	if cloud != nil {
-		apiOpts = append(apiOpts, api.WithAIConnect(cloud))
-		// The handoff from the owner's sign-in is taken only while the
-		// instance checks submissions: SPAM_FILTER off answers 204.
-		if cfg.AI.SpamFilter {
-			apiOpts = append(apiOpts, api.WithAIHandoff(cloud))
-		}
+	// The handoff from the owner's sign-in is taken only while the
+	// instance checks submissions through the cloud: otherwise it answers
+	// 204.
+	if cloud != nil && cfg.AI.SpamFilter {
+		apiOpts = append(apiOpts, api.WithAIHandoff(cloud))
 	}
 
 	runner := jobs.New(st, cfg, reg, salter, logger, time.Now)

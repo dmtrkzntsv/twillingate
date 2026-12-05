@@ -90,7 +90,7 @@ func Render(n store.Notification) notify.Message {
 	case store.NotifyAIDisconnected:
 		m.Title = "AI disconnected from twillingate cloud"
 		m.Body = sentences(sentence(n.Fields["reason"]),
-			"Form submissions are not checked for spam until someone connects again from a project's settings.")
+			"Spam checks are paused until the instance owner signs in to the console again.")
 	default:
 		m.Title = n.Type
 	}

@@ -21,15 +21,6 @@ func (a aiConnStore) AIConnection(ctx context.Context) (ai.Connection, error) {
 	return toAIConn(c), err
 }
 
-func (a aiConnStore) AddAIAttempt(ctx context.Context, at ai.Attempt, now time.Time) error {
-	return a.st.AddAIAttempt(ctx, store.AIAttempt(at), now)
-}
-
-func (a aiConnStore) TakeAIAttempt(ctx context.Context, state, sub string, now time.Time) (ai.Attempt, bool, error) {
-	at, ok, err := a.st.TakeAIAttempt(ctx, state, sub, now)
-	return ai.Attempt(at), ok, err
-}
-
 func (a aiConnStore) InstallAIConnection(ctx context.Context, gen int64, c ai.Connection) (ai.Connection, bool, error) {
 	prev, ok, err := a.st.InstallAIConnection(ctx, gen, fromAIConn(c))
 	return toAIConn(prev), ok, err
@@ -53,13 +44,4 @@ func (a aiConnStore) BreakAIConnection(ctx context.Context, gen int64, reason st
 
 func (a aiConnStore) SetAIError(ctx context.Context, gen int64, msg string) error {
 	return a.st.SetAIError(ctx, gen, msg)
-}
-
-func (a aiConnStore) DisconnectAI(ctx context.Context) (ai.Connection, error) {
-	prev, err := a.st.DisconnectAI(ctx)
-	return toAIConn(prev), err
-}
-
-func (a aiConnStore) DeleteExpiredAIAttempts(ctx context.Context, now time.Time) (int, error) {
-	return a.st.DeleteExpiredAIAttempts(ctx, now)
 }

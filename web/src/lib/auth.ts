@@ -432,19 +432,6 @@ export function refreshAccess(): Promise<boolean> {
 }
 
 /**
- * Makes sure a request sent now carries an access token: after a page load
- * the access token (memory only) is gone while the refresh token stays, so
- * this redeems it first (shared with any refresh in flight). A request that
- * must go out once, such as finishing a single-use connect, waits on it
- * rather than draw a 401 and a retry. Resolves at once with a live token, a
- * pasted one, or nothing to refresh with.
- */
-export async function ensureAccess(): Promise<void> {
-  if (getAuthHeader() || !credential(REFRESH_TOKEN_KEY)) return
-  await refreshAccess()
-}
-
-/**
  * Forgets every credential this app holds, in this tab and the others:
  * the in-memory access token, the session's refresh and pasted tokens,
  * and every `twillingate.*` key in localStorage (client id, endpoints,

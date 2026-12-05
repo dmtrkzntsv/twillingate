@@ -207,7 +207,7 @@ describe('Inbox', () => {
       project_id: undefined,
       project: undefined,
       title: 'AI disconnected from twillingate cloud',
-      body: 'Form submissions are not checked for spam until someone connects again from a project\'s settings.',
+      body: 'Spam checks are paused until the instance owner signs in to the console again.',
       path: '/inbox',
     })
     active = [ai, down]

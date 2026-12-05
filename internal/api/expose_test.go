@@ -26,9 +26,8 @@ func TestEveryToolChoosesATransport(t *testing.T) {
 		"preview_widget":     true,                           // the console editor's Run query
 		"widget_stream":      true,                           // the console's dashboard load, as Server-Sent Events
 		"mark_form_seen":     true, "project_activity": true, // the console's own read mark and badges
-		"event_names": true,                                                   // the Settings → Events tab's event list
-		"ai_connect":  true, "ai_connect_finish": true, "ai_disconnect": true, // the console's browser connect flow
-		"ai_handoff": true, // the console's own sign-in hands the AI grant over
+		"event_names": true, // the Settings → Events tab's event list
+		"ai_handoff":  true, // the console's own sign-in hands the AI grant over
 	}
 	seen := map[string]string{}
 	tools := 0

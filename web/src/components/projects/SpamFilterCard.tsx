@@ -1,17 +1,9 @@
-import { useId, useState, type ReactNode } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useId, type ReactNode } from 'react'
 import { ChevronDownIcon } from 'lucide-react'
-import { useLocation } from 'react-router'
-import ConfirmDialog from '@/components/ConfirmDialog'
 import LoadError from '@/components/projects/LoadError'
-import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Switch } from '@/components/ui/switch'
-import { rememberConnectReturn } from '@/lib/ai-connect'
-import { endpoints, type AIStatus, type Project } from '@/lib/api'
-import { currentAppPath } from '@/lib/auth'
-import { aiStatusQuery } from '@/lib/queries'
-import { toastError } from '@/lib/toast-error'
+import type { AIStatus, Project } from '@/lib/api'
 
 /** Small error text on the card's panels: darker than --destructive in the light theme, so it reads at 4.5:1 there. */
 const ERROR_TEXT = 'text-red-700 dark:text-red-400'
@@ -190,77 +182,6 @@ function AIState({ status }: { status: AIStatus }) {
           </Disclosure>
         </div>
       )}
-      {cloud && <CloudActions status={status} />}
     </>
-  )
-}
-
-/** What the connect came back with, when it failed: AICallback puts it in the navigation state. */
-function connectError(state: unknown): string | undefined {
-  const v = (state as { aiConnectError?: unknown } | null)?.aiConnectError
-  return typeof v === 'string' && v !== '' ? v : undefined
-}
-
-/**
- * Connect sends the browser to the cloud, which signs the user in and asks
- * them to approve AI use attributed to their account, then comes back to
- * /ai/callback and on to this page; a failed or cancelled one comes back
- * here with why, and **Try again** starts afresh. Disconnect asks first.
- */
-function CloudActions({ status }: { status: AIStatus }) {
-  const client = useQueryClient()
-  const location = useLocation()
-  const [confirm, setConfirm] = useState(false)
-  // From the answer until the browser leaves: the mutation is no longer pending, the page not gone yet.
-  const [leaving, setLeaving] = useState(false)
-  const connect = useMutation({
-    mutationFn: () => {
-      const back = currentAppPath()
-      rememberConnectReturn(back)
-      return endpoints.aiConnect(back)
-    },
-    onSuccess: ({ authorize_url }) => {
-      setLeaving(true)
-      window.location.assign(authorize_url)
-    },
-    onError: toastError,
-  })
-  const disconnect = useMutation({
-    mutationFn: () => endpoints.aiDisconnect(),
-    onSettled: () => client.invalidateQueries({ queryKey: aiStatusQuery.queryKey }),
-    onError: toastError,
-  })
-  const connecting = connect.isPending || leaving
-  const pending = connecting || disconnect.isPending
-  const failed = status.connected ? undefined : connectError(location.state)
-  return (
-    <div className="flex flex-col gap-2 pt-1">
-      {failed && (
-        <p role="alert" className={ERROR_TEXT}>
-          {failed}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        {!status.connected && (
-          <Button size="sm" disabled={pending} onClick={() => connect.mutate()}>
-            {connecting ? 'Connecting…' : failed ? 'Try again' : broken(status) ? 'Reconnect' : 'Connect'}
-          </Button>
-        )}
-        {status.account && (
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => setConfirm(true)}>
-            Disconnect
-          </Button>
-        )}
-      </div>
-      {!status.connected && <p className="text-xs text-muted-foreground">You sign in at twillingate cloud; AI use is attributed to your account.</p>}
-      <ConfirmDialog
-        open={confirm}
-        onOpenChange={setConfirm}
-        title="Disconnect AI?"
-        description="Form submissions on every project of this instance stop being checked for spam until someone connects again. The cloud is asked to revoke the grant."
-        action="Disconnect AI"
-        onAction={() => disconnect.mutate()}
-      />
-    </div>
   )
 }

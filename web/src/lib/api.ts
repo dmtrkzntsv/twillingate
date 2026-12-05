@@ -1016,12 +1016,6 @@ export const endpoints = {
     api<{ status: string }>(`/api/projects/${id}/keys/${encodeURIComponent(label)}/enable`, json('POST', {})),
   limits: () => api<LimitsResponse>('/api/limits'),
   aiStatus: () => api<AIStatus>('/api/ai'),
-  /** Starts connecting the instance to twillingate cloud's AI: the cloud page to send the browser to, which comes back to /ai/callback. */
-  aiConnect: (returnTo: string) => api<{ authorize_url: string }>('/api/ai/connect', json('POST', { return_to: returnTo })),
-  /** Finishes a connect with what the cloud sent back to /ai/callback; answers the page it was started from. */
-  aiConnectFinish: (body: { code: string; state: string; iss?: string }) =>
-    api<{ return_to: string }>('/api/ai/connect/finish', json('POST', body)),
-  aiDisconnect: () => api<{ disconnected: boolean }>('/api/ai/disconnect', json('POST', {})),
   usage: (q: RangeQuery & { project_id?: number }) => api<UsageResponse>(`/api/usage${toQuery(q)}`),
   eventRules: (id: number) => api<{ rules: EventRule[] }>(`/api/projects/${id}/event-rules`),
   eventNames: (id: number, q: RangeQuery) => api<{ events: EventName[] }>(`/api/projects/${id}/event-names${toQuery(q)}`),

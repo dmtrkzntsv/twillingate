@@ -523,13 +523,8 @@ type Store interface {
 	ProjectSpamFilter(ctx context.Context, projectID int64) (bool, error)
 
 	// The cloud AI connection (spec §6.1, ai.go). AIConnection reads the
-	// one row, the zero value when AI was never connected.
+	// one row, the zero value when there is none.
 	AIConnection(ctx context.Context) (AIConnection, error)
-	// AddAIAttempt stores a connect attempt and deletes those expired at now.
-	AddAIAttempt(ctx context.Context, a AIAttempt, now time.Time) error
-	// TakeAIAttempt consumes the attempt named state, only when sub
-	// started it and it has not expired at now; false when none is.
-	TakeAIAttempt(ctx context.Context, state, sub string, now time.Time) (AIAttempt, bool, error)
 	// InstallAIConnection writes c as the connection at generation gen+1,
 	// only while the generation is gen (false, nothing written,
 	// otherwise), and returns the connection it replaced.
@@ -552,12 +547,6 @@ type Store interface {
 	// SetAIError records msg as the connection's last error, only at gen
 	// and while not broken.
 	SetAIError(ctx context.Context, gen int64, msg string) error
-	// DisconnectAI bumps the generation, clears the credential and the
-	// account, deletes every attempt, and returns the connection it
-	// cleared.
-	DisconnectAI(ctx context.Context) (AIConnection, error)
-	// DeleteExpiredAIAttempts deletes the attempts expired at now.
-	DeleteExpiredAIAttempts(ctx context.Context, now time.Time) (int, error)
 	// AttributeSubmission stores ev's referrer and UTMs as p's attribution
 	// and, when p.WriteEvent, leaves ev in the outbox (UnloggedEvents),
 	// all in one write. A submission no longer pending (deleted, or

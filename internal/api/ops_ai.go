@@ -40,9 +40,9 @@ type AIStatus struct {
 	LastError  string
 }
 
-// AIStatusFrom is the state AI_DSN alone gives: off; OpenRouter, always
-// connected; or the cloud, not connected until its connection (Task 11's
-// token source) says otherwise.
+// AIStatusFrom is the state AI_DSN and SPAM_FILTER alone give: off;
+// OpenRouter, always connected; or the cloud, not connected until its
+// connection says otherwise.
 func AIStatusFrom(cfg config.AIConfig) AIStatus {
 	if cfg.Mode == "" {
 		return AIStatus{}
@@ -67,7 +67,7 @@ type aiStatusOut struct {
 	Configured bool     `json:"configured" jsonschema:"AI_DSN is set: where the spam checks go"`
 	SpamFilter bool     `json:"spam_filter" jsonschema:"the instance has SPAM_FILTER=on: it checks the new form submissions of a project with spam_filter on; off, nothing is held or sent whatever the projects say"`
 	Mode       *string  `json:"mode" jsonschema:"openrouter (OpenRouter with the instance's own key) or cloud (through twillingate cloud); null when not configured"`
-	Connected  bool     `json:"connected" jsonschema:"AI can be used: always for openrouter; for cloud, a connection that is approved, not broken and made for this cloud (see paused for one unreachable for now)"`
+	Connected  bool     `json:"connected" jsonschema:"AI can be used: always for openrouter; for cloud, a grant handed over by the owner's console sign-in, not broken and made for this cloud (see paused for one unreachable for now)"`
 	Paused     bool     `json:"paused" jsonschema:"connected to twillingate cloud, but it is unreachable for now with no access token still good: new submissions go straight to the inbox unchecked until a refresh succeeds; always false for openrouter and in a process that does not run the checks (console only)"`
 	Account    string   `json:"account" jsonschema:"the connected cloud account; empty otherwise"`
 	Models     AIModels `json:"models"`
@@ -136,54 +136,9 @@ func (h *host) aiHandoffTool(ctx context.Context, in aiHandoffIn) (aiHandoffOut,
 	return aiHandoffOut{Connected: true, Account: sub}, nil
 }
 
-// AIConnector makes and clears the instance's cloud AI connection
-// (ai.CloudSource): Start returns the cloud's authorize URL, Finish the
-// page to return to. Its refusals are ai.ErrInvalid, ai.ErrConflict and
-// ai.ErrUnavailable.
-type AIConnector interface {
-	Start(ctx context.Context, sub, returnTo string) (string, error)
-	Finish(ctx context.Context, sub, code, state, iss string) (string, error)
-	Disconnect(ctx context.Context) error
-}
-
-// WithAIConnect serves the connect routes with c (AI_DSN=twillingate://).
-func WithAIConnect(c AIConnector) Option {
-	return func(h *host) { h.aiConnect = c }
-}
-
-type aiConnectIn struct {
-	ReturnTo string `json:"return_to" jsonschema:"the console page to come back to after the cloud, a path of the app such as /projects/3/settings"`
-}
-
-type aiConnectOut struct {
-	AuthorizeURL string `json:"authorize_url" jsonschema:"the cloud's page to send the browser to, where the user signs in and approves AI use"`
-}
-
-type aiFinishIn struct {
-	Code  string `json:"code" jsonschema:"the code the cloud sent back to /app/ai/callback"`
-	State string `json:"state" jsonschema:"the state the cloud sent back with it"`
-	Iss   string `json:"iss,omitempty" jsonschema:"the issuer the cloud sent back, when it sent one"`
-}
-
-type aiFinishOut struct {
-	ReturnTo string `json:"return_to" jsonschema:"the console page the connect was started from"`
-}
-
-type aiDisconnectOut struct {
-	Disconnected bool `json:"disconnected"`
-}
-
-// connector is the cloud connection, or the refusal outside cloud mode.
-func (h *host) connector() (AIConnector, error) {
-	if h.aiConnect == nil {
-		return nil, invalidf("this instance does not use AI through twillingate cloud (AI_DSN=twillingate://)")
-	}
-	return h.aiConnect, nil
-}
-
 // staticUser is the identity the token:// modes give every bearer (the
 // static token, the login server's tokens): no person, so no account to
-// connect AI with.
+// take an AI grant for.
 const staticUser = "mcp"
 
 // caller is the signed-in console user's sub, "" for a bearer that names
@@ -195,16 +150,7 @@ func caller(ctx context.Context) string {
 	return ""
 }
 
-// signedInCaller is caller, refused when it names nobody: a grant is the
-// connecting person's, so a static or API token cannot make one.
-func signedInCaller(ctx context.Context) (string, error) {
-	if sub := caller(ctx); sub != "" {
-		return sub, nil
-	}
-	return "", invalidf("connecting AI needs a console user signed in through twillingate cloud; a static or API token cannot connect")
-}
-
-// aiRefusal maps the connection's refusals to the API's.
+// aiRefusal maps the handoff's refusals to the API's.
 func aiRefusal(err error) error {
 	for _, m := range []struct{ from, to error }{
 		{ai.ErrInvalid, manage.ErrInvalid}, {ai.ErrConflict, manage.ErrConflict}, {ai.ErrUnavailable, manage.ErrTimeout},
@@ -214,49 +160,6 @@ func aiRefusal(err error) error {
 		}
 	}
 	return err
-}
-
-func (h *host) aiConnectStart(ctx context.Context, in aiConnectIn) (aiConnectOut, error) {
-	c, err := h.connector()
-	if err != nil {
-		return aiConnectOut{}, err
-	}
-	sub, err := signedInCaller(ctx)
-	if err != nil {
-		return aiConnectOut{}, err
-	}
-	u, err := c.Start(ctx, sub, in.ReturnTo)
-	if err != nil {
-		return aiConnectOut{}, aiRefusal(err)
-	}
-	return aiConnectOut{AuthorizeURL: u}, nil
-}
-
-func (h *host) aiConnectFinish(ctx context.Context, in aiFinishIn) (aiFinishOut, error) {
-	c, err := h.connector()
-	if err != nil {
-		return aiFinishOut{}, err
-	}
-	sub, err := signedInCaller(ctx)
-	if err != nil {
-		return aiFinishOut{}, err
-	}
-	ret, err := c.Finish(ctx, sub, in.Code, in.State, in.Iss)
-	if err != nil {
-		return aiFinishOut{}, aiRefusal(err)
-	}
-	return aiFinishOut{ReturnTo: ret}, nil
-}
-
-func (h *host) aiDisconnect(ctx context.Context, _ struct{}) (aiDisconnectOut, error) {
-	c, err := h.connector()
-	if err != nil {
-		return aiDisconnectOut{}, err
-	}
-	if err := c.Disconnect(ctx); err != nil {
-		return aiDisconnectOut{}, aiRefusal(err)
-	}
-	return aiDisconnectOut{Disconnected: true}, nil
 }
 
 func (h *host) registerAI(r *registrar) {
@@ -274,15 +177,4 @@ func (h *host) registerAI(r *registrar) {
 			}
 			writeJSON(w, http.StatusOK, out)
 		}))
-	// The connect flow runs in a browser, so its routes are the web app's
-	// alone, with no MCP tool.
-	restOnly(r, spec{Name: "ai_connect", Method: "POST", Path: "/api/ai/connect",
-		Description: "Start connecting this instance to twillingate cloud's AI (AI_DSN=twillingate://): returns the cloud's authorize URL to send the browser to; the cloud returns it to /app/ai/callback. The connection applies to every project on this instance."},
-		h.aiConnectStart)
-	restOnly(r, spec{Name: "ai_connect_finish", Method: "POST", Path: "/api/ai/connect/finish",
-		Description: "Finish connecting with the code and state the cloud sent back to /app/ai/callback, by the same signed-in user who started; returns the page to return to. 400 for an unknown, expired, used or someone else's attempt or a refused grant, 409 when the connection changed meanwhile (its grant is revoked)."},
-		h.aiConnectFinish)
-	restOnly(r, spec{Name: "ai_disconnect", Method: "POST", Path: "/api/ai/disconnect",
-		Description: "Disconnect this instance from twillingate cloud's AI: the stored grant is cleared and the cloud asked to revoke it. Form submissions are no longer checked for spam until someone connects again."},
-		h.aiDisconnect)
 }

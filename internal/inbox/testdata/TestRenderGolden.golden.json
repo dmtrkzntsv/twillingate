@@ -1,24 +1,24 @@
 {
   "ai_disconnected": {
     "Inbox": {
-      "Body": "twillingate cloud refused the grant (invalid_grant). Form submissions are not checked for spam until someone connects again from a project's settings.",
+      "Body": "twillingate cloud refused the grant (invalid_grant). Spam checks are paused until the instance owner signs in to the console again.",
       "Link": "/inbox",
       "Title": "AI disconnected from twillingate cloud"
     },
     "Outgoing": {
-      "Body": "twillingate cloud refused the grant (invalid_grant). Form submissions are not checked for spam until someone connects again from a project's settings.",
+      "Body": "twillingate cloud refused the grant (invalid_grant). Spam checks are paused until the instance owner signs in to the console again.",
       "Link": "https://c.example/app/inbox",
       "Title": "⚠️ AI disconnected from twillingate cloud"
     }
   },
   "ai_disconnected_no_reason": {
     "Inbox": {
-      "Body": "Form submissions are not checked for spam until someone connects again from a project's settings.",
+      "Body": "Spam checks are paused until the instance owner signs in to the console again.",
       "Link": "/inbox",
       "Title": "AI disconnected from twillingate cloud"
     },
     "Outgoing": {
-      "Body": "Form submissions are not checked for spam until someone connects again from a project's settings.",
+      "Body": "Spam checks are paused until the instance owner signs in to the console again.",
       "Link": "https://c.example/app/inbox",
       "Title": "⚠️ AI disconnected from twillingate cloud"
     }
