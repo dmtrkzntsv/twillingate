@@ -255,19 +255,23 @@ the migration needs a note.
 
 ### 4.5 Web
 
-- `FormPage.tsx`: the active view's header gets "N spam" beside
-  "N archived"; the Spam view mirrors the Archived view (back arrow, "Spam"
-  heading, "Deleted N days after being marked" note). Toolbar on a
-  selection: inbox → Archive, Mark as spam; archived → Restore, Mark as
-  spam; spam → Not spam, Archive. Export works per view.
+- `FormPage.tsx`: a view selector **Inbox / Archived / Spam**, each with its
+  count, replaces the per-view headers; the view is `?view=` in the URL
+  (inbox is the default and leaves it out). The Spam view carries a "Deleted
+  N days after being marked" note. Toolbar on a selection: inbox → Archive,
+  Mark as spam; archived → Restore, Mark as spam; spam → **Not spam**
+  (primary), Archive (confirmed). Export works per view. While any row is
+  `Checking…` the list polls, and the table stays undimmed.
 - `SubmissionDrawer.tsx`: "Mark as spam" / "Not spam" beside Archive /
-  Restore; a line "Marked as spam by AI (92%) · deleted on …" or "by you".
+  Restore. The verdict reads "AI estimated a 92% chance of spam" or "Marked
+  as spam manually", then "Eligible for permanent deletion on <date>".
 - Pending rows: "Checking…" in the list and the drawer.
 - Project settings, Overview tab (`/projects/:id/settings`): a **Spam
   filter** card. The switch is always editable (so a project can be
-  excluded before AI is connected). The card states exactly what is sent
+  excluded before AI is connected). A line gives the effective state (on
+  and working, on but AI not connected, off). The card states exactly what is sent
   (site, form name and description, page path, referrer host, country,
-  field names and values) and to whom (OpenRouter and the model provider it routes to,
+  field names and values; "What gets sent") and to whom (OpenRouter and the model provider it routes to,
   through twillingate cloud when hosted; twillingate keeps none of it
   outside this instance, the providers' own retention policies apply). It
   also shows the instance-wide AI state:
@@ -404,7 +408,10 @@ dispatcher and jobs, `internal/app/app.go`), so there is exactly one.
   `spam_by='ai'`, `spam_score`, `spam_check='done'`; not spam →
   `spam_score`, `spam_check='done'`, release.
 - With AI unavailable at claim time: release at once with
-  `spam_check=NULL`.
+  `spam_check=NULL`. A cloud that is temporarily unavailable (a refresh
+  failing for now, with no access token still good) counts as unavailable,
+  at ingest and at claim, so submissions are released at once rather than
+  held for the 2 minutes; the next successful refresh ends it.
 - On a 401 `invalid_token` from the cloud for the current generation's
   token, the connection is marked broken (§6.2); on a 429, 5xx or 502 the
   workers pause 30 s. Pending rows meanwhile fail open via the sweep.
@@ -509,7 +516,7 @@ needs a reconnect; documented.
   third-party client can obtain a spending grant.
 - With `scope=ai` the consent is always shown (never the console's
   auto-approve), worded for spending: "<client name> on <instance> wants to
-  use AI. Usage is billed to your account." 
+  use AI. Usage is attributed to your account." 
 - The approved scope travels through the signed consent and the
   authorization code into the grant (migration: `scope text NOT NULL
   DEFAULT ''` on the codes and grants tables); refresh keeps it.
