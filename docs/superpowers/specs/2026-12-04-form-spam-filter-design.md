@@ -445,17 +445,22 @@ Only with `AI_DSN=twillingate://…` and `SPAM_FILTER=on` (§5.1).
 
 1. **Console.** After the SPA redeems its authorization code
    (`web/src/lib/auth.ts`), if the token response has `ai_handoff`, it
-   posts `{code: ai_handoff}` to `POST /api/ai/handoff` with the fresh
+   posts `{code: ai_handoff, live_grant: ai_grant}` to `POST /api/ai/handoff` with the fresh
    console access token, in the background (never blocking sign-in),
    retrying a network error or 5xx a few times. The code is never stored
    in browser storage.
 2. **Instance.** `POST /api/ai/handoff` is an ordinary authenticated
    console route; the caller must be a real cloud account (not `token://`
    or `mcp`). With `SPAM_FILTER=off` or non-cloud `AI_DSN` it answers 204
-   and does nothing. With a usable connection it answers 204 (the offer is
-   declined; the code expires unused). Otherwise it redeems: one redemption
-   at a time per process, and a code already being or already redeemed
-   (sha256 kept in memory for its 10 minutes) answers as the first did.
+   and does nothing. It declines (204; the code expires unused) only when
+   its connection is usable **and** its stored grant id (the `grant` claim
+   of its last access token) equals `live_grant`, the cloud's live AI grant
+   for the instance; otherwise (no grant, revoked, replaced, broken) it
+   redeems. Before redeeming it takes a short lease in SQLite
+   (`ai_connection.redeeming_until`, written even when no row exists yet);
+   a second handoff while the lease is held answers 409 without redeeming.
+   A code already redeemed by this process (sha256 kept in memory for its
+   10 minutes) answers as the first did.
 3. **Redeem.** `POST <issuer>/oauth/token` (form): `grant_type=
    urn:twillingate:params:oauth:grant-type:ai-handoff`, `code`,
    `resource=<instance origin>`. The reply is a normal token response plus
@@ -533,7 +538,8 @@ owner's next completed console sign-in; documented.
   exactly the resolved instance's `<origin>/app/callback` (the instance's
   own console, which the issuer auto-approves), when the instance is
   `running`, `INSTANCE_SPAM_FILTER=on` (§7.5) and the account is the
-  instance's owner (the only role today), the response gains `ai_handoff`.
+  instance's owner (the only role today), the response gains `ai_handoff`
+  and `ai_grant` (the id of the instance's live AI grant, empty if none).
   It is offered on every such sign-in, so a broken instance repairs itself
   at the owner's next sign-in; a healthy instance declines it. A
   refresh-token grant never carries one. Failing to create a handoff never
@@ -559,6 +565,17 @@ owner's next completed console sign-in; documented.
   `token_type`, `expires_in`, `client_id`. A redeemed, unknown or expired
   code is `invalid_grant`. Redeeming is the only way an `ai` grant is
   created.
+- **Revoking an `ai` grant** (Connected apps, `/oauth/revoke`) also marks
+  every unredeemed handoff for that instance redeemed, in the same
+  transaction and under the same account lock, so only a later sign-in can
+  hand a new grant over.
+- **Known limits, accepted.** A redemption whose response is lost leaves
+  the instance unconnected until the owner's next sign-in (checks fail
+  open meanwhile). Anyone who can read a sign-in response could redeem its
+  code first; they would also hold the console refresh token in the same
+  response, which is renewable and gives full access to the instance, so
+  the code adds no exposure (the worst case is a weekly-capped AI grant on
+  the same account, and the instance's grant being replaced).
 - **The `ai` scope at `/oauth/authorize` is removed** (revision 1): `scope`
   is ignored there again, as before this feature; the AI consent wording
   goes away. Outstanding revision 1 AI codes and approvals are refused.
@@ -676,11 +693,13 @@ Plus `reserved_usd numeric NOT NULL`.
   empty, so disabling AI also reaches existing apps (the reconciler leaves
   keys it does not send in place).
 - **Rollout** (manual, per `deploy/README.md`): release a twillingate
-  binary that understands `AI_DSN`; publish a template revision that maps
+  binary that enforces both `AI_DSN` and `SPAM_FILTER` (pin it; a binary
+  with this feature's revision 1 enables checks from `AI_DSN` alone); publish a template revision that maps
   both variables (`AI_DSN`, `SPAM_FILTER`; Winterflow refuses undeclared
   keys, so this comes before the portal that sends them); roll existing
   apps to it in Winterflow and check an existing app reconciles with
-  `SPAM_FILTER=off`; restart the portal
+  `SPAM_FILTER=off` and that a new submission on a connected instance is
+  delivered without a hold or an AI call; restart the portal
   so new apps pin the new revision; only then set the instance model
   variables. Test enable and disable on one existing app.
 
