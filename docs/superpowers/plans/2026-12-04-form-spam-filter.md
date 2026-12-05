@@ -173,6 +173,7 @@
 **Interfaces:**
 - Consumes: Tasks 1–2 store, Task 6 `Classifier`.
 - Produces:
+  - `ClaimedCheck` carries everything `spam.Input` needs, including the form's `Purpose` and `ExpectedFields` (joined from `forms`).
   - Store: `ClaimSpamCheck(ctx, now time.Time, limit int) ([]ClaimedCheck, error)` (conditional on `spam_check='pending' AND spam_claimed_at IS NULL AND received_at > now-2m`, sets `spam_claimed_at=now`); `ApplySpamVerdict(ctx, c ClaimedCheck, v Verdict, now time.Time) (bool, error)` (conditional on pending + same claim + not overdue; spam or release); `GiveUpSpamChecks(ctx, now time.Time, limit int) (int, error)` (overdue → `failed` + release); `ReleaseUnchecked(ctx, c ClaimedCheck, now) error` (`spam_check=NULL` + release); `ProjectSpamFilter(ctx, projectID) (bool, error)` (reads the DB).
   - `spam.Checker{...}`, `(*Checker).Run(ctx)`, `(*Checker).Wake()`; constants from Global Constraints.
   - `type AIStatus struct{ Configured bool; Mode string; Connected bool; Account string; Models struct{Chat, Decision string}; LastError string }` returned by `ai_status`.
