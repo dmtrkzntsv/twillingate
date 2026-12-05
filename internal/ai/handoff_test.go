@@ -221,6 +221,34 @@ func TestHandoffWhenTheCloudIsDown(t *testing.T) {
 	}
 }
 
+// Once the code is redeemed, the token's check (a JWKS fetch) and the
+// install have a budget of their own: a cloud slow to answer the
+// redemption cannot make the grant just redeemed fail for want of time.
+func TestSlowHandoffStillInstalls(t *testing.T) {
+	f := newFakeIssuer(t)
+	st := newMemStore()
+	cs, _ := newCloud(t, f, st)
+	cs.callTimeout = 150 * time.Millisecond
+	f.setHook(func(string) { time.Sleep(100 * time.Millisecond) })
+	f.setOverride(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/jwks.json" {
+			time.Sleep(100 * time.Millisecond)
+		}
+		f.mux.ServeHTTP(w, r)
+	}))
+	st.beforeInstall = func() { time.Sleep(100 * time.Millisecond) }
+	installed, err := handoff(t, cs, f, "alice", "")
+	if err != nil || !installed {
+		t.Fatalf("a slow handoff = %v, %v", installed, err)
+	}
+	if c := st.get(); c.RefreshToken == "" || c.Account != "alice" {
+		t.Fatalf("connection: %+v", c)
+	}
+	if l := f.live(); len(l) != 1 || !l[0] {
+		t.Fatalf("grants live: %v, want the redeemed one live", l)
+	}
+}
+
 // One code is redeemed once by this process: a second post of it, during
 // or after the first, answers as the first did; another account's post
 // of it is refused.

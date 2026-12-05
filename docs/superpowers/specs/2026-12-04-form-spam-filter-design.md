@@ -290,7 +290,8 @@ the migration needs a note.
   self-hosted `openrouter://` shows the models; hosted `twillingate://`
   shows "Connected to twillingate cloud" with the account, or "Connects
   the next time the instance owner signs in to the console" when there is no grant
-  (or it broke), plus the last error, with "applies to every project on
+  (or it broke), plus the last error (a failed check's is dropped once the
+  connection is installed or refreshed after it), with "applies to every project on
   this instance". No buttons.
 - Pointer cursor and the 360px phone rule apply (`cursor.spec.ts`,
   `phone.spec.ts`).
@@ -458,8 +459,12 @@ Only with `AI_DSN=twillingate://…` and `SPAM_FILTER=on` (§5.1).
    of its last access token) equals `live_grant`, the cloud's live AI grant
    for the instance; otherwise (no grant, revoked, replaced, broken) it
    redeems. Before redeeming it takes a short lease in SQLite
-   (`ai_connection.redeeming_until`, written even when no row exists yet);
-   a second handoff while the lease is held answers 409 without redeeming.
+   (`ai_connection.redeeming_until`, written even when no row exists yet,
+   30 s: the redemption has 15 s up to the cloud's answer, then the check
+   and install 10 s of their own, so a slow answer cannot leave a grant
+   just redeemed too little time and have it revoked);
+   a second handoff while the lease is held answers 409 without redeeming,
+   and does not remember it, so the same code can be posted again.
    A code already redeemed by this process (sha256 kept in memory for its
    10 minutes) answers as the first did.
 3. **Redeem.** `POST <issuer>/oauth/token` (form): `grant_type=
@@ -499,7 +504,8 @@ process reads status.
   on the `generation` read before the refresh, so a stale refresh never
   overwrites a newer connection or marks it broken.
 - The rotated refresh token is written before the new access token is
-  used. A crash between the token
+  used, on a context and timeout of its own once the answer is in hand, so
+  a slow but successful refresh never loses it. A crash between the token
   response and that write loses the grant (the next refresh is a replay);
   that shows as broken until the owner's next completed console sign-in.
 - `invalid_grant` (revoked, replayed, expired, no longer a member),

@@ -79,6 +79,7 @@ type Checker struct {
 	inFlight    int
 	pausedUntil time.Time
 	lastErr     string
+	lastErrAt   time.Time
 }
 
 // NewChecker returns a checker over st asking cls; cls nil means AI is not
@@ -111,6 +112,17 @@ func (c *Checker) LastError() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.lastErr
+}
+
+// ClearLastErrorBefore forgets the last error if it was recorded before t:
+// the AI connection was installed or refreshed at t, so a refused token
+// from before it says nothing about the connection now.
+func (c *Checker) ClearLastErrorBefore(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lastErr != "" && c.lastErrAt.Before(t) {
+		c.lastErr = ""
+	}
 }
 
 // Run sweeps at once and every sweepEvery, and claims every workEvery and
@@ -295,8 +307,9 @@ func (c *Checker) failed(cc store.ClaimedCheck, err error) {
 }
 
 func (c *Checker) setLastError(s string) {
+	now := c.now()
 	c.mu.Lock()
-	c.lastErr = s
+	c.lastErr, c.lastErrAt = s, now
 	c.mu.Unlock()
 }
 

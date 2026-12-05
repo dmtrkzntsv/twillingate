@@ -90,18 +90,22 @@ const (
 	// retryAfter: after a temporary refresh failure, Token answers the same
 	// failure for this long without asking the cloud again.
 	retryAfter = 30 * time.Second
-	// cloudTimeout bounds every request to the cloud, a refresh's write
-	// to the store included.
+	// cloudTimeout bounds every request to the cloud: a refresh's token
+	// request, a handoff up to its redemption, a clean-up.
 	cloudTimeout = 15 * time.Second
+	// keepTimeout bounds what follows an answer in hand, on a context of
+	// its own: a refresh's writes of the rotated token, a handoff's check
+	// of its access token and its install. A slow answer must not leave
+	// them too little time, or the grant the answer gave is lost.
+	keepTimeout = 10 * time.Second
 	// maxCloudBody bounds what the cloud's answers can make us buffer.
 	maxCloudBody = 64 << 10
 	// HandoffTTL is how long the cloud's handoff code lives, and how long
 	// this process remembers one it redeemed.
 	HandoffTTL = 10 * time.Minute
-	// handoffTimeout bounds a redemption, its check and install included;
-	// redeemLease outlasts it, so the lease never ends under a redemption.
-	handoffTimeout = 25 * time.Second
-	redeemLease    = 30 * time.Second
+	// redeemLease outlasts a redemption (cloudTimeout up to the answer,
+	// then keepTimeout), so the lease never ends under one.
+	redeemLease = 30 * time.Second
 	// handoffGrantType is the token endpoint's grant type for a handoff.
 	handoffGrantType = "urn:twillingate:params:oauth:grant-type:ai-handoff"
 	// rotateTries and rotateBackoff: a rotated refresh token's write is
@@ -144,6 +148,10 @@ type CloudSource struct {
 	// sem lets one refresh run at a time; waiters give up with their ctx.
 	sem chan struct{}
 
+	// callTimeout and keepTimeout are cloudTimeout and keepTimeout; tests
+	// shorten them.
+	callTimeout, keepTimeout time.Duration
+
 	mu       sync.Mutex
 	tok      cachedToken
 	retryGen int64
@@ -176,7 +184,7 @@ func NewCloud(cfg CloudConfig, st ConnStore, hc *http.Client, logger *slog.Logge
 		logger = slog.New(slog.DiscardHandler)
 	}
 	s := &CloudSource{cfg: cfg, st: st, http: &c, logger: logger, now: time.Now, sem: make(chan struct{}, 1),
-		handoffs: map[[32]byte]*handoffCall{}}
+		callTimeout: cloudTimeout, keepTimeout: keepTimeout, handoffs: map[[32]byte]*handoffCall{}}
 	s.keys = &cloudKeys{url: cfg.Issuer + "/.well-known/jwks.json", get: s.get}
 	return s
 }
@@ -203,6 +211,9 @@ type CloudStatus struct {
 	Account string
 	// LastError is the connection's own last error.
 	LastError string
+	// RefreshedAt is the connection's last successful install or refresh,
+	// nil when there is none.
+	RefreshedAt *time.Time
 }
 
 // Status is the connection's state. A connection that cannot be read is
@@ -215,7 +226,7 @@ func (s *CloudSource) Status(ctx context.Context) (CloudStatus, error) {
 	if c.RefreshToken == "" || c.Issuer != s.cfg.Issuer || c.Instance != s.cfg.Instance {
 		return CloudStatus{LastError: c.LastError}, nil
 	}
-	st := CloudStatus{Connected: s.usable(c), Account: c.Account, LastError: c.LastError}
+	st := CloudStatus{Connected: s.usable(c), Account: c.Account, LastError: c.LastError, RefreshedAt: c.RefreshedAt}
 	st.Paused = st.Connected && s.backingOff(c.Generation)
 	return st, nil
 }
@@ -305,11 +316,10 @@ func (s *CloudSource) token(ctx context.Context, force bool) (string, error) {
 			return tok, err
 		}
 	}
-	// The refresh and the write of its rotated token ride their own
-	// context: cut short in between, the grant would be lost.
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cloudTimeout)
-	defer cancel()
-	return s.refresh(rctx, conn)
+	// The refresh is not cut short by the caller giving up: the cloud
+	// rotates the grant once it answers, so refresh finishes the write of
+	// the rotated token whatever the caller does.
+	return s.refresh(context.WithoutCancel(ctx), conn)
 }
 
 // cached answers from memory: the access token for gen while fresh, or
@@ -336,15 +346,23 @@ func (s *CloudSource) drop() {
 
 // refresh rotates conn's refresh token, stores the new one (conditional on
 // conn's generation) before the access token is used, and caches that.
-func (s *CloudSource) refresh(ctx context.Context, conn Connection) (string, error) {
+// The token request has callTimeout; what follows its answer (the writes,
+// the check) has keepTimeout of its own, so a slow but successful answer
+// still leaves the time to store the rotated token. ctx carries no
+// cancellation of the caller's.
+func (s *CloudSource) refresh(base context.Context, conn Connection) (string, error) {
 	gen := conn.Generation
-	tr, err := s.tokenRequest(ctx, url.Values{
+	rctx, cancel := context.WithTimeout(base, s.callTimeout)
+	tr, err := s.tokenRequest(rctx, url.Values{
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {conn.RefreshToken},
 		"client_id":     {conn.ClientID},
 		"resource":      {s.cfg.Origin},
 	})
+	cancel()
 	received := s.now()
+	ctx, cancel := context.WithTimeout(base, s.keepTimeout)
+	defer cancel()
 	var oe *oauthError
 	switch {
 	case errors.As(err, &oe) && breaks(oe.Code):
@@ -548,9 +566,7 @@ func (s *CloudSource) Handoff(ctx context.Context, sub, code, liveGrant string) 
 
 	// From the redemption on the cloud holds a grant: finish whatever the
 	// caller does.
-	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handoffTimeout)
-	c.installed, c.err = s.handoff(hctx, sub, code, liveGrant)
-	cancel()
+	c.installed, c.err = s.handoff(context.WithoutCancel(ctx), sub, code, liveGrant)
 	if c.err != nil && !final(c.err) {
 		s.hmu.Lock()
 		delete(s.handoffs, key)
@@ -580,7 +596,13 @@ func closed(ch chan struct{}) bool {
 	}
 }
 
-func (s *CloudSource) handoff(ctx context.Context, sub, code, liveGrant string) (bool, error) {
+// handoff takes the lease and redeems the code within callTimeout; once
+// the code is redeemed, the token's check and the install have keepTimeout
+// of their own, so a slow cloud cannot make a grant just redeemed fail its
+// checks for want of time and be revoked. base carries no cancellation.
+func (s *CloudSource) handoff(base context.Context, sub, code, liveGrant string) (bool, error) {
+	ctx, cancel := context.WithTimeout(base, s.callTimeout)
+	defer cancel()
 	conn, err := s.st.AIConnection(ctx)
 	if err != nil {
 		return false, fmt.Errorf("ai: reading the connection: %w", err)
@@ -616,6 +638,8 @@ func (s *CloudSource) handoff(ctx context.Context, sub, code, liveGrant string) 
 		"resource":   {s.cfg.Origin},
 	})
 	received := s.now()
+	ctx, cancel = context.WithTimeout(base, s.keepTimeout)
+	defer cancel()
 	if err != nil {
 		var oe *oauthError
 		if errors.As(err, &oe) && !oe.temporary() {

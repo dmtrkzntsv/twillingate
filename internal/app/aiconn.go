@@ -5,8 +5,44 @@ import (
 	"time"
 
 	"github.com/dmtrkzntsv/twillingate/internal/ai"
+	"github.com/dmtrkzntsv/twillingate/internal/api"
 	"github.com/dmtrkzntsv/twillingate/internal/store"
 )
+
+// cloudStatus is the cloud connection as ai_status reads it
+// (*ai.CloudSource).
+type cloudStatus interface {
+	Status(ctx context.Context) (ai.CloudStatus, error)
+}
+
+// checkerErrors is the spam checker's last error (*spam.Checker).
+type checkerErrors interface {
+	LastError() string
+	ClearLastErrorBefore(t time.Time)
+}
+
+// aiStatusOf completes s, what AI_DSN says, with the cloud connection's
+// state and the checker's last error, either nil when it does not run in
+// this process. The connection's own error comes first: it says why AI is
+// off. A checker error from before the connection's last install or
+// refresh is cleared, not shown: a repair (another process's included,
+// as the store has it) answers it.
+func aiStatusOf(ctx context.Context, s api.AIStatus, cloud cloudStatus, checker checkerErrors) (api.AIStatus, error) {
+	if cloud != nil {
+		c, err := cloud.Status(ctx)
+		if err != nil {
+			return api.AIStatus{}, err
+		}
+		s.Connected, s.Paused, s.Account, s.LastError = c.Connected, c.Paused, c.Account, c.LastError
+		if checker != nil && c.RefreshedAt != nil {
+			checker.ClearLastErrorBefore(*c.RefreshedAt)
+		}
+	}
+	if checker != nil && s.LastError == "" {
+		s.LastError = checker.LastError()
+	}
+	return s, nil
+}
 
 // aiConnStore is the store as the cloud AI connection sees it
 // (ai.ConnStore): ai imports no store, so the rows cross here.

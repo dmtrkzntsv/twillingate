@@ -261,21 +261,17 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 		checker.SetAvailable(aiAvailable)
 	}
 	// ai_status: what AI_DSN says, with the cloud connection's state and
-	// the checker's last error where it runs in this process (the
-	// connection's own error first: it says why AI is off).
+	// the checker's last error where it runs in this process.
+	var statusCloud cloudStatus
+	if cloud != nil {
+		statusCloud = cloud
+	}
+	var statusChecker checkerErrors
+	if checker != nil {
+		statusChecker = checker
+	}
 	aiStatus := api.WithAIStatus(func(ctx context.Context) (api.AIStatus, error) {
-		s := api.AIStatusFrom(cfg.AI)
-		if cloud != nil {
-			c, err := cloud.Status(ctx)
-			if err != nil {
-				return api.AIStatus{}, err
-			}
-			s.Connected, s.Paused, s.Account, s.LastError = c.Connected, c.Paused, c.Account, c.LastError
-		}
-		if checker != nil && s.LastError == "" {
-			s.LastError = checker.LastError()
-		}
-		return s, nil
+		return aiStatusOf(ctx, api.AIStatusFrom(cfg.AI), statusCloud, statusChecker)
 	})
 	apiOpts := []api.Option{aiStatus}
 	// The handoff from the owner's sign-in is taken only while the

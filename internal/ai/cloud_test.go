@@ -350,8 +350,10 @@ type memStore struct {
 	rotateFails int
 	// readErr fails every AIConnection read.
 	readErr error
-	// beforeRotate runs once, at the start of the next rotate write.
-	beforeRotate func()
+	// beforeRotate runs once, at the start of the next rotate write;
+	// beforeInstall at the start of the next install. Both writes then
+	// fail on a context that is done, as the sqlite store's would.
+	beforeRotate, beforeInstall func()
 	// beforeLease runs once, under mu, at the start of the next lease.
 	beforeLease func()
 	// leaseUntil is the redeem lease's end, zero when none is held.
@@ -400,9 +402,18 @@ func (m *memStore) AIConnection(context.Context) (Connection, error) {
 	return m.conn, nil
 }
 
-func (m *memStore) InstallAIConnection(_ context.Context, gen int64, c Connection) (int64, bool, error) {
+func (m *memStore) InstallAIConnection(ctx context.Context, gen int64, c Connection) (int64, bool, error) {
 	m.mu.Lock()
+	if hook := m.beforeInstall; hook != nil {
+		m.beforeInstall = nil
+		m.mu.Unlock()
+		hook()
+		m.mu.Lock()
+	}
 	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, false, err
+	}
 	if m.conn.Generation != gen {
 		return 0, false, nil
 	}
@@ -411,7 +422,7 @@ func (m *memStore) InstallAIConnection(_ context.Context, gen int64, c Connectio
 	return c.Generation, true, nil
 }
 
-func (m *memStore) RotateAIRefresh(_ context.Context, gen int64, refresh, grant string, now time.Time) (bool, error) {
+func (m *memStore) RotateAIRefresh(ctx context.Context, gen int64, refresh, grant string, now time.Time) (bool, error) {
 	m.mu.Lock()
 	if hook := m.beforeRotate; hook != nil {
 		m.beforeRotate = nil
@@ -420,6 +431,9 @@ func (m *memStore) RotateAIRefresh(_ context.Context, gen int64, refresh, grant 
 		m.mu.Lock()
 	}
 	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if m.rotateErr != nil {
 		return false, m.rotateErr
 	}
@@ -549,6 +563,37 @@ func TestRefreshRotationPersistsBeforeUse(t *testing.T) {
 	n := f2.tokenRequests.Load()
 	if tok2, _ := cs2.Token(context.Background()); tok2 != tok || f2.tokenRequests.Load() != n {
 		t.Fatal("a fresh access token was not reused")
+	}
+}
+
+// A refresh whose answer came late still has the time to store the
+// rotated token: the write does not share the token request's deadline,
+// so a slow but successful refresh never loses the grant.
+func TestSlowRefreshStillStoresTheRotation(t *testing.T) {
+	f := newFakeIssuer(t)
+	st := newMemStore()
+	cs, _ := newCloud(t, f, st)
+	if err := connect(t, cs, f, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	cs.callTimeout = 100 * time.Millisecond
+	// The answer takes most of the request's time, and the write blocks
+	// until past the request's deadline.
+	f.setHook(func(string) { time.Sleep(60 * time.Millisecond) })
+	st.beforeRotate = func() { time.Sleep(150 * time.Millisecond) }
+	before := st.get().RefreshToken
+	tok, err := cs.Token(context.Background())
+	if err != nil || tok == "" {
+		t.Fatalf("a slow refresh: %q, %v", tok, err)
+	}
+	f.mu.Lock()
+	current := f.grants[0].refresh
+	f.mu.Unlock()
+	if c := st.get(); c.RefreshToken == before || c.RefreshToken != current || c.BrokenAt != nil || st.notifications() != 0 {
+		t.Fatalf("after a slow refresh: %+v (notified %d), cloud's current %q", c, st.notifications(), current)
+	}
+	if live := f.live(); !live[0] {
+		t.Fatal("the slowly refreshed grant was revoked")
 	}
 }
 

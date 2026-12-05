@@ -537,6 +537,30 @@ func TestUnauthorizedPauses(t *testing.T) {
 	}
 }
 
+// The last error is forgotten once the AI connection is installed or
+// refreshed after it, and kept when that happened before it.
+func TestLastErrorClearedByALaterRepair(t *testing.T) {
+	h := newHarness(t)
+	h.hold(t, "s1", t0)
+	cls := &fakeClassifier{fn: func(context.Context, Input) (Verdict, error) {
+		return Verdict{}, &ai.HTTPError{Status: http.StatusUnauthorized, Type: "invalid_token"}
+	}}
+	c := h.checker(cls)
+	h.clock.set(t0.Add(time.Second))
+	step(c)
+	if !strings.Contains(c.LastError(), "401") {
+		t.Fatalf("last error %q, want the 401", c.LastError())
+	}
+	c.ClearLastErrorBefore(t0)
+	if c.LastError() == "" {
+		t.Fatal("a repair before the failure cleared it")
+	}
+	c.ClearLastErrorBefore(t0.Add(2 * time.Second))
+	if c.LastError() != "" {
+		t.Fatalf("last error %q after a later repair, want cleared", c.LastError())
+	}
+}
+
 // Any other failure (a transport error, say) leaves the row to the sweep
 // and does not pause.
 func TestOtherErrorsDoNotPause(t *testing.T) {
