@@ -1172,6 +1172,8 @@ func TestAIDSNErrorHidesTheKey(t *testing.T) {
 		"openrouter://sk-or-SECRET@openrouter.ai?model=m&bogus=1",
 		"openrouter://sk-or-SECRET@open%zzrouter.ai?model=m",
 		"openrouter://user:sk-or-SECRET@openrouter.ai?model=m",
+		// The key parses as the scheme.
+		"sk-or-v1-SECRET:@openrouter.ai?model=m",
 	} {
 		_, err := load(t, map[string]string{"AI_DSN": dsn})
 		if err == nil {

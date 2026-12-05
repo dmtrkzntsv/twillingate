@@ -508,7 +508,8 @@ func (c *Config) parseAIDSN(dsn string) (AIConfig, error) {
 		a.Insecure = strings.HasPrefix(c.Console.Issuer, "http://")
 		a.ChatURL, a.DecisionsURL = c.Console.Issuer+"/ai/v1/chat/completions", c.Console.Issuer+"/ai/v1/decisions"
 	default:
-		return AIConfig{}, fmt.Errorf("config: AI_DSN has unsupported scheme %q (openrouter:// or twillingate://)", u.Scheme)
+		// Never the scheme itself: a key can parse as one ("sk-or-…:@host").
+		return AIConfig{}, fmt.Errorf("config: AI_DSN: unsupported scheme (want openrouter:// or twillingate://)")
 	}
 	return a, nil
 }
