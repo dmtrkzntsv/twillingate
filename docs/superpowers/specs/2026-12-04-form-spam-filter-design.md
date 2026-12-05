@@ -1,6 +1,6 @@
 # Form spam filter, AI through the cloud
 
-Status: revised after review (Codex, rounds 1–3). Two repositories: twillingate
+Status: revised after review (Codex, rounds 1–3); authentication revised (revision 2: token exchange at sign-in, owner's request 2026-12-05). Two repositories: twillingate
 (this one) and twillingate-cloud
 (`/home/dmitry/dev/twillingate/twillingate-cloud`, current code on
 `origin/main`).
@@ -73,21 +73,27 @@ Where the spam logic lives
 - The cloud owns a `/spam/check` endpoint. Rejected by the owner.
 
 How the instance authenticates to the cloud
-- **(chosen) The instance is an OAuth client of the cloud with a dedicated
-  AI grant.** A console user clicks **Connect** once; the console runs an
-  authorization-code flow (PKCE) asking for scope `ai`; the cloud shows an
-  AI-specific consent ("lets <instance> use AI billed to your account") and
-  issues a grant whose access tokens are ES256 JWTs with `sub` = that user's
-  account, audience `<cloud>/ai` and the instance in a claim. The instance
-  keeps the refresh token and sends a fresh access token with each AI call.
-  A dedicated grant is needed because checks run in the background, when no
-  user's bearer token is at hand, and because the console's and MCP clients'
-  existing instance tokens must not be able to spend.
+- **(chosen, revision 2) A dedicated AI grant obtained by token exchange when
+  a user signs in to the console.** The console already signs users in
+  through the cloud, so every console request carries a cloud token for that
+  user. When the instance has no usable AI grant, it exchanges such a token
+  (RFC 8693) at the cloud for an AI grant for that user and instance: no
+  button, no redirect, no consent page. The grant's access tokens are ES256
+  JWTs with `sub` = that user's account, audience `<cloud>/ai` and the
+  instance in a claim; the instance keeps the refresh token and sends a
+  fresh access token with each AI call. A dedicated grant is still needed
+  because checks run in the background, when no user's bearer token is at
+  hand, and because console and MCP tokens themselves must not be able to
+  spend. Only tokens the cloud issued to this instance's own console client
+  can be exchanged, so third-party MCP clients' tokens cannot.
+- (revision 1, replaced) A **Connect** button running a separate PKCE flow
+  with an AI consent page. Replaced at the owner's request: an extra step
+  every hosted instance would need, and a reconnect after every break.
 - A per-instance secret as an encrypted winterflow variable. Rejected: it
   identifies the instance, not a user (the owner's decision), and would be
   the portal's first secret value.
-- The portal pushing short-lived instance tokens. Rejected: same identity
-  problem.
+- The portal pushing the owner's grant over its cloud→instance channel.
+  Rejected: no user authenticates, which the owner asked for.
 
 Kind of AI call for the spam check
 - **(chosen) Decisions when `decision_model` is set, else chat completions
@@ -245,8 +251,8 @@ lost). The deadline is short (§5.4).
 - `ai_status` (MCP) / `GET /api/ai`: `{configured, mode:
   "openrouter"|"cloud"|null, connected, account, models: {chat, decision},
   last_error, paused}` (`paused`: connected, but the cloud is briefly unreachable and new submissions go straight to the inbox).
-- REST only, console: `POST /api/ai/connect` (start), `POST
-  /api/ai/connect/finish`, `POST /api/ai/disconnect` (§6).
+- No connect or disconnect routes: the grant comes from a token exchange
+  at console sign-in (§6.1).
 
 Docs in the same commit: `docs/twillingate.md` (tools, routes, fields, the
 new notification type), `docs/deployment.md` (`AI_DSN`,
@@ -276,10 +282,10 @@ the migration needs a note.
   outside this instance, the providers' own retention policies apply). It
   also shows the instance-wide AI state:
   self-hosted `openrouter://` shows the models; hosted `twillingate://`
-  shows Connect / Disconnect, the connected account and the last error,
-  with "applies to every project on this instance".
-- The OAuth return lands on a new SPA route `/ai/callback`, which finishes
-  the connection (§6.1) and returns to the settings page it came from.
+  shows "Connected to twillingate cloud" with the account, or "Connects
+  the next time someone signs in to the console" when there is no grant
+  (or it broke), plus the last error, with "applies to every project on
+  this instance". No buttons.
 - Pointer cursor and the 360px phone rule apply (`cursor.spec.ts`,
   `phone.spec.ts`).
 
@@ -418,57 +424,56 @@ dispatcher and jobs, `internal/app/app.go`), so there is exactly one.
 
 ## 6. Cloud connection (twillingate side)
 
-### 6.1 Connect
+### 6.1 Getting the grant: token exchange at sign-in
 
-Only with `AI_DSN=twillingate://…`, from the console.
+Only with `AI_DSN=twillingate://…` (which requires `CONSOLE_AUTH_DSN=oauth://`).
 
-1. **Start**: the user clicks Connect. The SPA calls `POST /api/ai/connect`
-   (authenticated like every `/api/` route, by a console user with a real
-   cloud account) with the page to return to. The instance registers a
-   public client (dynamic registration, client name "Twillingate AI",
-   redirect `<CONSOLE_URL>/app/ai/callback`) for each Connect made while it
-   has no usable connection (the cloud purges unused clients; a live
-   connection's client is reused), creates an **attempt**: random `state`, PKCE
-   verifier, the caller's `sub`, the issuer, the return page, expiring in
-   10 minutes, single use. It returns the authorize URL (`scope=ai`,
-   `resource=<instance origin>`, S256 challenge, `state`).
-2. The browser goes to the cloud, which signs the user in, checks
-   membership, shows the AI consent, and redirects to `/app/ai/callback`
-   with `code` and `state`.
-3. **Finish**: the SPA route posts `{code, state}` to
-   `POST /api/ai/connect/finish` (authenticated with the console's own
-   token). The instance consumes the attempt atomically (unknown, expired,
-   used, or a different caller `sub` → 400), exchanges the code with the
-   verifier, and checks the access token (signature with the issuer's keys
-   from the pinned `/.well-known/jwks.json`): issuer, audience
-   `<issuer>/ai`, the instance claim names this instance, `scope` contains
-   `ai`, and `sub` equals the caller's. If the callback carried `iss`, it
-   must equal the issuer. Then it installs the connection, **conditional on
-   the generation the attempt recorded at Start**; if the generation moved
-   (a Disconnect or another Connect happened meanwhile), the new grant is
-   revoked and Finish answers 409. A replaced connection's grant is revoked
-   (best effort).
-4. Disconnect (`POST /api/ai/disconnect`) bumps the generation, clears the
-   credential, deletes outstanding attempts, and asks the cloud to revoke
-   the grant (§7.1, by refresh token; the cloud also accepts the token just
-   rotated away, within its 60 s grace); the user can also revoke it from
-   the cloud's Connected apps.
+1. **Trigger.** An authenticated console API request whose bearer is a
+   cloud-issued JWT for a real account (not the static `token://` or
+   `mcp` identity) arrives while the instance has no usable connection
+   (none, or broken). The request is served as usual; in the background the
+   instance starts one exchange with that bearer (single flight per
+   process; after a failed exchange, no new attempt for 5 minutes; a
+   successful one stops further attempts). Any member's sign-in can create
+   the grant; the first one wins and is the account usage is attributed to.
+   A later sign-in by another member does not replace a usable connection.
+2. **Client.** The instance registers a public client once per connection
+   (dynamic registration, client name "Twillingate AI", sole redirect URI
+   `<CONSOLE_URL>/app/ai/callback`; the URI is never visited, it is what
+   ties the client to this instance at the cloud). A usable connection's
+   client is reused; a new one is registered when there is none (the cloud
+   purges unused clients).
+3. **Exchange.** `POST <issuer>/oauth/token` (form): `grant_type=
+   urn:ietf:params:oauth:grant-type:token-exchange`, `client_id`,
+   `subject_token=<the console bearer>`, `subject_token_type=
+   urn:ietf:params:oauth:token-type:access_token`, `scope=ai`,
+   `resource=<instance origin>`. The reply is a normal token response
+   (`access_token`, `refresh_token`, `expires_in`, `issued_token_type`).
+4. **Install.** The instance verifies the access token (pinned
+   `/.well-known/jwks.json`; issuer, audience `<issuer>/ai`, `instance`
+   claim = this instance, `scope` contains `ai`, `sub` = the subject
+   token's `sub`) and installs the connection conditional on the generation
+   it read before the exchange; a lost race revokes its own new grant. A
+   replaced (broken) connection's grant is revoked best effort.
+5. **No Connect, no Disconnect.** The console shows status only. To stop AI
+   on an instance, turn the projects' Spam filter switches off, or unset
+   `AI_DSN`. Revoking the grant in the cloud's Connected apps stops it until
+   the next console sign-in, which creates a new one (documented).
 
-Tables: `ai_connection` (one row that always exists once AI was ever
-used: `generation`, `issuer`, `instance`, `client_id`, `account`,
-`refresh_token` NULL when disconnected, `connected_at`, `refreshed_at`,
-`broken_at`, `last_error`) and `ai_connect_attempts` (`state` pk,
-`verifier`, `sub`, `issuer`, `client_id`, `generation`, `return_to`,
-`expires_at`). The access
-token lives only in the checker process's memory. Before any use, the
-stored `issuer`, `instance` and `client_id` must match the current
-configuration; otherwise the connection is treated as absent (a restored
-or reconfigured install never sends a credential to another issuer).
+Table `ai_connection` (one row once AI was ever used: `generation`,
+`issuer`, `instance`, `client_id`, `account`, `refresh_token`,
+`connected_at`, `refreshed_at`, `broken_at`, `last_error`,
+`exchange_failed_at`). The access token lives only in the checker
+process's memory. Before any use, the stored `issuer`, `instance` and
+`client_id` must match the current configuration; otherwise the connection
+is treated as absent (a restored or reconfigured install never sends a
+credential to another issuer).
 
 ### 6.2 Token source
 
-Owned by the process that runs the checker; the console process only writes
-a new connection (finish, disconnect) and reads status.
+Owned by the process that runs the checker; whichever process serves the
+console request may run the exchange and write a new connection (§6.1),
+and every process reads status.
 
 - Use the in-memory access token while more than 2 minutes are left; else
   refresh. One refresh at a time in the process; every write is conditional
@@ -477,7 +482,7 @@ a new connection (finish, disconnect) and reads status.
 - The rotated refresh token is written before the new access token is
   used. A crash between the token
   response and that write loses the grant (the next refresh is a replay);
-  that shows as disconnected and needs a reconnect.
+  that shows as broken until the next console sign-in exchanges a new one.
 - `invalid_grant` (revoked, replayed, expired, no longer a member),
   `invalid_client` or `invalid_target` (neither heals without a reconnect), or a
   401 `invalid_token` from the proxy for a token of the current generation:
@@ -488,7 +493,9 @@ a new connection (finish, disconnect) and reads status.
   `temporarily_unavailable` (the instance is archived or not running, §7.1)
   never breaks the connection: AI is unavailable for the moment, rows fail
   open, and the next refresh or call resumes on its own. After a break, AI
-  is unavailable until a reconnect.
+  is unavailable until the next console sign-in exchanges a new grant
+  (§6.1); the `ai_disconnected` notification says so ("Spam checks are
+  paused until someone signs in to the console").
 - The daily pass refreshes once, so a quiet instance stays inside the
   issuer's 90-day idle limit.
 
@@ -500,49 +507,61 @@ that volume, which hosted instances do not have (the portal sends no
 secret values). Accepted for v1 because the grant can do one thing only (spend AI credit on the proxy, within the weekly cap,
 for this instance), the user can revoke it from the cloud at any time, and
 anyone holding the database already holds every submission. Restoring a
-backup older than the latest rotation shows as disconnected (replay) and
-needs a reconnect; documented.
+backup older than the latest rotation shows as broken (replay) until the
+next console sign-in; documented.
 
 ## 7. Cloud (twillingate-cloud)
 
-### 7.1 Issuer: the AI grant
+### 7.1 Issuer: the AI grant by token exchange
 
-- Authorize accepts `scope`, today ignored. The only scope is `ai`; any
-  other value is ignored as today (RFC 6749 §3.3), so existing MCP clients
-  that send scopes keep working. `ai` is not advertised in
-  `scopes_supported`. `scope=ai` is accepted only from a client
-  whose sole registered redirect URI is exactly the resolved instance's
-  `<origin>/app/ai/callback` (anything else: `invalid_scope`), so no
-  third-party client can obtain a spending grant.
-- With `scope=ai` the consent is always shown (never the console's
-  auto-approve), worded for spending: "<client name> on <instance> wants to
-  use AI. Usage is attributed to your account." 
-- The approved scope travels through the signed consent and the
-  authorization code into the grant (migration: `scope text NOT NULL
-  DEFAULT ''` on the codes and grants tables); refresh keeps it.
+- **Every access token gains an `azp` claim** = the client id it was issued
+  to (RFC 9068), so the issuer can tell the instance's own console tokens
+  from third-party clients' tokens. Nothing else changes for plain tokens.
+- **Token endpoint, new grant type**
+  `urn:ietf:params:oauth:grant-type:token-exchange` (RFC 8693), public
+  clients only, rate-limited like the other grants. Required: `client_id`,
+  `subject_token`, `subject_token_type` =
+  `urn:ietf:params:oauth:token-type:access_token`, `scope` = `ai`,
+  `resource` = the instance origin. Anything else (`actor_token`,
+  `requested_token_type` other than access token, other scopes) is
+  `invalid_request` / `invalid_scope`.
+- **Checks**, all of them, else `invalid_grant` (credential problems) or
+  `invalid_client` / `invalid_target`:
+  - the subject token verifies with the issuer's current or previous key
+    (ES256), `iss` = PUBLIC_URL, not expired, its `aud` contains the
+    resolved instance origin, and it has no `scope` (an AI token cannot be
+    exchanged);
+  - its `azp` is a client whose sole registered redirect URI is exactly
+    that instance's `<origin>/app/callback` (the instance's own console,
+    the client the issuer already auto-approves);
+  - the requesting `client_id` is a client whose sole registered redirect
+    URI is exactly that instance's `<origin>/app/ai/callback`;
+  - the account (`sub`) exists, is active, and is a member of the instance;
+  - the instance is `running` (an archived or reserved one answers
+    `temporarily_unavailable`; a deleted one `invalid_grant`).
+- **Result:** a new grant with scope `ai` for that account, client and
+  instance, and a normal token response (`access_token`, `refresh_token`,
+  `token_type` Bearer, `expires_in`, `issued_token_type` =
+  `urn:ietf:params:oauth:token-type:access_token`). Existing `ai` grants
+  are not replaced at exchange; the instance revokes its predecessor.
+- **The `ai` scope at `/oauth/authorize` is removed** (revision 1's Connect
+  flow): `scope` is ignored there again, as before this feature, and the AI
+  consent wording goes away. The `scope` columns on codes and grants stay.
 - An `ai` grant's access token: `aud` = [`<PUBLIC_URL>/ai`] only (so it is
-  useless against the instance's own API), claim `instance` = the
-  instance's name, `scope` = `ai`, `grant` = the grant id, `sub`, `iss`,
-  1 h `exp`, `jti`, same key and `kid` as every token.
-- Tokens without the scope are unchanged; they carry no `scope` and the
-  proxy refuses them.
-- An `ai` grant is exempt from the automatic replacement of an account's
-  previous grant for the same client and instance at code exchange; the
-  instance revokes its predecessor itself after a successful install
-  (§6.1), and a Finish that loses the install race revokes only its own
-  new grant.
+  useless against the instance's own API), claims `instance` = the
+  instance's name, `scope` = `ai`, `grant` = the grant id, `azp`, `sub`,
+  `iss`, 1 h `exp`, `jti`, same key and `kid` as every token.
 - Refreshing an `ai` grant while its instance is archived or not running
   answers `400 {"error":"temporarily_unavailable"}` instead of
   `invalid_grant`, and the same refresh token works once the instance runs
-  again.
-- `POST /oauth/revoke` (RFC 7009, refresh tokens only, public client by
-  `client_id`): revokes the grant, also when presented with the token
-  rotated away earlier (a spent token of that grant). Used by Disconnect;
+  again; a deleted instance answers `invalid_grant`.
+- `POST /oauth/revoke` (RFC 7009, refresh tokens, public client by
+  `client_id`): revokes the grant, also for a spent token of that grant;
   idempotent; 200 for every token or client outcome (400 for a malformed
-  request, 500 on a server error, both treated as best effort by the
-  instance). Exchange and refresh send `resource` = the instance origin.
-- Connected apps already lists grants; an `ai` grant shows as such and can
-  be revoked there.
+  request, 500 on a server error). Exchange and refresh send `resource` =
+  the instance origin.
+- Connected apps lists an `ai` grant as "AI" and can revoke it; its text
+  says the next console sign-in on that instance creates a new one.
 
 ### 7.2 Proxy routes
 
