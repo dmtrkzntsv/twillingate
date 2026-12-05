@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dmtrkzntsv/twillingate/internal/config"
@@ -157,6 +158,8 @@ type CloudSource struct {
 	retryGen int64
 	retryAt  time.Time
 	retryErr error
+
+	refreshed atomic.Bool // RefreshDaily has run once: later calls are the daily ones
 }
 
 type cachedToken struct {
@@ -350,12 +353,24 @@ func (s *CloudSource) Status(ctx context.Context) (connected bool, account, last
 }
 
 // Available reports whether AI can be used now: a usable connection, as
-// the database has it (the console may have changed it).
+// the database has it (the console may have changed it), that is not in a
+// temporary-failure backoff without an access token still good. A cloud
+// down for now is unavailable, so a submission is released at once rather
+// than held for the give-up; the next successful refresh ends it.
 func (s *CloudSource) Available() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	c, err := s.st.AIConnection(ctx)
-	return err == nil && s.usable(c)
+	if err != nil || !s.usable(c) {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	if s.tok.value != "" && s.tok.gen == c.Generation && s.tok.exp.Sub(now) > tokenMinLeft {
+		return true
+	}
+	return !(s.retryErr != nil && s.retryGen == c.Generation && now.Before(s.retryAt))
 }
 
 // RefreshDaily refreshes a usable connection once, whatever its access
@@ -365,8 +380,18 @@ func (s *CloudSource) RefreshDaily(ctx context.Context) {
 	if _, err := s.st.DeleteExpiredAIAttempts(ctx, s.now()); err != nil {
 		s.logger.Error("ai: deleting expired connect attempts", "error", err)
 	}
+	// The first call after start is the catch-up pass at boot.
+	when := "daily"
+	if s.refreshed.CompareAndSwap(false, true) {
+		when = "boot"
+	}
 	if _, err := s.token(ctx, true); err != nil && !errors.Is(err, ErrNotConnected) {
-		s.logger.Warn("ai: daily refresh failed", "error", err)
+		// A temporary failure was already logged as such; the rest is a fault.
+		if IsTemporary(err) {
+			s.logger.Warn("ai: cloud refresh failed", "when", when, "error", err)
+		} else {
+			s.logger.Error("ai: cloud refresh failed", "when", when, "error", err)
+		}
 	}
 }
 
@@ -519,13 +544,28 @@ func (s *CloudSource) temporary(ctx context.Context, gen int64, msg string) erro
 		s.logger.Error("ai: recording the connection's error", "error", err)
 	}
 	s.logger.Warn("ai: cloud connection unavailable for now", "generation", gen, "error", msg)
-	err := fmt.Errorf("ai: %s: %w", msg, &HTTPError{Status: http.StatusServiceUnavailable, Type: "temporarily_unavailable"})
+	err := &temporaryError{msg: msg}
 	// A cached access token still good is kept: a failed daily refresh
 	// must not take away one the checks can use.
 	s.mu.Lock()
 	s.retryGen, s.retryAt, s.retryErr = gen, s.now().Add(retryAfter), err
 	s.mu.Unlock()
 	return err
+}
+
+// temporaryError is a failure that heals by itself. It reads as its
+// message once and still answers errors.As for the 503 the checker pauses on.
+type temporaryError struct{ msg string }
+
+func (e *temporaryError) Error() string { return "ai: " + e.msg }
+func (e *temporaryError) Unwrap() error {
+	return &HTTPError{Status: http.StatusServiceUnavailable, Type: "temporarily_unavailable"}
+}
+
+// IsTemporary reports a failure to reach the cloud that heals by itself.
+func IsTemporary(err error) bool {
+	var te *temporaryError
+	return errors.As(err, &te)
 }
 
 // breaks reports the token endpoint's refusals that never heal without a

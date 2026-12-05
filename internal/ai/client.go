@@ -206,7 +206,7 @@ func (c *Client) post(ctx context.Context, endpoint string, payload any) ([]byte
 	req.Header.Set("Content-Type", "application/json")
 	tok, err := c.ts.Token(ctx)
 	if err != nil {
-		return nil, 0, fmt.Errorf("ai: token: %w", err)
+		return nil, 0, err // the source's errors already say "ai: …"
 	}
 	if tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)

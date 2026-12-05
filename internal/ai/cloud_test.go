@@ -961,8 +961,8 @@ func TestTemporarilyUnavailableDoesNotBreak(t *testing.T) {
 			if c.BrokenAt != nil || st.notifications() != 0 || c.LastError == "" {
 				t.Fatalf("connection: %+v (notified %d)", c, st.notifications())
 			}
-			if !cs.Available() {
-				t.Fatal("not available")
+			if cs.Available() {
+				t.Fatal("available during the backoff with no token")
 			}
 			// Not asked again for a while.
 			n := f.tokenRequests.Load()
@@ -1273,5 +1273,61 @@ func TestFailedDailyRefreshKeepsTheCachedToken(t *testing.T) {
 	}
 	if again, err := cs.Token(context.Background()); err != nil || again != tok {
 		t.Fatalf("after a failed daily refresh: %q, %v; want the cached token", again, err)
+	}
+}
+
+// While the cloud is in a temporary-failure backoff and no access token is
+// still good, AI is unavailable (a submission is released, not held); a
+// good cached token keeps it available, and a refresh that works ends it.
+func TestAvailableDuringTemporaryBackoff(t *testing.T) {
+	f := newFakeIssuer(t)
+	st := newMemStore()
+	cs, _ := newCloud(t, f, st)
+	if err := connect(t, cs, f, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if !cs.Available() {
+		t.Fatal("not available when connected")
+	}
+	cs.drop()
+	f.setTokenErr("temporarily_unavailable")
+	_, err := cs.Token(context.Background())
+	if !IsTemporary(err) {
+		t.Fatalf("err = %v, want a temporary failure", err)
+	}
+	if strings.Count(err.Error(), "HTTP") > 1 || strings.Contains(err.Error(), "ai: ai:") {
+		t.Errorf("error repeats itself: %v", err)
+	}
+	if cs.Available() {
+		t.Error("available during the backoff with no access token")
+	}
+	f.setTokenErr("")
+	now := time.Now()
+	cs.now = func() time.Time { return now.Add(retryAfter + time.Second) }
+	if !cs.Available() {
+		t.Error("not available after the backoff ends")
+	}
+	if _, err := cs.Token(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !cs.Available() {
+		t.Error("not available after a refresh succeeded")
+	}
+}
+
+func TestAvailableKeepsACachedTokenThroughBackoff(t *testing.T) {
+	f := newFakeIssuer(t)
+	st := newMemStore()
+	cs, _ := newCloud(t, f, st)
+	if err := connect(t, cs, f, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cs.Token(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.setTokenErr("temporarily_unavailable")
+	cs.RefreshDaily(context.Background())
+	if !cs.Available() {
+		t.Error("a good cached token was not enough to be available")
 	}
 }
