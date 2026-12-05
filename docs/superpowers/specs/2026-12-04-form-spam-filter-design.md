@@ -1,6 +1,6 @@
 # Form spam filter, AI through the cloud
 
-Status: revised after review (Codex, rounds 1–3); authentication revised (revision 3: grant handoff on console sign-in; owner asked for no Connect button, 2026-12-05). Two repositories: twillingate
+Status: revised after review (Codex, rounds 1–3); authentication revised (revision 4: AI handoff code in the console's sign-in response; owner asked for no Connect button, 2026-12-05). Two repositories: twillingate
 (this one) and twillingate-cloud
 (`/home/dmitry/dev/twillingate/twillingate-cloud`, current code on
 `origin/main`).
@@ -73,18 +73,23 @@ Where the spam logic lives
 - The cloud owns a `/spam/check` endpoint. Rejected by the owner.
 
 How the instance authenticates to the cloud
-- **(chosen, revision 3) A dedicated AI grant handed to the instance when its
-  owner completes a console sign-in.** When the cloud redeems an
-  authorization code for an instance's own console client (a completed,
-  PKCE-verified sign-in, never a silent refresh), it creates a short-lived,
-  single-use handoff code for that user and instance and pushes it to the
-  instance's backend over the portal's existing signed cloud→instance
-  channel. The instance redeems it for an AI grant: `sub` = that user's
-  account, access tokens with audience `<cloud>/ai` and the instance in a
-  claim. No button, no redirect, no consent page, and nothing passes
-  through the browser. A dedicated grant is needed because checks run in
-  the background, and because console and MCP tokens must not be able to
-  spend.
+- **(chosen, revision 4) A dedicated AI grant handed over in the owner's
+  console sign-in.** When the cloud redeems an authorization code for an
+  instance's own console client (a completed, PKCE-verified sign-in, never a
+  silent refresh) and the user is the instance's owner, the token response
+  also carries an `ai_handoff` code: single use, 10 minutes, bound to that
+  console grant. The console posts it to its own backend, which redeems it
+  at the cloud for an AI grant (`sub` = the owner's account, access tokens
+  with audience `<cloud>/ai` and the instance in a claim) when it has no
+  usable one. No button, no redirect, no consent page, no cloud→instance
+  push. The code passes through the browser beside the console's own
+  refresh token, which already carries more power, so it adds no exposure.
+  A dedicated grant is needed because checks run in the background, and
+  because console and MCP tokens must not be able to spend.
+- (revision 3, rejected in review) The portal pushing a handoff code to the
+  instance backend. Rejected: needed durable delivery records, retries, a
+  new service identity accepted by the instance, and idempotency across
+  duplicate pushes; revision 4 gets the same security with none of it.
 - (revision 2, rejected in review) The instance exchanging a console bearer
   for an AI grant (RFC 8693). Rejected: client registration is anonymous,
   so anyone holding a stolen console token could mint a renewable spending
@@ -251,9 +256,8 @@ lost). The deadline is short (§5.4).
 - `ai_status` (MCP) / `GET /api/ai`: `{configured, mode:
   "openrouter"|"cloud"|null, connected, account, models: {chat, decision},
   last_error, paused}` (`paused`: connected, but the cloud is briefly unreachable and new submissions go straight to the inbox).
-- No connect or disconnect routes: the grant is handed over by the cloud
-  when the owner signs in (§6.1); `POST /api/ai/handoff` is for the portal
-  only (`sub=portal:ai`).
+- No connect or disconnect routes: the console posts the `ai_handoff` code
+  from the owner's sign-in to `POST /api/ai/handoff` (REST only, §6.1).
 
 Docs in the same commit: `docs/twillingate.md` (tools, routes, fields, the
 new notification type), `docs/deployment.md` (`AI_DSN`,
@@ -324,7 +328,7 @@ where AI calls go, `SPAM_FILTER=on` says this instance sends its form
 submissions there. `on` without `AI_DSN` refuses to boot. With it off no
 submission is held or sent, manual spam works, the project switch is shown
 disabled with "The spam filter is off on this instance", and the handoff
-route answers 204 so the cloud hands nothing over (§6.1). Hosted instances get it as a plain winterflow value
+route answers 204 and redeems nothing (§6.1). Hosted instances get it as a plain winterflow value
 from the portal's `INSTANCE_SPAM_FILTER` (§7.5), the same for every
 instance for now.
 
@@ -435,32 +439,38 @@ dispatcher and jobs, `internal/app/app.go`), so there is exactly one.
 
 ## 6. Cloud connection (twillingate side)
 
-### 6.1 Getting the grant: handoff on sign-in
+### 6.1 Getting the grant: handoff in the sign-in response
 
 Only with `AI_DSN=twillingate://…` and `SPAM_FILTER=on` (§5.1).
 
-1. **Handoff route.** `POST /api/ai/handoff` with JSON `{code, client_id}`.
-   It is authenticated like `/api/usage`'s portal calls, but stricter: the
-   bearer must be an issuer-signed token for this instance whose `sub` is
-   exactly `portal:ai` (user subs are account UUIDs and can never match).
-   Anything else is 401. It answers 202 at once and redeems in the
-   background, or 204 when AI is off (`SPAM_FILTER=off`), which tells the
-   cloud to stop retrying.
-2. **Redeem.** `POST <issuer>/oauth/token` (form): `grant_type=
+1. **Console.** After the SPA redeems its authorization code
+   (`web/src/lib/auth.ts`), if the token response has `ai_handoff`, it
+   posts `{code: ai_handoff}` to `POST /api/ai/handoff` with the fresh
+   console access token, in the background (never blocking sign-in),
+   retrying a network error or 5xx a few times. The code is never stored
+   in browser storage.
+2. **Instance.** `POST /api/ai/handoff` is an ordinary authenticated
+   console route; the caller must be a real cloud account (not `token://`
+   or `mcp`). With `SPAM_FILTER=off` or non-cloud `AI_DSN` it answers 204
+   and does nothing. With a usable connection it answers 204 (the offer is
+   declined; the code expires unused). Otherwise it redeems: one redemption
+   at a time per process, and a code already being or already redeemed
+   (sha256 kept in memory for its 10 minutes) answers as the first did.
+3. **Redeem.** `POST <issuer>/oauth/token` (form): `grant_type=
    urn:twillingate:params:oauth:grant-type:ai-handoff`, `code`,
-   `client_id`, `resource=<instance origin>`. The reply is a normal token
-   response.
-3. **Install.** The instance verifies the access token (pinned
+   `resource=<instance origin>`. The reply is a normal token response plus
+   `client_id` (the AI client the grant belongs to, needed to refresh).
+4. **Install.** The instance verifies the access token (pinned
    `/.well-known/jwks.json`; issuer, audience `<issuer>/ai`, `instance`
-   claim = this instance, `scope` contains `ai`) and installs the
-   connection (account = `sub`, `client_id`, refresh token) conditional on
-   the generation it read before redeeming. A replaced connection's grant
-   is revoked best effort, unless it is the same grant (a re-redeemed
-   handoff rotates the same grant, §7.1).
-4. **No Connect, no Disconnect.** The console shows status only. To stop
+   claim = this instance, `scope` contains `ai`, `sub` = the caller's sub)
+   and installs the connection (account, `client_id`, refresh token)
+   conditional on the generation it read before redeeming, then answers
+   200. A lost install race answers 409; its grant needs no cleanup (the
+   next redemption replaces it at the cloud, §7.1).
+5. **No Connect, no Disconnect.** The console shows status only. To stop
    AI on an instance, set `SPAM_FILTER=off` (or turn projects' switches
    off). Revoking the grant in the cloud's Connected apps stops it until
-   the owner's next completed console sign-in.
+   the owner's next completed console sign-in, which offers a new handoff.
 
 Table `ai_connection` (one row once AI was ever used: `generation`,
 `issuer`, `instance`, `client_id`, `account`, `refresh_token`,
@@ -518,37 +528,37 @@ owner's next completed console sign-in; documented.
 
 ### 7.1 Issuer: the AI grant by handoff
 
-- **Trigger.** In the token endpoint's `authorization_code` branch, after a
+- **Offer.** In the token endpoint's `authorization_code` branch, after a
   successful redemption by a client whose sole registered redirect URI is
   exactly the resolved instance's `<origin>/app/callback` (the instance's
-  own console, which the issuer auto-approves), and only when all hold:
-  the instance is `running`, `INSTANCE_SPAM_FILTER=on` (§7.5), the account
-  is the instance's owner (the only role today), and the instance has no
-  live `ai` grant (not revoked, not expired) and no unexpired pending
-  handoff. Then, after the transaction commits, create a handoff and push
-  it. A refresh-token grant never triggers. Failing to create or push a
-  handoff never fails the sign-in.
-- **Handoff.** A table `ai_handoffs(id, instance_id, account_id, code_hash,
-  created_at, expires_at, redeemed_at, grant_id)`: 32 random bytes,
-  sha256 stored, 10-minute expiry. The AI client is the cloud's own: one
-  internal client per instance ("Twillingate AI", sole redirect URI
-  `<origin>/app/ai/callback`, never visited), created on the first handoff
-  and reused; the instance learns its id from the push.
-- **Push.** `POST <instance origin>/api/ai/handoff` with `{code, client_id}`
-  and a 60-second issuer-signed token `sub=portal:ai`, audience the
-  instance (as the usage job mints `portal:usage`). The portal retries a
-  failed push (network, 5xx) with backoff until the code expires; a 204
-  (AI off) or 401 stops. No DB transaction is open during the call.
+  own console, which the issuer auto-approves), when the instance is
+  `running`, `INSTANCE_SPAM_FILTER=on` (§7.5) and the account is the
+  instance's owner (the only role today), the response gains `ai_handoff`.
+  It is offered on every such sign-in, so a broken instance repairs itself
+  at the owner's next sign-in; a healthy instance declines it. A
+  refresh-token grant never carries one. Failing to create a handoff never
+  fails the sign-in (the field is just absent).
+- **Handoff.** Table `ai_handoffs(code_hash pk, instance_id, account_id,
+  console_grant_id, credentials_generation, created_at, expires_at,
+  redeemed_at)`: 32 random bytes, sha256 stored, 10-minute expiry, purged
+  by the issuer's existing purge job.
+- **AI client.** The cloud's own: one internal client per instance
+  ("Twillingate AI", sole redirect URI `<origin>/app/ai/callback`, never
+  visited), created on first redemption and reused, exempt from the
+  unused-client purge while it has a live grant (the existing rule).
 - **Redeem.** Token endpoint grant type
-  `urn:twillingate:params:oauth:grant-type:ai-handoff`: `code`,
-  `client_id` (must be the handoff's instance AI client), `resource` = the
-  instance origin. Checks: the code exists and is unexpired; the account
-  is still active, still the owner, the instance `running`. The first
-  redemption creates the `ai` grant and records `redeemed_at`/`grant_id`;
-  a repeat redemption of the same code within its expiry rotates that same
-  grant's refresh token (so a lost response never leaves an orphan or a
-  second grant). Invalid code: `invalid_grant`. Not running:
-  `temporarily_unavailable`.
+  `urn:twillingate:params:oauth:grant-type:ai-handoff`: `code`, `resource`
+  = the instance origin (must equal the handoff's instance). Under the
+  account lock, checks: the code exists, is unexpired and unredeemed; its
+  console grant is still live (not revoked, not expired) and the account's
+  credentials generation still equals the recorded one; the account is
+  active and still the owner; the instance is `running`
+  (`temporarily_unavailable` otherwise). Then, in one transaction: mark the
+  code redeemed, revoke every other live `ai` grant for that instance,
+  create the new `ai` grant. The reply: `access_token`, `refresh_token`,
+  `token_type`, `expires_in`, `client_id`. A redeemed, unknown or expired
+  code is `invalid_grant`. Redeeming is the only way an `ai` grant is
+  created.
 - **The `ai` scope at `/oauth/authorize` is removed** (revision 1): `scope`
   is ignored there again, as before this feature; the AI consent wording
   goes away. Outstanding revision 1 AI codes and approvals are refused.
@@ -655,7 +665,8 @@ Plus `reserved_usd numeric NOT NULL`.
 - `AI_ALLOWED_MODELS` and `AI_WEEKLY_COST_LIMIT_USD` (both required with
   `AI_DSN`), `AI_MAX_IN_FLIGHT`, `AI_MAX_OUTPUT_TOKENS`,
   `AI_MAX_QUESTIONS`, `AI_RESERVE_USD`.
-- `INSTANCE_SPAM_FILTER` (`on` | `off`, default `off`): every managed
+- `INSTANCE_SPAM_FILTER` (`on` | `off`, default `off`; the issuer offers
+  handoffs only when `on`): every managed
   instance gets the winterflow value `SPAM_FILTER` with it (always sent,
   `off` when unset); `on` requires the instance AI models below.
 - `INSTANCE_AI_MODEL`, `INSTANCE_AI_DECISION_MODEL`: every managed instance
@@ -666,7 +677,10 @@ Plus `reserved_usd numeric NOT NULL`.
   keys it does not send in place).
 - **Rollout** (manual, per `deploy/README.md`): release a twillingate
   binary that understands `AI_DSN`; publish a template revision that maps
-  the variable; roll existing apps to it in Winterflow; restart the portal
+  both variables (`AI_DSN`, `SPAM_FILTER`; Winterflow refuses undeclared
+  keys, so this comes before the portal that sends them); roll existing
+  apps to it in Winterflow and check an existing app reconciles with
+  `SPAM_FILTER=off`; restart the portal
   so new apps pin the new revision; only then set the instance model
   variables. Test enable and disable on one existing app.
 
