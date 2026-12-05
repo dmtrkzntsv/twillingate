@@ -29,6 +29,7 @@ var rank = map[string]int{
 	"docs":                         0,
 	"sqlengine":                    0,
 	"internal/config":              0,
+	"internal/ai":                  0,
 	"internal/config/configtest":   0,
 	"internal/enrich":              0,
 	"internal/archive":             0,

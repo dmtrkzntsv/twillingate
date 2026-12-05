@@ -6,6 +6,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -214,6 +215,7 @@ type Config struct {
 	Monitor            MonitorConfig
 	Notify             NotifyConfig
 	Console            ConsoleConfig
+	AI                 AIConfig
 	// Ignored lists the retired settings the environment still sets, in
 	// the order of retired.
 	Ignored []string
@@ -392,10 +394,120 @@ func FromEnv(lookup func(string) (string, bool)) (*Config, error) {
 	if e.err != nil {
 		return nil, e.err
 	}
+	// After the console: twillingate:// takes its URLs from the oauth issuer.
+	ai, err := c.parseAIDSN(e.str("AI_DSN", ""))
+	if err != nil {
+		return nil, err
+	}
+	c.AI = ai
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
 	return c, nil
+}
+
+// AIConfig is AI_DSN: where the form spam filter's model calls go
+// (internal/ai). Mode "" means AI is off. An empty Model turns chat
+// completions off, an empty DecisionModel decisions; at least one is set.
+type AIConfig struct {
+	Mode          string // "", "openrouter" or "cloud" (twillingate://)
+	Key           string // openrouter://'s key, the static bearer; empty for the cloud, whose token comes from its connection
+	ChatURL       string // full chat completions URL
+	DecisionsURL  string // full decisions URL
+	Model         string // chat completions model
+	DecisionModel string // decisions model
+	JSONSchema    bool   // send each reply's JSON schema (json=0 turns it off)
+	// Insecure: the URLs are plain http, to a loopback host or to an
+	// oauth+insecure issuer. Every AI and cloud OAuth client refuses plain
+	// http otherwise.
+	Insecure bool
+}
+
+// AI modes, AIConfig.Mode.
+const (
+	AIModeOpenRouter = "openrouter"
+	AIModeCloud      = "cloud"
+)
+
+// parseAIDSN reads AI_DSN:
+//
+//	(empty)                                               -> off
+//	openrouter://<key>@openrouter.ai?model=m&decision_model=d
+//	    -> https://openrouter.ai/api/v1/chat/completions, https://openrouter.ai/api/alpha/decisions
+//	twillingate://?model=m&decision_model=d
+//	    -> <issuer>/ai/v1/chat/completions, <issuer>/ai/v1/decisions
+//
+// twillingate:// carries no host and no key: the issuer is
+// CONSOLE_AUTH_DSN's, which must be oauth://. openrouter:// to a loopback
+// host is plain http (tests and local proxies). A refusal never repeats the
+// DSN, whose userinfo is the key.
+func (c *Config) parseAIDSN(dsn string) (AIConfig, error) {
+	dsn = strings.TrimSpace(dsn)
+	if dsn == "" {
+		return AIConfig{}, nil
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		// url.Error quotes the whole DSN, key included.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return AIConfig{}, fmt.Errorf("config: AI_DSN does not parse: %v", err)
+	}
+	q := u.Query()
+	for k := range q {
+		if k != "model" && k != "decision_model" && k != "json" {
+			return AIConfig{}, fmt.Errorf("config: AI_DSN has unknown parameter %q (model, decision_model or json)", k)
+		}
+	}
+	a := AIConfig{Model: strings.TrimSpace(q.Get("model")), DecisionModel: strings.TrimSpace(q.Get("decision_model"))}
+	if a.Model == "" && a.DecisionModel == "" {
+		return AIConfig{}, fmt.Errorf("config: AI_DSN needs model or decision_model (an empty one turns that kind off)")
+	}
+	switch v := strings.ToLower(strings.TrimSpace(q.Get("json"))); v {
+	case "", "1", "true":
+		a.JSONSchema = true
+	case "0", "false":
+	default:
+		return AIConfig{}, fmt.Errorf("config: AI_DSN json=%q must be 0 or 1", v)
+	}
+	if p := u.EscapedPath(); p != "" && p != "/" {
+		return AIConfig{}, fmt.Errorf("config: AI_DSN takes no path")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "openrouter":
+		host := strings.ToLower(u.Hostname())
+		if host == "" {
+			return AIConfig{}, fmt.Errorf("config: AI_DSN openrouter:// needs a host (openrouter://<key>@openrouter.ai)")
+		}
+		if u.User == nil || u.User.Username() == "" {
+			return AIConfig{}, fmt.Errorf("config: AI_DSN openrouter:// needs an API key (openrouter://<key>@openrouter.ai)")
+		}
+		a.Mode, a.Key = AIModeOpenRouter, u.User.Username()
+		scheme := "https"
+		if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+			scheme, a.Insecure = "http", true
+		}
+		base := scheme + "://" + u.Host + "/api"
+		a.ChatURL, a.DecisionsURL = base+"/v1/chat/completions", base+"/alpha/decisions"
+	case "twillingate":
+		if u.User != nil {
+			return AIConfig{}, fmt.Errorf("config: AI_DSN twillingate:// carries no key: it connects from the console")
+		}
+		if u.Host != "" {
+			return AIConfig{}, fmt.Errorf("config: AI_DSN twillingate:// carries no host: the cloud is CONSOLE_AUTH_DSN's issuer")
+		}
+		if c.Console.AuthMode != "oauth" || c.Console.Issuer == "" {
+			return AIConfig{}, fmt.Errorf("config: AI_DSN twillingate:// requires CONSOLE_AUTH_DSN=oauth://<cloud host>, whose issuer it calls")
+		}
+		a.Mode = AIModeCloud
+		a.Insecure = strings.HasPrefix(c.Console.Issuer, "http://")
+		a.ChatURL, a.DecisionsURL = c.Console.Issuer+"/ai/v1/chat/completions", c.Console.Issuer+"/ai/v1/decisions"
+	default:
+		return AIConfig{}, fmt.Errorf("config: AI_DSN has unsupported scheme %q (openrouter:// or twillingate://)", u.Scheme)
+	}
+	return a, nil
 }
 
 // renamed maps each retired variable to its current name. A set old name
