@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,18 +59,20 @@ func TestClaimSpamCheckClaimsEachPendingRowOnce(t *testing.T) {
 	db := notifyingDB(t)
 	execAll(t, db, `UPDATE forms SET purpose='Sales enquiries' WHERE name='contact'`)
 	mustWrite(t, db, heldEventAt("old", formsNow.Add(-store.SpamCheckDeadline))) // at the deadline: overdue
-	mustWrite(t, db, heldEventAt("a", formsNow.Add(-store.SpamCheckDeadline+time.Second)))
+	// Three seconds left: too close to the deadline to take a slot.
+	mustWrite(t, db, heldEventAt("edge", formsNow.Add(-store.SpamCheckDeadline+store.SpamClaimMinLeft)))
+	mustWrite(t, db, heldEventAt("a", formsNow.Add(-store.SpamCheckDeadline+store.SpamClaimMinLeft+time.Second)))
 	mustWrite(t, db, heldEventAt("b", formsNow.Add(-30*time.Second)))
 	mustWrite(t, db, heldEventAt("c", formsNow.Add(-10*time.Second)))
 	mustWrite(t, db, subAt("plain", formsNow.Add(-20*time.Second))) // never held
 
 	got := claim(t, db, formsNow, 2)
 	if !slices.Equal(ids(got), []string{"a", "b"}) {
-		t.Fatalf("claimed %v, want the two oldest within the deadline", ids(got))
+		t.Fatalf("claimed %v, want the two oldest with time left", ids(got))
 	}
 	c := got[0]
 	want := store.ClaimedCheck{ProjectID: 1, ID: "a", Form: "contact",
-		ReceivedAt: formsNow.Add(-store.SpamCheckDeadline + time.Second), ClaimedAt: formsNow,
+		ReceivedAt: formsNow.Add(-store.SpamCheckDeadline + store.SpamClaimMinLeft + time.Second), ClaimedAt: formsNow,
 		Site: "example.com", Page: "/contact", Referrer: "news.example.org", Country: "DE",
 		Purpose: "Sales enquiries", ExpectedFields: []string{"email"}, Fields: map[string]string{"email": "a@x.io"}}
 	if c.ProjectID != want.ProjectID || c.ID != want.ID || c.Form != want.Form || !c.ReceivedAt.Equal(want.ReceivedAt) ||
@@ -304,16 +307,43 @@ func TestProjectSpamFilterReadsTheDatabase(t *testing.T) {
 // release's notification) fails the call, naming the submission.
 func TestSpamCheckErrors(t *testing.T) {
 	ctx := context.Background()
+	// Stored fields or a received_at that do not read: the row is claimed
+	// with Err set (naming the column, never the value), the rest of the
+	// batch is not held up, and the checker can release it unchecked.
 	for name, bad := range map[string]string{
-		"fields":      `UPDATE submissions SET fields='nope'`,
-		"received_at": `UPDATE submissions SET received_at='2026-10-06T12:00'`,
-		"expected":    `UPDATE forms SET expected_fields='nope'`,
+		"fields":      `UPDATE submissions SET fields='nope' WHERE id='s1'`,
+		"received_at": `UPDATE submissions SET received_at='2026-10-06T12:00' WHERE id='s1'`,
 	} {
 		db := notifyingDB(t)
 		mustWrite(t, db, heldAt("s1", formsNow))
+		mustWrite(t, db, heldAt("s2", formsNow))
 		execAll(t, db, bad)
-		if _, err := db.ClaimSpamCheck(ctx, formsNow, 10); err == nil {
-			t.Errorf("%s: claim of a row that does not read succeeded", name)
+		cs, err := db.ClaimSpamCheck(ctx, formsNow, 10)
+		if err != nil || len(cs) != 2 {
+			t.Fatalf("%s: claimed %d, %v; want both rows", name, len(cs), err)
+		}
+		byID := map[string]store.ClaimedCheck{cs[0].ID: cs[0], cs[1].ID: cs[1]}
+		if e := byID["s1"].Err; e == nil || strings.Contains(e.Error(), "nope") || strings.Contains(e.Error(), "12:00") {
+			t.Errorf("%s: s1 Err = %v, want one naming the column, not its value", name, e)
+		}
+		if byID["s2"].Err != nil {
+			t.Errorf("%s: s2 Err = %v", name, byID["s2"].Err)
+		}
+		if err := db.ReleaseUnchecked(ctx, byID["s1"], formsNow); err != nil {
+			t.Fatal(err)
+		}
+		if s := spamOf(t, db, "s1"); s.check.Valid {
+			t.Errorf("%s: s1 = %+v, want released unchecked", name, s)
+		}
+	}
+	// Unreadable expected fields leave them out; the row is still checked.
+	{
+		db := notifyingDB(t)
+		mustWrite(t, db, heldAt("s1", formsNow))
+		execAll(t, db, `UPDATE forms SET expected_fields='nope'`)
+		cs := claim(t, db, formsNow, 10)
+		if len(cs) != 1 || cs[0].Err != nil || cs[0].ExpectedFields != nil || cs[0].Fields["email"] != "s1@x.io" {
+			t.Errorf("claimed %+v, want s1 without expected fields", cs)
 		}
 	}
 

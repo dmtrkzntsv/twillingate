@@ -31,8 +31,9 @@ const (
 	// deadline, for the verdict's write.
 	callTimeout = 20 * time.Second
 	callMargin  = 2 * time.Second
-	// minTimeLeft: a row with less left is the sweep's.
-	minTimeLeft = 3 * time.Second
+	// minTimeLeft: a row with less left is the sweep's; the claim already
+	// leaves such rows out, this catches one that aged after its claim.
+	minTimeLeft = store.SpamClaimMinLeft
 	// pauseFor is how long the workers stop after a spent quota, a rate
 	// limit, a server error or a refused token.
 	pauseFor = 30 * time.Second
@@ -70,6 +71,7 @@ type Checker struct {
 	sweepEvery, workEvery time.Duration
 	sweepBatch            int
 	maxInFlight           int
+	callTimeout           time.Duration
 
 	wake  chan struct{}
 	calls sync.WaitGroup // the checks out
@@ -86,7 +88,8 @@ type Checker struct {
 func NewChecker(st Store, cls Classifier, logger *slog.Logger) *Checker {
 	return &Checker{st: st, cls: cls, logger: logger, now: time.Now,
 		sweepEvery: SweepInterval, workEvery: WorkInterval, sweepBatch: SweepBatch, maxInFlight: MaxInFlight,
-		wake: make(chan struct{}, 1)}
+		callTimeout: callTimeout,
+		wake:        make(chan struct{}, 1)}
 }
 
 // SetAvailable sets the test of AI being usable right now (the cloud
@@ -202,6 +205,12 @@ func (c *Checker) dispatch(ctx context.Context) {
 // check judges one claimed row. Anything but a verdict or a refusal to
 // send leaves the row pending for the sweep to release at its deadline.
 func (c *Checker) check(ctx context.Context, cc store.ClaimedCheck) {
+	if cc.Err != nil {
+		c.logger.Warn("spam check skipped: the submission does not read; released unchecked",
+			"project", cc.ProjectID, "submission", cc.ID, "error", cc.Err)
+		c.releaseUnchecked(ctx, cc)
+		return
+	}
 	left := cc.ReceivedAt.Add(store.SpamCheckDeadline).Sub(c.now())
 	if left < minTimeLeft {
 		return
@@ -210,7 +219,7 @@ func (c *Checker) check(ctx context.Context, cc store.ClaimedCheck) {
 		c.releaseUnchecked(ctx, cc)
 		return
 	}
-	call, cancel := context.WithTimeout(ctx, min(callTimeout, left-callMargin))
+	call, cancel := context.WithTimeout(ctx, min(c.callTimeout, left-callMargin))
 	defer cancel()
 	v, err := c.cls.Classify(ai.WithBeforeSend(call, c.permit(cc.ProjectID)), inputOf(cc))
 	switch {
@@ -230,10 +239,14 @@ func (c *Checker) check(ctx context.Context, cc store.ClaimedCheck) {
 		if !applied {
 			c.logger.Info("spam verdict dropped: the submission was settled first", "project", cc.ProjectID, "submission", cc.ID)
 		}
-	case errors.Is(err, errNotPermitted):
-		c.releaseUnchecked(ctx, cc)
 	case ctx.Err() != nil:
 		// Shutting down: the sweep releases the row at its deadline.
+	case call.Err() != nil:
+		// The call's own time ran out (the filter read included): a failed
+		// call, left pending for the sweep, never released as unchecked.
+		c.failed(cc, err)
+	case errors.Is(err, errNotPermitted):
+		c.releaseUnchecked(ctx, cc)
 	default:
 		c.failed(cc, err)
 	}
@@ -244,6 +257,9 @@ func (c *Checker) check(ctx context.Context, cc store.ClaimedCheck) {
 func (c *Checker) permit(projectID int64) func(context.Context) error {
 	return func(ctx context.Context) error {
 		on, err := c.st.ProjectSpamFilter(ctx, projectID)
+		if err := ctx.Err(); err != nil {
+			return err // out of time, not a refusal: the row stays pending
+		}
 		if err != nil {
 			return fmt.Errorf("%w: %w", errNotPermitted, err)
 		}

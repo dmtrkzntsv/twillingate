@@ -83,6 +83,11 @@ describe('AIStatusNote', () => {
     expect(screen.getByText(/not connected/)).toBeInTheDocument()
   })
 
+  it('says so when the status could not be read, unlike while it loads', () => {
+    renderWithProviders(<AIStatusNote status={undefined} error={new Error('500')} />)
+    expect(screen.getByText(/Could not read this instance's AI state/)).toBeInTheDocument()
+  })
+
   it('renders nothing before the status arrives', () => {
     const { container } = renderWithProviders(<AIStatusNote status={undefined} />)
     expect(container).toBeEmptyDOMElement()

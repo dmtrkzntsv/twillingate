@@ -225,6 +225,11 @@ type UnloggedEvent struct {
 // slow or absent model never loses a lead.
 const SpamCheckDeadline = 2 * time.Minute
 
+// SpamClaimMinLeft is the least time to its deadline a held submission
+// must have to be claimed for a check: one closer is left to the
+// deadline's give-up rather than take a slot for a call that cannot end.
+const SpamClaimMinLeft = 3 * time.Second
+
 // ClaimedCheck is a held submission a spam checker claimed
 // (ClaimSpamCheck): what the classifier is shown of it, and the claim
 // (ClaimedAt) that every later write for it must still match.
@@ -243,6 +248,11 @@ type ClaimedCheck struct {
 	Purpose        string
 	ExpectedFields []string
 	Fields         map[string]string // as stored
+	// Err is why the row does not read (its stored fields or received_at;
+	// never their values). The claim is taken all the same, and the
+	// checker releases the row unchecked; only ProjectID, ID, Form and
+	// ClaimedAt are set.
+	Err error
 }
 
 // SpamVerdict is a spam check's outcome as the store writes it: Spam moves

@@ -20,11 +20,12 @@ import (
 // is written as a literal so the idx_submissions_spam_pending partial index
 // (migration 053) serves the scans.
 
-// claimCandidatesSQL lists unclaimed pending rows received after the
-// cutoff (now minus the deadline), oldest first, with their form's
-// description and expected fields.
+// claimCandidatesSQL lists unclaimed pending rows with at least
+// store.SpamClaimMinLeft to their deadline (received after now minus the
+// deadline plus that margin), oldest first, with their form's description
+// and expected fields.
 const claimCandidatesSQL = `SELECT s.project_id, s.id, s.form, s.received_at, s.fields, s.pending_event,
-	s.attribution, f.purpose, f.expected_fields
+	f.purpose, f.expected_fields
 	FROM submissions s JOIN forms f ON f.project_id=s.project_id AND f.name=s.form
 	WHERE s.spam_check='pending' AND s.spam_claimed_at IS NULL AND s.received_at > ?
 	ORDER BY s.received_at, s.project_id, s.id LIMIT ?`
@@ -63,7 +64,8 @@ func checkCutoff(now time.Time) string { return fmtTime(now.Add(-store.SpamCheck
 func (d *DB) ClaimSpamCheck(ctx context.Context, now time.Time, limit int) ([]store.ClaimedCheck, error) {
 	var out []store.ClaimedCheck
 	err := d.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, claimCandidatesSQL, checkCutoff(now), limit)
+		rows, err := tx.QueryContext(ctx, claimCandidatesSQL,
+			fmtTime(now.Add(-store.SpamCheckDeadline+store.SpamClaimMinLeft)), limit)
 		if err != nil {
 			return err
 		}
@@ -102,35 +104,35 @@ func (d *DB) ClaimSpamCheck(ctx context.Context, now time.Time, limit int) ([]st
 
 // scanClaim reads one claimCandidatesSQL row. The held event gives the
 // page (its host and path), the referrer's host and the country; one that
-// does not read leaves them empty rather than failing the claim, and the
-// referrer falls back to the stored attribution's.
+// does not read leaves them empty, as unreadable expected fields leave
+// those, and the row is still checked. Stored fields or a received_at that
+// do not read set c.Err instead (naming the column, never its value): the
+// row is claimed all the same, for the checker to release unchecked, so it
+// neither fails the batch nor comes back every tick. (No attribution is
+// read: a held row has none, AttributeSubmission skips it until released.)
 func scanClaim(rows *sql.Rows) (store.ClaimedCheck, error) {
 	var c store.ClaimedCheck
 	var received, fields string
-	var event, attribution, expected sql.NullString
-	if err := rows.Scan(&c.ProjectID, &c.ID, &c.Form, &received, &fields, &event, &attribution,
+	var event, expected sql.NullString
+	if err := rows.Scan(&c.ProjectID, &c.ID, &c.Form, &received, &fields, &event,
 		&c.Purpose, &expected); err != nil {
 		return c, err
 	}
 	var err error
 	if c.ReceivedAt, err = time.Parse(tsFormat, received); err != nil {
-		return c, fmt.Errorf("submission %s received_at %q: %w", c.ID, received, err)
+		c.Err = fmt.Errorf("submission %s: received_at does not read", c.ID)
+		return c, nil
 	}
-	if err := json.Unmarshal([]byte(fields), &c.Fields); err != nil {
-		return c, fmt.Errorf("submission %s fields: %w", c.ID, err)
+	if json.Unmarshal([]byte(fields), &c.Fields) != nil {
+		c.Fields, c.Err = nil, fmt.Errorf("submission %s: stored fields do not read", c.ID)
+		return c, nil
 	}
-	if expected.Valid {
-		if err := json.Unmarshal([]byte(expected.String), &c.ExpectedFields); err != nil {
-			return c, fmt.Errorf("form %s expected_fields: %w", c.Form, err)
-		}
+	if expected.Valid && json.Unmarshal([]byte(expected.String), &c.ExpectedFields) != nil {
+		c.ExpectedFields = nil
 	}
 	var ev store.Event
 	if event.Valid && json.Unmarshal([]byte(event.String), &ev) == nil {
 		c.Site, c.Page, c.Referrer, c.Country = ev.Host, ev.Path, ev.ReferrerSource, ev.Country
-	}
-	var a store.Attribution
-	if c.Referrer == "" && attribution.Valid && json.Unmarshal([]byte(attribution.String), &a) == nil {
-		c.Referrer = a.Referrer
 	}
 	return c, nil
 }

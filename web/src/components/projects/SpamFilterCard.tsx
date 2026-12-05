@@ -41,9 +41,13 @@ export default function SpamFilterCard({ project, pending, onSave, aiStatus }: P
 /**
  * The instance's AI state under the card: not configured, OpenRouter with
  * its models, or the cloud (whose Connect comes with the cloud connection),
- * and the latest failed check's error. Nothing until the status arrives.
+ * and the latest failed check's error. Nothing while the status loads; a
+ * short error line when it could not be read.
  */
-export function AIStatusNote({ status }: { status?: AIStatus }) {
+export function AIStatusNote({ status, error }: { status?: AIStatus; error?: unknown }) {
+  if (error && !status) {
+    return <p className="text-sm text-destructive">Could not read this instance's AI state.</p>
+  }
   if (!status) return null
   if (!status.configured) {
     return (

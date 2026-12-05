@@ -621,3 +621,93 @@ func TestCheckerSurvivesStoreErrors(t *testing.T) {
 		}
 	}
 }
+
+// slowFilterStore reads the filter only once the call's time is up.
+type slowFilterStore struct{ Store }
+
+func (slowFilterStore) ProjectSpamFilter(ctx context.Context, _ int64) (bool, error) {
+	<-ctx.Done()
+	return false, ctx.Err()
+}
+
+// A call whose time runs out (here, on the filter read right before the
+// request) is a failed call: nothing is sent and the row stays pending,
+// for the sweep to settle as failed; it is never released as unchecked.
+func TestCallTimeoutLeavesTheRowToTheSweep(t *testing.T) {
+	h := newHarness(t)
+	h.hold(t, "s1", t0)
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1) }))
+	defer srv.Close()
+	client := ai.New(config.AIConfig{Mode: config.AIModeOpenRouter, ChatURL: srv.URL + "/chat", Model: "m"},
+		ai.StaticToken("k"), srv.Client())
+	c := NewChecker(slowFilterStore{h.st}, New(client), slog.New(slog.DiscardHandler))
+	c.now = h.clock.now
+	c.callTimeout = 20 * time.Millisecond
+	step(c)
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("%d requests, want none", n)
+	}
+	if s := h.spamOf(t, "s1"); s.Check != "pending" {
+		t.Fatalf("s1 = %+v, want still pending", s)
+	}
+	if c.LastError() == "" {
+		t.Fatal("a timed-out call left no last error")
+	}
+	h.clock.set(t0.Add(store.SpamCheckDeadline))
+	c.sweep(context.Background())
+	if s := h.spamOf(t, "s1"); s.Check != "failed" {
+		t.Fatalf("after the sweep: %+v, want failed", s)
+	}
+}
+
+// claimHook runs after each claim through the real store.
+type claimHook struct {
+	Store
+	after func([]store.ClaimedCheck)
+}
+
+func (s claimHook) ClaimSpamCheck(ctx context.Context, now time.Time, limit int) ([]store.ClaimedCheck, error) {
+	cs, err := s.Store.ClaimSpamCheck(ctx, now, limit)
+	if err == nil {
+		s.after(cs)
+	}
+	return cs, err
+}
+
+// A claimed row that does not read is released unchecked, without a call.
+func TestUnreadableRowIsReleasedUnchecked(t *testing.T) {
+	h := newHarness(t)
+	h.hold(t, "s1", t0)
+	cls := answer(0.99)
+	c := NewChecker(claimHook{h.st, func(cs []store.ClaimedCheck) {
+		for i := range cs {
+			cs[i].Err = errors.New("submission s1: stored fields do not read")
+		}
+	}}, cls, slog.New(slog.DiscardHandler))
+	c.now = h.clock.now
+	step(c)
+	if s := h.spamOf(t, "s1"); s.Check != "" || cls.count() != 0 {
+		t.Fatalf("s1 = %+v after %d calls, want released unchecked and none", s, cls.count())
+	}
+	if n := h.notices(t); n != 1 {
+		t.Fatalf("%d notifications, want the released one", n)
+	}
+}
+
+// A row that aged past three seconds left between its claim and its check
+// is the sweep's too.
+func TestCheckerLeavesARowThatAgedAfterItsClaim(t *testing.T) {
+	h := newHarness(t)
+	h.hold(t, "s1", t0)
+	h.clock.set(t0.Add(time.Second))
+	cls := answer(0.1)
+	c := NewChecker(claimHook{h.st, func([]store.ClaimedCheck) {
+		h.clock.set(t0.Add(store.SpamCheckDeadline - 2*time.Second))
+	}}, cls, slog.New(slog.DiscardHandler))
+	c.now = h.clock.now
+	step(c)
+	if cls.count() != 0 || h.spamOf(t, "s1").Check != "pending" {
+		t.Fatalf("%d calls, %+v; want none, still pending", cls.count(), h.spamOf(t, "s1"))
+	}
+}

@@ -495,8 +495,10 @@ type Store interface {
 	// zero Event, and counts toward limit; only a failed read is an error.
 	PendingSubmissions(ctx context.Context, before time.Time, limit int) ([]PendingSubmission, error)
 	// ClaimSpamCheck claims up to limit held submissions, oldest first,
-	// for a spam check: those pending, unclaimed and received within
-	// SpamCheckDeadline of now. A claim sets spam_claimed_at to now and is
+	// for a spam check: those pending, unclaimed and with at least
+	// SpamClaimMinLeft to their deadline (SpamCheckDeadline after receipt).
+	// A row that does not read is claimed with Err set (it never fails the
+	// batch). A claim sets spam_claimed_at to now and is
 	// never taken again, so a second claimant never pays for the same row;
 	// a claim left by a crash is given up at the deadline.
 	ClaimSpamCheck(ctx context.Context, now time.Time, limit int) ([]ClaimedCheck, error)

@@ -105,6 +105,13 @@ describe('Project', () => {
     expect(endpoints.aiStatus).toHaveBeenCalled()
   })
 
+  it('says in the spam filter card when the AI state could not be read', async () => {
+    vi.spyOn(endpoints, 'aiStatus').mockRejectedValue(new ApiError(500, 'boom', 'internal'))
+    renderAt('/projects/4/settings')
+    const card = await screen.findByRole('region', { name: 'Spam filter' })
+    expect(await within(card).findByText(/Could not read this instance's AI state/)).toBeInTheDocument()
+  })
+
   it('heads the page with a breadcrumb back to the projects', async () => {
     renderAt('/projects/4/settings')
     const nav = await screen.findByRole('navigation', { name: 'breadcrumb' })
