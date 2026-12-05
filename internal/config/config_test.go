@@ -1172,15 +1172,18 @@ func TestAIDSNErrorHidesTheKey(t *testing.T) {
 		"openrouter://sk-or-SECRET@openrouter.ai?model=m&bogus=1",
 		"openrouter://sk-or-SECRET@open%zzrouter.ai?model=m",
 		"openrouter://user:sk-or-SECRET@openrouter.ai?model=m",
-		// The key parses as the scheme.
+		// The key parses as the scheme (lower-cased by url.Parse).
 		"sk-or-v1-SECRET:@openrouter.ai?model=m",
 	} {
 		_, err := load(t, map[string]string{"AI_DSN": dsn})
 		if err == nil {
 			t.Fatalf("%s: loaded", dsn)
 		}
-		if strings.Contains(err.Error(), "SECRET") {
+		if strings.Contains(strings.ToLower(err.Error()), "secret") {
 			t.Errorf("error repeats the key: %v", err)
+		}
+		if strings.HasPrefix(dsn, "sk-") && !strings.Contains(err.Error(), "unsupported scheme") {
+			t.Errorf("%s: %v, want the unsupported scheme refusal", dsn, err)
 		}
 	}
 }
