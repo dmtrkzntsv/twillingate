@@ -224,8 +224,11 @@ func (o *Ops) UpdateProject(ctx context.Context, actor string, spec ProjectSpec)
 	if spec.AllowedOrigins == nil {
 		spec.AllowedOrigins = cur.AllowedOrigins
 	}
+	detail := ""
 	if spec.SpamFilter == nil {
 		spec.SpamFilter = &cur.SpamFilter
+	} else if *spec.SpamFilter != cur.SpamFilter {
+		detail = "spam_filter " + map[bool]string{true: "on", false: "off"}[*spec.SpamFilter]
 	}
 	if err := spec.validate(); err != nil {
 		return nil, err
@@ -240,7 +243,7 @@ func (o *Ops) UpdateProject(ctx context.Context, actor string, spec ProjectSpec)
 		row.MonitorOrigins = append([]string{}, MonitorOrigins(spec.AllowedOrigins)...)
 	}
 	if err := o.St.UpdateProject(ctx, row, store.AuditEntry{
-		Actor: actor, Action: "project.update", Subject: idSubject(spec.ID)}); err != nil {
+		Actor: actor, Action: "project.update", Subject: idSubject(spec.ID), Detail: detail}); err != nil {
 		return nil, err
 	}
 	return o.written(ctx, spec, o.afterWrite(ctx, spec.ID)), nil

@@ -56,7 +56,7 @@ Projects live in a registry table, managed through the CLI or, over the API
 | Operation | CLI | MCP tool | Tool arguments |
 | --- | --- | --- | --- |
 | Create a project | `twillingate project create` | `create_project` | `{name, allowed_origins}`; `name` required; `skip_key: true` issues no first key; returns the new `project_id` |
-| Change one | `twillingate project update` | `update_project` | `{project_id, …}`; merges, so an omitted field keeps its value and `allowed_origins: []` clears the list; `spam_filter` (`true` or `false`) turns the spam check of the project's new form submissions on or off |
+| Change one | `twillingate project update` | `update_project` | `{project_id, …}`; merges, so an omitted field keeps its value and `allowed_origins: []` clears the list; `spam_filter` (`true` or `false`) turns the spam check of the project's new form submissions on or off (CLI: `-spam-filter` or `-spam-filter=false`; omitted keeps it) |
 | List them | `twillingate project list` | `list_projects` | none; in the order you set, a new project last; each with `spam_filter` (`true` unless the project turned the spam check off) |
 | Reorder them | `twillingate project move` | `move_project` | `{project_id, after}`; `after` is the project to follow, archived ones included, `0` puts it first. The console does the same by dragging a card on the Projects page or a project in the sidebar |
 | Archive / restore | `twillingate project archive` / `restore` | `archive_project` / `restore_project` | `{project_id}` |
