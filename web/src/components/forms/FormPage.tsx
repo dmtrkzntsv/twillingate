@@ -1,24 +1,26 @@
-import { useEffect, useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { ArchiveIcon, ArchiveRestoreIcon, ArrowLeftIcon, ChevronDownIcon, DownloadIcon, InboxIcon, ShieldAlertIcon, ShieldCheckIcon, XIcon } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArchiveIcon, ArchiveRestoreIcon, ChevronDownIcon, DownloadIcon, InboxIcon, ShieldAlertIcon, ShieldCheckIcon, XIcon } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
+import ConfirmDialog from '@/components/ConfirmDialog'
 import WidgetFrame from '@/components/WidgetFrame'
 import LoadError from '@/components/projects/LoadError'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import Table from '@/components/widgets/table'
 import { useFormActions } from '@/hooks/use-form-actions'
 import { useMarkFormSeen } from '@/hooks/use-mark-seen'
 import { useStoredState } from '@/hooks/use-stored-state'
 import { ApiError, endpoints, type Form, type Project, type SubmissionsPage, type SubmissionsQuery } from '@/lib/api'
 import { downloadBlob } from '@/lib/capture'
-import { closingDone, formatDay, formStatus, purgeDays as purgeDaysOf, purgeNote as purgeNoteFor, spamPurgeDays as spamPurgeDaysOf, spamPurgeNote, toCSV, type PurgeDays } from '@/lib/forms'
+import { archiveSpamDescription, archiveSpamTitle, closingDone, formatDay, formStatus, purgeDays as purgeDaysOf, purgeNote as purgeNoteFor, spamPurgeDays as spamPurgeDaysOf, spamPurgeNote, toCSV, type PurgeDays } from '@/lib/forms'
 import { writeLastForm } from '@/lib/last-form'
 import { FORMS_ID, rangeParams, tabPath } from '@/lib/project-tabs'
-import { dashboardsQuery, formsQuery, submissionsQuery } from '@/lib/queries'
+import { dashboardsQuery, formsQuery, submissionQuery, submissionsQuery } from '@/lib/queries'
 import { liveFilters, parseView, remoteArgs, valueOptions, viewChanged, type Filter, type TableView } from '@/lib/table-view'
 import ApproveDialog from './ApproveDialog'
 import FormMenu from './FormMenu'
@@ -53,14 +55,39 @@ function useFormView(key: string): [TableView, (next: TableView) => void] {
   return [view, setView]
 }
 
-/** Which submissions the table shows: the active ones, the archived ones waiting for the purge, or the spam. */
+/** Which submissions the table shows: the inbox, the archived ones waiting for the purge, or the spam. */
 export type Shown = 'active' | 'archived' | 'spam'
+
+/** The view the URL names (`?view=archived` or `?view=spam`); the inbox otherwise. */
+export function parseShown(v: string | null): Shown {
+  return v === 'archived' || v === 'spam' ? v : 'active'
+}
+
+/** How often the page reads the rows, counts and drawer again while a spam check has not answered. */
+export const CHECK_POLL_MS = 3_000
+
+const VIEWS: { value: Shown; label: string; count: (f: Form) => number }[] = [
+  { value: 'active', label: 'Inbox', count: (f) => f.submissions },
+  { value: 'archived', label: 'Archived', count: (f) => f.archived_submissions },
+  { value: 'spam', label: 'Spam', count: (f) => f.spam_submissions },
+]
+
+/** The empty table's line: per view, and "yet" only for a form nothing ever reached. */
+function emptyText(shown: Shown, form: Form): string {
+  if (shown === 'archived') return 'No archived submissions.'
+  if (shown === 'spam') return 'No submissions in Spam.'
+  const never = !form.last_submitted_at && form.submissions + form.archived_submissions + form.spam_submissions === 0
+  return never ? 'No submissions yet.' : 'No submissions in the inbox.'
+}
 
 interface SubmissionsProps {
   projectId: number
   form: Form
   shown: Shown
+  /** Switches the view, from its selector: the new table's selector takes focus. */
   onShown: (shown: Shown) => void
+  /** Set when this table replaced another from the selector: its selector takes focus on mount. */
+  refocus: { current: boolean }
   /** RETENTION_ARCHIVED_DAYS: null when never purged, undefined while unknown. */
   purgeDays: PurgeDays
   /** RETENTION_SPAM_DAYS, read the same way. */
@@ -70,15 +97,17 @@ interface SubmissionsProps {
 /**
  * A form's submissions (D12a): the dashboards' table in remote mode, its
  * rows from list_submissions, a row opening the drawer, with **Export CSV**
- * of what the filters match. Checking rows swaps that for **Archive** (or
- * **Restore**), **Export** and **Clear** on just those. The **N archived**
- * link beside it shows the archived submissions instead, with a way back;
- * the daily pass purges them `purgeDays` after archiving. **N spam** does
- * the same for the spam, purged `spamPurgeDays` after being marked. A
- * selection offers Archive (Restore in the archive) and Mark as spam (Not
- * spam in the spam view, with Archive).
+ * of what the filters match. A view selector (Inbox, Archived, Spam, each
+ * with its count, the choice in the URL) stays on screen throughout.
+ * Checking rows swaps Export CSV for the actions on just those: Archive
+ * (Restore in the archive) and Mark as spam; in the spam view Not spam
+ * first and an Archive that asks, since it discards what the rows held.
+ * While a shown row or the open drawer waits for its spam check, the rows,
+ * the counts and the drawer are read again together every few seconds.
+ * Focus returns to the row a drawer was opened from; after a move, to the
+ * next row, or the heading once none is left.
  */
-function Submissions({ projectId, form, shown, onShown, purgeDays, spamPurgeDays }: SubmissionsProps) {
+function Submissions({ projectId, form, shown, onShown, refocus, purgeDays, spamPurgeDays }: SubmissionsProps) {
   const name = form.name
   const archived = shown === 'archived'
   const spam = shown === 'spam'
@@ -108,6 +137,8 @@ function Submissions({ projectId, form, shown, onShown, purgeDays, spamPurgeDays
   const actions = useFormActions()
   const [opened, setOpened] = useState<string>()
   const [downloading, setDownloading] = useState(false)
+  // The Archive confirmation, and how many rows it is about (kept while it closes).
+  const [confirming, setConfirming] = useState({ open: false, n: 1 })
   const columns = answer?.columns ?? []
   const live = liveFilters(view, columns)
   // The rows checked, by submission id; only those on the page shown count,
@@ -118,6 +149,58 @@ function Submissions({ projectId, form, shown, onShown, purgeDays, spamPurgeDays
   const selectedRows = new Set(pageIds.flatMap((sid, i) => (checked.has(sid) ? [i] : [])))
   // The rows whose spam check is still waiting for the AI.
   const checking = new Set(pageIds.flatMap((sid, i) => (answer?.spam?.[sid]?.check === 'pending' ? [i] : [])))
+
+  // While a check waits (a shown row, or the open drawer, which shares the
+  // drawer's query), read the rows, the counts and the drawer again
+  // together, and once more when one answers, so all three agree.
+  const client = useQueryClient()
+  const openedQ = useQuery({ ...submissionQuery(projectId, name, opened ?? ''), enabled: opened !== undefined })
+  const waiting = [...pageIds.filter((sid) => answer?.spam?.[sid]?.check === 'pending'), ...(openedQ.data?.spam?.check === 'pending' && opened ? [`drawer:${opened}`] : [])]
+  const waitingKey = waiting.join(' ')
+  const refresh = useRef(() => {})
+  refresh.current = () => {
+    for (const key of [['submissions', projectId, name], ['submission', projectId, name], ['forms', projectId]]) void client.invalidateQueries({ queryKey: key })
+  }
+  const lastWaiting = useRef<string[]>([])
+  useEffect(() => {
+    const now = waitingKey ? waitingKey.split(' ') : []
+    const answered = lastWaiting.current.some((k) => !now.includes(k))
+    lastWaiting.current = now
+    if (answered) refresh.current()
+    if (now.length === 0) return
+    const timer = setInterval(() => refresh.current(), CHECK_POLL_MS)
+    return () => clearInterval(timer)
+  }, [waitingKey])
+
+  // Focus: the section holds the row openers (data-row-id) and the heading.
+  const sectionRef = useRef<HTMLElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  // Each view is a table of its own (keyed), so the selector is new too: hand focus to it.
+  const tabsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!refocus.current) return
+    refocus.current = false
+    tabsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
+  }, [refocus])
+  const rowOpener = (sid: string) => sectionRef.current?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(sid)}"]`) ?? null
+  // After a move (the actions resolve once the rows are read again): the
+  // ids that left and the index the first of them had. Focus goes to the
+  // row now at that place, else the one before, else the heading.
+  const [moved, setMoved] = useState<{ ids: string[]; index: number }>()
+  useEffect(() => {
+    if (!moved) return
+    const ids = answer?.ids ?? []
+    const left = (sid: string) => !moved.ids.includes(sid)
+    const next = ids.slice(moved.index).find(left) ?? ids.slice(0, moved.index).reverse().find(left)
+    const target = next !== undefined ? rowOpener(next) : null
+    ;(target ?? headingRef.current)?.focus()
+    setMoved(undefined)
+  }, [moved, answer])
+  const movedFrom = (ids: string[]) => ({ ids, index: Math.max(pageIds.findIndex((sid) => ids.includes(sid)), 0) })
+  // A move from the drawer waits for the drawer to close, so its focus trap is gone.
+  const drawerMoved = useRef<{ ids: string[]; index: number }>(undefined)
+  const lastOpened = useRef<string>(undefined)
+  if (opened) lastOpened.current = opened
 
   const fetchDistinct = async (column: string, filters: Filter[]) => {
     const others = liveFilters({ ...view, filters }, columns)
@@ -134,11 +217,18 @@ function Submissions({ projectId, form, shown, onShown, purgeDays, spamPurgeDays
     const sent = selected
     const n = await run({ ids: sent })
     // Only the rows sent: ones checked while it ran stay checked.
-    if (n !== undefined) setChecked((now) => new Set([...now].filter((sid) => !sent.includes(sid))))
+    if (n !== undefined) {
+      setChecked((now) => new Set([...now].filter((sid) => !sent.includes(sid))))
+      setMoved(movedFrom(sent))
+    }
   }
   const moveSelected = () =>
     act((body) => (archived ? actions.restoreSubmissions(projectId, body) : actions.archiveSubmissions(projectId, body)))
   const spamSelected = () => act((body) => (spam ? actions.markNotSpam(projectId, body) : actions.markSpam(projectId, body)))
+  const clearSelection = () => {
+    setChecked(new Set())
+    headingRef.current?.focus()
+  }
 
   // The checked rows as the table shows them, in its order.
   const exportSelected = () => {
@@ -164,81 +254,88 @@ function Submissions({ projectId, form, shown, onShown, purgeDays, spamPurgeDays
     }
   }
 
+  // The drawer closing hands focus back to the row it was opened from; a
+  // move from the drawer hands it to the next row (the effect above).
+  const drawerClosed = (e: Event) => {
+    e.preventDefault()
+    if (drawerMoved.current) {
+      setMoved(drawerMoved.current)
+      drawerMoved.current = undefined
+      return
+    }
+    const target = lastOpened.current ? rowOpener(lastOpened.current) : null
+    ;(target ?? headingRef.current)?.focus()
+  }
+
   const purgeNote = spam ? spamPurgeNote(spamPurgeDays) : purgeNoteFor(purgeDays)
-  // Beside the heading: the rows the filters match, of all of them.
-  const count = answer && answer.total > 0 && (
+  // Beside the heading, with filters on: the rows they match, of all of the view's.
+  const count = answer && live.length > 0 && answer.total > 0 && (
     <span className="ml-1 text-sm font-normal text-muted-foreground">
       {' '}
-      {live.length > 0 ? `${answer.matched.toLocaleString('en-US')} of ${answer.total.toLocaleString('en-US')}` : answer.total.toLocaleString('en-US')}
+      {`${answer.matched.toLocaleString('en-US')} of ${answer.total.toLocaleString('en-US')}`}
     </span>
   )
 
   return (
-    <section aria-label="Submissions" className="flex min-w-0 flex-col gap-2">
+    <section ref={sectionRef} aria-label="Submissions" className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {shown !== 'active' ? (
-          <div className="flex min-w-0 items-center gap-1">
-            <Button type="button" variant="ghost" size="sm" className="-ml-2" onClick={() => onShown('active')}>
-              <ArrowLeftIcon />
-              Submissions
-            </Button>
-            <h3 className="text-base font-semibold">
-              {spam ? 'Spam' : 'Archived'}
-              {count}
-            </h3>
-          </div>
-        ) : (
-          <h3 className="text-base font-semibold">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <h3 ref={headingRef} tabIndex={-1} className="text-base font-semibold outline-none">
             Submissions
             {count}
           </h3>
-        )}
+          <Tabs value={shown} onValueChange={(v) => onShown(parseShown(v))}>
+            <TabsList ref={tabsRef} aria-label="Submissions shown" className="max-w-full">
+              {VIEWS.map((v) => (
+                <TabsTrigger key={v.value} value={v.value}>
+                  {v.label}{' '}
+                  <span className="text-xs text-muted-foreground tabular-nums">{v.count(form).toLocaleString('en-US')}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </div>
         {selected.length > 0 ? (
-          <div role="toolbar" aria-label="Selected submissions" className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="Selected submissions" className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-muted-foreground">{selected.length.toLocaleString('en-US')} selected</span>
-            {/* The spam view undoes its own mark first; the other two start with archiving or its undo. */}
-            {spam && (
-              <Button type="button" variant="outline" size="sm" disabled={actions.pending} onClick={() => void spamSelected()}>
-                <ShieldCheckIcon />
-                Not spam
-              </Button>
-            )}
-            <Button type="button" variant="outline" size="sm" disabled={actions.pending} onClick={() => void moveSelected()}>
-              {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
-              {archived ? 'Restore' : 'Archive'}
-            </Button>
-            {!spam && (
-              <Button type="button" variant="outline" size="sm" disabled={actions.pending} onClick={() => void spamSelected()}>
-                <ShieldAlertIcon />
-                Mark as spam
-              </Button>
+            {spam ? (
+              <>
+                {/* Not spam is the way back for genuine rows, so it leads; Archive discards what they held, so it asks. */}
+                <Button type="button" size="sm" disabled={actions.pending} onClick={() => void spamSelected()}>
+                  <ShieldCheckIcon />
+                  Not spam
+                </Button>
+                <Button type="button" variant="outline" size="sm" disabled={actions.pending} onClick={() => setConfirming({ open: true, n: selected.length })}>
+                  <ArchiveIcon />
+                  Archive
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button type="button" variant="outline" size="sm" disabled={actions.pending} onClick={() => void moveSelected()}>
+                  {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
+                  {archived ? 'Restore' : 'Archive'}
+                </Button>
+                <Button type="button" variant="outline" size="sm" disabled={actions.pending} onClick={() => void spamSelected()}>
+                  <ShieldAlertIcon />
+                  Mark as spam
+                </Button>
+              </>
             )}
             <Button type="button" variant="outline" size="sm" onClick={exportSelected}>
               <DownloadIcon />
               Export
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setChecked(new Set())}>
+            <Button type="button" variant="ghost" size="sm" aria-label="Clear selection" onClick={clearSelection}>
               <XIcon />
               <span className="max-sm:sr-only">Clear</span>
             </Button>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            {shown === 'active' && form.archived_submissions > 0 && (
-              <Button type="button" variant="link" size="sm" className="text-muted-foreground" onClick={() => onShown('archived')}>
-                {form.archived_submissions.toLocaleString('en-US')} archived
-              </Button>
-            )}
-            {shown === 'active' && form.spam_submissions > 0 && (
-              <Button type="button" variant="link" size="sm" className="text-muted-foreground" onClick={() => onShown('spam')}>
-                {form.spam_submissions.toLocaleString('en-US')} spam
-              </Button>
-            )}
-            <Button type="button" variant="outline" size="sm" disabled={downloading || !answer} onClick={() => void csv()}>
-              <DownloadIcon />
-              Export CSV
-            </Button>
-          </div>
+          <Button type="button" variant="outline" size="sm" disabled={downloading || !answer} onClick={() => void csv()}>
+            <DownloadIcon />
+            Export CSV
+          </Button>
         )}
       </div>
       {shown !== 'active' && <p className="text-xs text-muted-foreground">{purgeNote}</p>}
@@ -251,7 +348,7 @@ function Submissions({ projectId, form, shown, onShown, purgeDays, spamPurgeDays
       ) : answer.total === 0 ? (
         <div className="flex flex-col items-center gap-1.5 rounded-lg border p-6 text-center text-muted-foreground [&>svg]:size-5">
           {archived ? <ArchiveIcon /> : spam ? <ShieldAlertIcon /> : <InboxIcon />}
-          <p className="text-sm">{archived ? 'No archived submissions.' : spam ? 'No spam.' : 'No submissions yet.'}</p>
+          <p className="text-sm">{emptyText(shown, form)}</p>
         </div>
       ) : (
         <div className="flex max-h-[75vh] min-h-0 flex-col">
@@ -268,11 +365,29 @@ function Submissions({ projectId, form, shown, onShown, purgeDays, spamPurgeDays
               onRow={(i) => setOpened(answer.ids[i])}
               selection={{ selected: selectedRows, onChange: (rows) => setChecked(new Set([...rows].map((i) => answer.ids[i]))) }}
               checking={checking}
+              rowIds={answer.ids}
             />
           </WidgetFrame>
         </div>
       )}
-      <SubmissionDrawer projectId={projectId} form={name} id={opened} purgeDays={purgeDays} spamPurgeDays={spamPurgeDays} onClose={() => setOpened(undefined)} />
+      <SubmissionDrawer
+        projectId={projectId}
+        form={name}
+        id={opened}
+        purgeDays={purgeDays}
+        spamPurgeDays={spamPurgeDays}
+        onClose={() => setOpened(undefined)}
+        onMoved={(sid) => (drawerMoved.current = movedFrom([sid]))}
+        onCloseAutoFocus={drawerClosed}
+      />
+      <ConfirmDialog
+        open={confirming.open}
+        onOpenChange={(open) => setConfirming((c) => ({ ...c, open }))}
+        title={archiveSpamTitle(confirming.n)}
+        description={archiveSpamDescription(confirming.n)}
+        action="Archive"
+        onAction={() => void moveSelected()}
+      />
     </section>
   )
 }
@@ -309,7 +424,8 @@ function Setup({ projectId, form, actionBase }: { projectId: number; form: Form;
 export default function FormPage({ project, name }: { project: Project; name: string }) {
   const id = project.project_id
   const q = useQuery(formsQuery(id))
-  const [url] = useSearchParams()
+  // The view is in the URL (`?view=spam`), so a refresh keeps it; the range and the rest stay.
+  const [url, setParams] = useSearchParams()
   const back = tabPath(id, FORMS_ID, rangeParams(url).toString())
   const actions = useFormActions()
   const [approving, setApproving] = useState(false)
@@ -319,7 +435,17 @@ export default function FormPage({ project, name }: { project: Project; name: st
   const archive = async () => {
     if (await actions.archive(id, name)) void navigate(back)
   }
-  const [shown, setShown] = useState<Shown>('active')
+  const shown = parseShown(url.get('view'))
+  const refocus = useRef(false)
+  const setShown = (next: Shown) => {
+    refocus.current = true
+    setParams((now) => {
+      const p = new URLSearchParams(now)
+      if (next === 'active') p.delete('view')
+      else p.set('view', next)
+      return p
+    })
+  }
   const dash = useQuery(dashboardsQuery).data
   const purgeDays = purgeDaysOf(dash)
   const spamPurgeDays = spamPurgeDaysOf(dash)
@@ -373,7 +499,7 @@ export default function FormPage({ project, name }: { project: Project; name: st
             </div>
           )}
           {/* Keyed by what it shows: each table keeps its own view and last answer. */}
-          <Submissions key={shown} projectId={id} form={form} shown={shown} onShown={setShown} purgeDays={purgeDays} spamPurgeDays={spamPurgeDays} />
+          <Submissions key={shown} projectId={id} form={form} shown={shown} onShown={setShown} refocus={refocus} purgeDays={purgeDays} spamPurgeDays={spamPurgeDays} />
           <Setup projectId={id} form={form} actionBase={q.data.action_base} />
           <SettingsDialog
             open={setting}

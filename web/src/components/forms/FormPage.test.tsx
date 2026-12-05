@@ -255,8 +255,20 @@ describe('FormPage', () => {
   })
 
   it('says when a form has no submissions yet', async () => {
+    vi.mocked(endpoints.forms).mockResolvedValue({ action_base: '', forms: [form('contact')] })
     vi.mocked(endpoints.submissions).mockResolvedValue({ ...contactPage, rows: [], ids: [], matched: 0, total: 0 })
     renderPage()
-    expect(await screen.findByText(/No submissions yet/)).toBeInTheDocument()
+    expect(await screen.findByText('No submissions yet.')).toBeInTheDocument()
+  })
+
+  it('says the inbox is empty, not that nothing came, once a form has had submissions', async () => {
+    vi.mocked(endpoints.forms).mockResolvedValue({
+      action_base: '',
+      forms: [form('contact', { spam_submissions: 2, last_submitted_at: '2026-10-05T10:00:00Z' })],
+    })
+    vi.mocked(endpoints.submissions).mockResolvedValue({ ...contactPage, rows: [], ids: [], matched: 0, total: 0 })
+    renderPage()
+    expect(await screen.findByText('No submissions in the inbox.')).toBeInTheDocument()
+    expect(screen.queryByText(/No submissions yet/)).toBeNull()
   })
 })

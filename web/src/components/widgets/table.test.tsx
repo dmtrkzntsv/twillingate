@@ -369,6 +369,16 @@ describe('table', () => {
     expect(screen.queryByText('Checking…')).toBeNull()
   })
 
+  it('describes a checking row as checking for spam, and tags each row opener with its id', () => {
+    const remote = { props: { mode: 'remote' as const }, view: emptyView, onView: () => {}, onRow: vi.fn() }
+    const ids = pages.rows.map((_, i) => `s${i}`)
+    render(<Table data={pages} {...remote} checking={new Set([1])} rowIds={ids} selection={{ selected: new Set(), onChange: vi.fn() }} />)
+    const openers = screen.getAllByRole('button').filter((b) => b.hasAttribute('data-row-id'))
+    expect(openers.map((b) => b.getAttribute('data-row-id'))).toEqual(ids)
+    expect(openers[1]).toHaveAccessibleDescription('Checking for spam')
+    expect(openers[0]).not.toHaveAttribute('aria-describedby')
+  })
+
   it('puts a checkbox before each row with selection, by index in the page, never opening the row', async () => {
     const onRow = vi.fn()
     const onChange = vi.fn()

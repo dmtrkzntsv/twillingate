@@ -118,6 +118,41 @@ export function spamPurgeNote(days: PurgeDays): string {
   return `Spam is deleted for good ${plural(days, 'day')} after being marked unless marked as not spam.`
 }
 
+/**
+ * When the daily pass may delete a spam submission: the earlier of its
+ * spam deadline (`spamAt` + RETENTION_SPAM_DAYS) and, once archived, its
+ * archived one (`archivedAt` + RETENTION_ARCHIVED_DAYS), as the purge goes
+ * by both. A setting of 0 (null) sets no deadline; one not known yet
+ * (undefined) makes the date unknown, since it could be the earlier one.
+ */
+export type SpamDeletion = { kind: 'date'; date: Date } | { kind: 'unknown' } | { kind: 'never' }
+
+export function spamDeletion(spamAt: string, archivedAt: string | undefined, spamDays: PurgeDays, archivedDays: PurgeDays): SpamDeletion {
+  const deadlines: [string, PurgeDays][] = [[spamAt, spamDays]]
+  if (archivedAt) deadlines.push([archivedAt, archivedDays])
+  let earliest: Date | undefined
+  for (const [at, days] of deadlines) {
+    if (days === undefined) return { kind: 'unknown' }
+    if (!days) continue
+    const date = new Date(at)
+    date.setUTCDate(date.getUTCDate() + days)
+    if (!earliest || date < earliest) earliest = date
+  }
+  return earliest ? { kind: 'date', date: earliest } : { kind: 'never' }
+}
+
+/** The question before archiving spam, for n submissions. */
+export function archiveSpamTitle(n: number): string {
+  return n === 1 ? 'Archive this submission?' : `Archive these ${n.toLocaleString('en-US')} submissions?`
+}
+
+/** What archiving spam discards, for n submissions. */
+export function archiveSpamDescription(n: number): string {
+  return n === 1
+    ? 'Any pending notification and conversion event will be discarded.'
+    : 'Any pending notifications and conversion events will be discarded.'
+}
+
 /** A form's name as the ingest path takes it (create_form's rule). */
 export const FORM_NAME = /^[a-z0-9_-]{1,64}$/
 

@@ -91,7 +91,7 @@ export function useFormActions(): FormActions {
       (
         await run(
           () => endpoints.markNotSpam(projectId, body),
-          (out) => `Marked ${plural(out.unmarked, 'submission')} as not spam`
+          (out) => (out.unmarked === 1 ? 'Moved to the form inbox.' : `Moved ${plural(out.unmarked, 'submission')} to the form inbox.`)
         )
       )?.unmarked,
   }

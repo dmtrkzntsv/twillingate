@@ -60,6 +60,12 @@ export interface WidgetProps<P = Record<string, unknown>> {
    * Not part of any widget's contract.
    */
   checking?: ReadonlySet<number>
+  /**
+   * With onRow, the same way: each row's id, by index in the page, put on
+   * the element that opens it as `data-row-id`, so the page can return
+   * focus to a row by id. Not part of any widget's contract.
+   */
+  rowIds?: readonly string[]
 }
 
 /**

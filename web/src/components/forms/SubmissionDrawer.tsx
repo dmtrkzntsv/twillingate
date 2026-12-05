@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArchiveIcon, ArchiveRestoreIcon, ShieldAlertIcon, ShieldCheckIcon } from 'lucide-react'
+import ConfirmDialog from '@/components/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -8,7 +9,7 @@ import LoadError from '@/components/projects/LoadError'
 import { useFormActions } from '@/hooks/use-form-actions'
 import type { SpamState, Submission } from '@/lib/api'
 import { purgeDate } from '@/lib/arrange'
-import { formatDayTime, formatSource } from '@/lib/forms'
+import { archiveSpamDescription, archiveSpamTitle, formatDayTime, formatSource, spamDeletion } from '@/lib/forms'
 import { submissionQuery } from '@/lib/queries'
 import { formatPurgeDate } from '@/lib/time'
 
@@ -22,6 +23,10 @@ interface Props {
   /** RETENTION_SPAM_DAYS, read the same way. */
   spamPurgeDays?: number | null
   onClose: () => void
+  /** Called with the submission's id when an action moved it out of the table it was opened from, before onClose. */
+  onMoved?: (id: string) => void
+  /** Called as the drawer closes, before focus moves: preventDefault keeps the default (the opener) from taking it. */
+  onCloseAutoFocus?: (e: Event) => void
 }
 
 /** A name and its value, each wrapping anywhere: a long email or URL never widens the drawer. */
@@ -47,10 +52,10 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-/** When an archived submission was archived, and when the daily pass deletes it. */
-function archivedLine(archivedAt: string, purgeDays?: number | null): ReactNode {
+/** When an archived submission was archived and, unless it is spam (whose deletion has its own line), when the daily pass deletes it. */
+function archivedLine(archivedAt: string, purgeDays?: number | null, withPurge = true): ReactNode {
   const at = new Date(archivedAt)
-  const date = purgeDate(archivedAt, purgeDays ?? undefined)
+  const date = withPurge ? purgeDate(archivedAt, purgeDays ?? undefined) : undefined
   const purge = date ? `; deleted for good on ${formatPurgeDate(date)} unless restored` : ''
   return (
     <>
@@ -62,13 +67,20 @@ function archivedLine(archivedAt: string, purgeDays?: number | null): ReactNode 
   )
 }
 
-/** Who marked it as spam, the AI's confidence, and when the daily pass deletes it; or that its check has not answered. */
-function spamLine(spam: SpamState, spamPurgeDays?: number | null): string | undefined {
+/** Who marked it as spam (with the AI's estimate when it gave one), or where its check stands. */
+function spamLine(spam: SpamState, archived: boolean): string | undefined {
   if (spam.check === 'pending') return 'Checking…'
-  if (!spam.at) return undefined
-  const by = spam.by === 'ai' ? `AI${spam.score === null ? '' : ` (${Math.round(spam.score * 100)}%)`}` : 'you'
-  const date = purgeDate(spam.at, spamPurgeDays ?? undefined)
-  return `Marked as spam by ${by}${date ? ` · deleted on ${formatPurgeDate(date)}` : ''}`
+  if (!spam.at) return spam.check === 'failed' && !archived ? 'Spam check failed. This submission stayed in the inbox.' : undefined
+  if (spam.by === 'user') return 'Marked as spam manually'
+  return typeof spam.score === 'number' ? `AI estimated a ${Math.round(spam.score * 100)}% chance of spam` : 'Marked as spam by AI'
+}
+
+/** When a spam submission may be deleted: one date, the earlier of its two deadlines; nothing when it is kept forever. */
+function deletionLine(s: Submission, purgeDays?: number | null, spamPurgeDays?: number | null): string | undefined {
+  if (!s.spam?.at) return undefined
+  const d = spamDeletion(s.spam.at, s.archived_at, spamPurgeDays, purgeDays)
+  if (d.kind === 'unknown') return 'Deletion schedule unavailable'
+  return d.kind === 'date' ? `Eligible for permanent deletion on ${formatPurgeDate(d.date)}` : undefined
 }
 
 function Details({ s, purgeDays, spamPurgeDays }: { s: Submission; purgeDays?: number | null; spamPurgeDays?: number | null }) {
@@ -77,9 +89,12 @@ function Details({ s, purgeDays, spamPurgeDays }: { s: Submission; purgeDays?: n
     ['Received', <time dateTime={s.received_at} title={s.received_at}>{formatDayTime(new Date(s.received_at))}</time>],
     ['Source', formatSource(s.attribution)],
   ]
-  if (s.archived_at) arrival.push(['Archived', archivedLine(s.archived_at, purgeDays)])
-  const spam = s.spam && spamLine(s.spam, spamPurgeDays)
+  const isSpam = s.spam?.at !== undefined
+  if (s.archived_at) arrival.push(['Archived', archivedLine(s.archived_at, purgeDays, !isSpam)])
+  const spam = s.spam && spamLine(s.spam, s.archived_at !== undefined)
   if (spam) arrival.push(['Spam', spam])
+  const deletion = deletionLine(s, purgeDays, spamPurgeDays)
+  if (deletion) arrival.push(['Deletion', deletion])
   return (
     <>
       <Section title="Fields">
@@ -96,12 +111,15 @@ function Details({ s, purgeDays, spamPurgeDays }: { s: Submission; purgeDays?: n
  * One submission (D12a): every stored field, the ones the form no longer
  * expects too, then when it arrived, where its visit came from and, once
  * archived, when; with **Archive** (reversible, so no confirm), or
- * **Restore** on an archived one. Either closes the drawer, since the row
- * leaves the table it was opened from.
+ * **Restore** on an archived one, and **Mark as spam**. A spam one leads
+ * with **Not spam**; its **Archive** asks first, since it discards the
+ * notification and conversion event the submission still holds. Each
+ * closes the drawer, since the row leaves the table it was opened from.
  */
-export default function SubmissionDrawer({ projectId, form, id, purgeDays, spamPurgeDays, onClose }: Props) {
+export default function SubmissionDrawer({ projectId, form, id, purgeDays, spamPurgeDays, onClose, onMoved, onCloseAutoFocus }: Props) {
   const q = useQuery({ ...submissionQuery(projectId, form, id ?? ''), enabled: id !== undefined })
   const actions = useFormActions()
+  const [confirming, setConfirming] = useState(false)
   const spam = q.data?.spam?.at !== undefined
   // A spam row keeps its archived time but sits in the spam view: Archive, not Restore.
   const archived = q.data?.archived_at !== undefined && !spam
@@ -109,14 +127,17 @@ export default function SubmissionDrawer({ projectId, form, id, purgeDays, spamP
   // Each button acts on this submission alone, then closes: the row leaves the table it was opened from.
   const act = async (run: (body: { ids: string[] }) => Promise<number | undefined>) => {
     if (!id) return
-    if ((await run({ ids: [id] })) !== undefined) onClose()
+    if ((await run({ ids: [id] })) === undefined) return
+    onMoved?.(id)
+    onClose()
   }
   const toggle = () => act((body) => (archived ? actions.restoreSubmissions(projectId, body) : actions.archiveSubmissions(projectId, body)))
   const toggleSpam = () => act((body) => (spam ? actions.markNotSpam(projectId, body) : actions.markSpam(projectId, body)))
+  const disabled = actions.pending || !q.data
 
   return (
     <Sheet open={id !== undefined} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-md">
+      <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus}>
         <SheetHeader>
           <SheetTitle>Submission</SheetTitle>
           <SheetDescription className="break-all">
@@ -133,25 +154,42 @@ export default function SubmissionDrawer({ projectId, form, id, purgeDays, spamP
           )}
         </div>
         <SheetFooter className="mt-auto">
-          {/* Archive is red, as the app's other destructive actions are; Restore stays outlined. */}
-          {spam && (
-            <Button type="button" variant="outline" disabled={actions.pending || !q.data} onClick={() => void toggleSpam()}>
-              <ShieldCheckIcon />
-              Not spam
-            </Button>
-          )}
-          <Button type="button" variant={archived ? 'outline' : 'destructive'} disabled={actions.pending || !q.data} onClick={() => void toggle()}>
-            {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
-            {archived ? 'Restore' : 'Archive'}
-          </Button>
-          {!spam && (
-            <Button type="button" variant="outline" disabled={actions.pending || !q.data} onClick={() => void toggleSpam()}>
-              <ShieldAlertIcon />
-              Mark as spam
-            </Button>
+          {spam ? (
+            <>
+              {/* Not spam is the way back for a genuine one, so it leads; Archive discards what it held, so it asks. */}
+              <Button type="button" disabled={disabled} onClick={() => void toggleSpam()}>
+                <ShieldCheckIcon />
+                Not spam
+              </Button>
+              <Button type="button" variant="outline" disabled={disabled} onClick={() => setConfirming(true)}>
+                <ArchiveIcon />
+                Archive
+              </Button>
+            </>
+          ) : (
+            <>
+              {/* Archive is red, as the app's other destructive actions are; Restore stays outlined. */}
+              <Button type="button" variant={archived ? 'outline' : 'destructive'} disabled={disabled} onClick={() => void toggle()}>
+                {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
+                {archived ? 'Restore' : 'Archive'}
+              </Button>
+              <Button type="button" variant="outline" disabled={disabled} onClick={() => void toggleSpam()}>
+                <ShieldAlertIcon />
+                Mark as spam
+              </Button>
+            </>
           )}
         </SheetFooter>
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          title={archiveSpamTitle(1)}
+          description={archiveSpamDescription(1)}
+          action="Archive"
+          onAction={() => void toggle()}
+        />
       </SheetContent>
     </Sheet>
   )
 }
+
