@@ -152,14 +152,14 @@
 **Interfaces:**
 - Consumes: Task 5 `ai.Client`.
 - Produces:
-  - `type Input struct{ Site, Form, Page, Referrer, Country string; Fields []Field }`, `Field{ Name, Value string }`.
+  - `type Input struct{ Site, Form, Description string; ExpectedFields []string; Page, Referrer, Country string; Fields []Field }`, `Field{ Name, Value string }` (Description = `store.Form.Purpose`, cut to 1,000 chars; it travels in `state.form`, never in the instructions).
   - `type Classifier interface{ Classify(ctx context.Context, in Input) (Verdict, error) }`; `spam.New(c *ai.Client) Classifier` (decisions when `HasDecisions()`, else chat).
   - `type Verdict struct{ Answered bool; Probability float64; Spam bool }` — `Spam = Answered && Probability >= Threshold`; `const Threshold = 0.8`.
   - `func Trim(in Input) Input`: 1,000 chars per value, 4 KB total.
 
-- [ ] **Step 1: Failing tests** — `TestDecisionsRequestCarriesSubmissionInStateNotInstructions` (instructions contain no field value), `TestChatSchemaIsSpamProbability`, `TestInvalidOutputIsNotAnswered` (missing key, NaN, 1.5, -0.1, non-JSON, refusal → `Answered=false, Spam=false`), `TestThreshold` (0.79 no, 0.8 yes), `TestTrimLimits`.
+- [ ] **Step 1: Failing tests** — `TestDecisionsRequestCarriesSubmissionInStateNotInstructions` (instructions contain no field value and no form description; `state.form.description` equals the input's), `TestChatSchemaIsSpamProbability`, `TestInvalidOutputIsNotAnswered` (missing key, NaN, 1.5, -0.1, non-JSON, refusal → `Answered=false, Spam=false`), `TestThreshold` (0.79 no, 0.8 yes), `TestTrimLimits`.
 - [ ] **Step 2: Run** `go test ./internal/spam -count=1` — FAIL.
-- [ ] **Step 3: Implement**; write ≥ 40 eval rows (≥ 15 spam incl. 3 prompt-injection attempts, ≥ 20 genuine incl. very short, rude, non-English, a lead quoting spam). The evals test prints precision/recall at 0.5…0.95 and fails if any genuine row is spam at `Threshold`.
+- [ ] **Step 3: Implement**; write ≥ 40 eval rows (each row carries a form description; ≥ 15 spam incl. 3 prompt-injection attempts and 2 off-purpose pitches, ≥ 20 genuine incl. very short, rude, off-topic-but-human, non-English, a lead quoting spam). The evals test prints precision/recall at 0.5…0.95 and fails if any genuine row is spam at `Threshold`.
 - [ ] **Step 4: Run** `go test ./internal/spam -count=1` — PASS. If `~/.config/openrouter.key` exists, run the evals once: `K=$(cat ~/.config/openrouter.key); AI_DSN="openrouter://$K@openrouter.ai?decision_model=<a decisions model>&model=<a cheap chat model>" go test -tags evals ./internal/spam -run Evals -v 2>&1 | sed "s/$K/<key>/g"`; report numbers; adjust the prompt (not the threshold) if a genuine row fails. HTTP 402 → tell the user.
 - [ ] **Step 5: Commit** `feat(spam): classify a submission as spam with decisions or chat`.
 
