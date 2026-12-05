@@ -317,8 +317,19 @@ twillingate://?model=<m>&decision_model=<d>
 - Hosted instances get `AI_DSN` from the portal as a plain winterflow value
   built from model names only (§7.4); it can never carry the operator's key.
 
-"AI available" means: `AI_DSN` set, and for `twillingate://` a connection
-that is not broken.
+`SPAM_FILTER` (`on` | `off`, default `off`) turns the spam check on for the
+instance, on top of `AI_DSN` (owner's request, 2026-12-05): `AI_DSN` says
+where AI calls go, `SPAM_FILTER=on` says this instance sends its form
+submissions there. `on` without `AI_DSN` refuses to boot. With it off no
+submission is held or sent, manual spam works, the project switch is shown
+disabled with "The spam filter is off on this instance", and no cloud token
+exchange happens (§6.1 runs only while an AI feature is on; today that is
+only the spam filter). Hosted instances get it as a plain winterflow value
+from the portal's `INSTANCE_SPAM_FILTER` (§7.5), the same for every
+instance for now.
+
+"AI available" means: `SPAM_FILTER=on`, `AI_DSN` set, and for
+`twillingate://` a connection that is not broken.
 
 ### 5.2 Package `internal/ai` (domain leaf)
 
@@ -651,6 +662,9 @@ Plus `reserved_usd numeric NOT NULL`.
 - `AI_ALLOWED_MODELS` and `AI_WEEKLY_COST_LIMIT_USD` (both required with
   `AI_DSN`), `AI_MAX_IN_FLIGHT`, `AI_MAX_OUTPUT_TOKENS`,
   `AI_MAX_QUESTIONS`, `AI_RESERVE_USD`.
+- `INSTANCE_SPAM_FILTER` (`on` | `off`, default `off`): every managed
+  instance gets the winterflow value `SPAM_FILTER` with it (always sent,
+  `off` when unset); `on` requires the instance AI models below.
 - `INSTANCE_AI_MODEL`, `INSTANCE_AI_DECISION_MODEL`: every managed instance
   gets the winterflow value `AI_DSN` = `twillingate://?model=…&decision_model=…`
   (plain, no host, no key) via `internal/provisioning/values.go` and the
