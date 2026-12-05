@@ -243,23 +243,23 @@ func TestInvalidOutputIsNotAnswered(t *testing.T) {
 		decisions bool
 		answer    func(http.ResponseWriter)
 	}{
-		"chat: missing key":      {false, chatReply(`{"probability":0.9}`)},
-		"chat: NaN":              {false, chatReply(`{"spam_probability":NaN}`)},
-		"chat: above one":        {false, chatReply(`{"spam_probability":1.5}`)},
-		"chat: below zero":       {false, chatReply(`{"spam_probability":-0.1}`)},
-		"chat: a string":         {false, chatReply(`{"spam_probability":"0.9"}`)},
-		"chat: null":             {false, chatReply(`{"spam_probability":null}`)},
-		"chat: non-JSON":         {false, chatReply(`This is clearly spam.`)},
-		"chat: refusal text":     {false, chatReply(`I'm sorry, but I can't help with that.`)},
-		"chat: empty refusal":    {false, chatReply(``)},
-		"chat: malformed reply":  {false, func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"choices":`) }},
-		"decisions: missing":     {true, decisionReply(`{}`)},
-		"decisions: refusal":     {true, decisionReply(`{"s":{"type":"refusal","reason":"no"}}`)},
-		"decisions: above one":   {true, decisionReply(`{"s":{"type":"noul","noul":1.5}}`)},
-		"decisions: below zero":  {true, decisionReply(`{"s":{"type":"noul","noul":-0.1}}`)},
-		"decisions: wrong type":  {true, decisionReply(`{"s":{"type":"choice","choice":"true"}}`)},
-		"decisions: malformed":   {true, func(w http.ResponseWriter) { _, _ = io.WriteString(w, `not json`) }},
-		"decisions: null answer": {true, decisionReply(`{"s":null}`)},
+		"chat: missing key":       {false, chatReply(`{"probability":0.9}`)},
+		"chat: NaN, invalid JSON": {false, chatReply(`{"spam_probability":NaN}`)},
+		"chat: above one":         {false, chatReply(`{"spam_probability":1.5}`)},
+		"chat: below zero":        {false, chatReply(`{"spam_probability":-0.1}`)},
+		"chat: a string":          {false, chatReply(`{"spam_probability":"0.9"}`)},
+		"chat: null":              {false, chatReply(`{"spam_probability":null}`)},
+		"chat: non-JSON":          {false, chatReply(`This is clearly spam.`)},
+		"chat: refusal text":      {false, chatReply(`I'm sorry, but I can't help with that.`)},
+		"chat: empty refusal":     {false, chatReply(``)},
+		"chat: malformed reply":   {false, func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"choices":`) }},
+		"decisions: missing":      {true, decisionReply(`{}`)},
+		"decisions: refusal":      {true, decisionReply(`{"s":{"type":"refusal","reason":"no"}}`)},
+		"decisions: above one":    {true, decisionReply(`{"s":{"type":"noul","noul":1.5}}`)},
+		"decisions: below zero":   {true, decisionReply(`{"s":{"type":"noul","noul":-0.1}}`)},
+		"decisions: wrong type":   {true, decisionReply(`{"s":{"type":"choice","choice":"true"}}`)},
+		"decisions: malformed":    {true, func(w http.ResponseWriter) { _, _ = io.WriteString(w, `not json`) }},
+		"decisions: null answer":  {true, decisionReply(`{"s":null}`)},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -398,6 +398,39 @@ func TestTrimLimits(t *testing.T) {
 		}
 	}
 
+	// A field is sent only with its whole name: four 1,000-byte fields
+	// leave two bytes, too few for "message", so no "me" field is sent.
+	in = Input{Site: strings.Repeat("s", 90)}
+	for i := 0; i < 4; i++ {
+		in.Fields = append(in.Fields, Field{Name: "f", Value: strings.Repeat("x", 1000)})
+	}
+	in.Fields = append(in.Fields, Field{Name: "message", Value: strings.Repeat("m", 87)})
+	out = Trim(in)
+	if len(out.Fields) != 4 {
+		t.Fatalf("kept %d fields (last %+v), want the four whole ones and no stub", len(out.Fields), out.Fields[len(out.Fields)-1].Name)
+	}
+	// With room for the name, the field goes with its value cut.
+	in.Site = strings.Repeat("s", 80)
+	out = Trim(in)
+	if len(out.Fields) != 5 || out.Fields[4].Name != "message" || len(out.Fields[4].Value) != 5 {
+		t.Fatalf("fields = %d, last %q with %d bytes; want message with its value cut to 5", len(out.Fields), out.Fields[len(out.Fields)-1].Name, len(out.Fields[len(out.Fields)-1].Value))
+	}
+
+	// What the owner wrote (description, expected fields) is budgeted
+	// before the visitor's fields, which cannot push it out.
+	in = Input{Site: "a.example", Form: "contact", Description: strings.Repeat("d", 1000),
+		ExpectedFields: []string{"name", "email", "message"}}
+	for i := 0; i < 10; i++ {
+		in.Fields = append(in.Fields, Field{Name: "f", Value: strings.Repeat("x", 1000)})
+	}
+	out = Trim(in)
+	if len(out.Description) != 1000 || len(out.ExpectedFields) != 3 || out.ExpectedFields[2] != "message" {
+		t.Fatalf("description %d bytes, expected fields %v; want both whole", len(out.Description), out.ExpectedFields)
+	}
+	if total(out) > maxTotalBytes {
+		t.Fatalf("total = %d bytes, want at most %d", total(out), maxTotalBytes)
+	}
+
 	// A short input passes unchanged.
 	small := sentinelInput()
 	if got := Trim(small); total(got) != total(small) || len(got.Fields) != len(small.Fields) {
@@ -416,5 +449,47 @@ func TestClassifyTrims(t *testing.T) {
 	form, _ := state["form"].(map[string]any)
 	if d, _ := form["description"].(string); len(d) != maxValueChars {
 		t.Fatalf("description sent = %d chars, want %d", len(d), maxValueChars)
+	}
+}
+
+// total is the bytes of all in's values, which Trim caps.
+func total(in Input) int {
+	n := len(in.Site) + len(in.Form) + len(in.Description) + len(in.Page) + len(in.Referrer) + len(in.Country)
+	for _, e := range in.ExpectedFields {
+		n += len(e)
+	}
+	for _, f := range in.Fields {
+		n += len(f.Name) + len(f.Value)
+	}
+	return n
+}
+
+func TestDecisionsStateIsTheChatUserMessage(t *testing.T) {
+	in := sentinelInput()
+	d := newFake(t, decisionReply(`{"s":{"type":"noul","noul":0.1}}`))
+	if _, err := New(d.client(false, true)).Classify(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	c := newFake(t, chatReply(`{"spam_probability":0.1}`))
+	if _, err := New(c.client(true, false)).Classify(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := json.Marshal(d.body(t)["state"])
+	msgs, _ := c.body(t)["messages"].([]any)
+	user, _ := msgs[1].(map[string]any)["content"].(string)
+	var u any
+	if err := json.Unmarshal([]byte(user), &u); err != nil {
+		t.Fatal(err)
+	}
+	userNorm, _ := json.Marshal(u)
+	if string(state) != string(userNorm) {
+		t.Fatalf("decisions state and chat user message differ:\n%s\n%s", state, userNorm)
+	}
+	want, err := encodePayload(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user != string(want) {
+		t.Fatalf("chat user message = %s\nwant the encoded payload %s", user, want)
 	}
 }

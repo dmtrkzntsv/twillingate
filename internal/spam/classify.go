@@ -11,6 +11,7 @@
 package spam
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -130,6 +131,22 @@ type submissionPart struct {
 	Fields   []Field `json:"fields"`
 }
 
+// encodePayload trims in and encodes it once as the {form, submission}
+// object: the decision's state and the chat's user message alike. HTML is
+// not escaped, so the model reads <a href=… and & as the visitor typed
+// them, not \u003ca href=…. (internal/ai marshals the decisions request
+// with encoding/json, which still escapes HTML inside this raw state on
+// the wire; the decoded JSON is the same.)
+func encodePayload(in Input) (json.RawMessage, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(newPayload(in)); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
 func newPayload(in Input) payload {
 	in = Trim(in)
 	p := payload{
@@ -148,8 +165,12 @@ func newPayload(in Input) payload {
 type decisions struct{ c *ai.Client }
 
 func (d decisions) Classify(ctx context.Context, in Input) (Verdict, error) {
+	state, err := encodePayload(in)
+	if err != nil {
+		return Verdict{}, err
+	}
 	q := map[string]ai.Question{questionKey: {Type: ai.QuestionNoul, Instructions: prompt, Criteria: criteria}}
-	answers, err := d.c.Decide(ctx, newPayload(in), q)
+	answers, err := d.c.Decide(ctx, state, q)
 	if err != nil {
 		return failed(err)
 	}
@@ -163,15 +184,11 @@ func (d decisions) Classify(ctx context.Context, in Input) (Verdict, error) {
 type chat struct{ c *ai.Client }
 
 func (ch chat) Classify(ctx context.Context, in Input) (Verdict, error) {
-	// Not json.Marshal, which escapes <, > and & and so shows the model
-	// \u003ca href=… instead of the visitor's text.
-	var user strings.Builder
-	enc := json.NewEncoder(&user)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(newPayload(in)); err != nil {
+	user, err := encodePayload(in)
+	if err != nil {
 		return Verdict{}, err
 	}
-	resp, err := ch.c.Complete(ctx, ai.ChatRequest{System: chatSystem, User: strings.TrimSuffix(user.String(), "\n"), Schema: chatSchema, MaxTokens: chatMaxTokens})
+	resp, err := ch.c.Complete(ctx, ai.ChatRequest{System: chatSystem, User: string(user), Schema: chatSchema, MaxTokens: chatMaxTokens})
 	if err != nil {
 		return failed(err)
 	}
@@ -222,34 +239,31 @@ func unit(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0
 // Trim cuts in to what is sent: each value to 1,000 characters, and all the
 // values together to 4 KB (4,096 bytes of text, keys and JSON syntax not
 // counted). The budget goes first to the site, form, page, referrer and
-// country, then the description, then the fields in order (a field cut
-// short ends the list; the fields after it are dropped), then the expected
-// field names, each kept whole or not at all. The caller's slices are not
-// changed. Trim(Trim(in)) is Trim(in).
+// country, then to what the owner wrote (the description, then the
+// expected field names, each kept whole or not at all), and what is left
+// to the visitor's fields in order, so a large submission cannot push out
+// the form's purpose. A field is sent only with its whole name; its value
+// may be cut, and a cut value or a name that does not fit ends the list.
+// The caller's slices are not changed. Trim(Trim(in)) is Trim(in).
 func Trim(in Input) Input {
 	budget := maxTotalBytes
-	short := false // a value was cut to fit the budget
-	take := func(s string) string {
+	take := func(s string) (string, bool) {
 		s = cutChars(s, maxValueChars)
 		if len(s) > budget {
-			s, short = cutBytes(s, budget), true
+			s = cutBytes(s, budget)
+			budget -= len(s)
+			return s, true
 		}
 		budget -= len(s)
-		return s
+		return s, false
 	}
-	out := Input{}
-	out.Site = take(in.Site)
-	out.Form = take(in.Form)
-	out.Page = take(in.Page)
-	out.Referrer = take(in.Referrer)
-	out.Country = take(in.Country)
-	out.Description = take(in.Description)
-	for _, f := range in.Fields {
-		if short || budget == 0 {
-			break
-		}
-		out.Fields = append(out.Fields, Field{Name: take(f.Name), Value: take(f.Value)})
-	}
+	var out Input
+	out.Site, _ = take(in.Site)
+	out.Form, _ = take(in.Form)
+	out.Page, _ = take(in.Page)
+	out.Referrer, _ = take(in.Referrer)
+	out.Country, _ = take(in.Country)
+	out.Description, _ = take(in.Description)
 	for _, e := range in.ExpectedFields {
 		e = cutChars(e, maxValueChars)
 		if len(e) > budget {
@@ -258,19 +272,19 @@ func Trim(in Input) Input {
 		budget -= len(e)
 		out.ExpectedFields = append(out.ExpectedFields, e)
 	}
-	return out
-}
-
-// total is the bytes of all in's values, which Trim caps.
-func total(in Input) int {
-	n := len(in.Site) + len(in.Form) + len(in.Description) + len(in.Page) + len(in.Referrer) + len(in.Country)
-	for _, e := range in.ExpectedFields {
-		n += len(e)
-	}
 	for _, f := range in.Fields {
-		n += len(f.Name) + len(f.Value)
+		name := cutChars(f.Name, maxValueChars)
+		if len(name) > budget {
+			break
+		}
+		budget -= len(name)
+		value, cut := take(f.Value)
+		out.Fields = append(out.Fields, Field{Name: name, Value: value})
+		if cut {
+			break
+		}
 	}
-	return n
+	return out
 }
 
 // cutChars keeps the first n characters of s.
