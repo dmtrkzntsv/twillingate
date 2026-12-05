@@ -1700,6 +1700,16 @@ func TestSubmissionViewsAreExclusive(t *testing.T) {
 	}
 }
 
+// The SQL views are defined once in store.ViewPredicate; the SQLite
+// constants (which sqlcheck can read) must not drift from it.
+func TestViewPredicateMatchesStore(t *testing.T) {
+	for _, v := range []store.SubmissionView{store.ViewInbox, store.ViewArchived, store.ViewSpam} {
+		if got, want := viewPredicate(v), store.ViewPredicate(v, "s"); got != want {
+			t.Errorf("view %s: sqlite %q != store %q", v, got, want)
+		}
+	}
+}
+
 func TestParseSubmissionView(t *testing.T) {
 	for in, want := range map[string]store.SubmissionView{"": store.ViewInbox, "inbox": store.ViewInbox, "archived": store.ViewArchived, "spam": store.ViewSpam} {
 		if got, err := store.ParseSubmissionView(in); err != nil || got != want {

@@ -126,6 +126,24 @@ const (
 	ViewSpam     SubmissionView = "spam"     // spam, archived or not
 )
 
+// ViewPredicate is the SQL condition for a submission being in view v, over
+// a submissions table known as alias ("" for none). It is the one
+// definition of the views: the SQLite store's viewPredicate must equal it
+// (a test binds them), and code that reads submissions through the
+// read-only engine (the activity count, a form's table) builds from it.
+func ViewPredicate(v SubmissionView, alias string) string {
+	if alias != "" {
+		alias += "."
+	}
+	switch v {
+	case ViewArchived:
+		return "(" + alias + "spam_at IS NULL AND " + alias + "archived_at IS NOT NULL)"
+	case ViewSpam:
+		return "(" + alias + "spam_at IS NOT NULL)"
+	}
+	return "(" + alias + "spam_at IS NULL AND " + alias + "archived_at IS NULL)"
+}
+
 // ParseSubmissionView reads a view name; "" is the inbox. Anything else
 // is ErrInvalid.
 func ParseSubmissionView(s string) (SubmissionView, error) {
