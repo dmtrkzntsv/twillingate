@@ -38,6 +38,9 @@ type Store interface {
 	// PurgeArchivedNotifications deletes the notifications archived more
 	// than days before now and returns how many. days <= 0 purges nothing.
 	PurgeArchivedNotifications(ctx context.Context, now time.Time, days int) (int, error)
+	// PurgeSpam deletes the form submissions marked as spam more than days
+	// ago and returns how many went.
+	PurgeSpam(ctx context.Context, days int) (int, error)
 	// PruneAlertEvaluations deletes the alert evaluations made before the
 	// given time and returns how many.
 	PruneAlertEvaluations(ctx context.Context, before time.Time) (int, error)
@@ -113,7 +116,21 @@ type Runner struct {
 
 	// passDone is called at the end of every daily pass with its day.
 	passDone func(day civil.Date)
+
+	// aiRefresh refreshes the cloud AI connection once a pass; nil in a
+	// process without one.
+	aiRefresh AIRefresher
 }
+
+// AIRefresher is the cloud AI connection (ai.CloudSource): the daily pass
+// refreshes it once, so a quiet instance stays inside the cloud's idle
+// limit, and it drops its expired connect attempts.
+type AIRefresher interface {
+	RefreshDaily(ctx context.Context)
+}
+
+// WithAIRefresh makes the pass refresh the cloud AI connection.
+func (r *Runner) WithAIRefresh(a AIRefresher) *Runner { r.aiRefresh = a; return r }
 
 func New(st Store, cfg *config.Config, reg *manage.Registry, salt Rotator, logger *slog.Logger, now func() time.Time) *Runner {
 	return &Runner{store: st, cfg: cfg, reg: reg, salt: salt, logger: logger, now: now,
@@ -200,6 +217,14 @@ func (r *Runner) RunDailyPass(ctx context.Context) {
 			r.logger.Info("purge archived notifications", "notifications", n)
 		}
 	}
+	// Spam has its own clock, whatever RETENTION_ARCHIVED_DAYS is.
+	if ret.SpamDays > 0 {
+		if n, err := r.store.PurgeSpam(ctx, ret.SpamDays); err != nil {
+			r.logger.Error("purge spam failed", "error", err)
+		} else {
+			r.logger.Info("purge spam", "submissions", n)
+		}
+	}
 	r.removeOrphanedArchives(ctx)
 
 	// Alert evaluations are kept AlertEvaluationDays on every pass, whatever
@@ -233,6 +258,9 @@ func (r *Runner) RunDailyPass(ctx context.Context) {
 	}
 	if err := r.store.RecordUsageHistory(ctx, r.now(), fileBytes); err != nil {
 		r.logger.Error("record usage history", "error", err)
+	}
+	if r.aiRefresh != nil {
+		r.aiRefresh.RefreshDaily(ctx)
 	}
 	if r.passDone != nil {
 		r.passDone(today)

@@ -310,6 +310,70 @@ func notifySubmission(ctx context.Context, tx *sql.Tx, projectID int64, form str
 	return err
 }
 
+// releaseHeld delivers, within tx, what the project's submissions with
+// these ids still owe, stamped now (the dispatcher skips notifications
+// never tried and an hour old, so receipt time would lose them): the
+// submission notification through notifySubmission's burst folding when
+// held_notice has it and the form still notifies, and form_draft_created
+// when the form is an active draft never announced. It clears held_notice, so a
+// second release sends nothing. Ids that match nothing are skipped. The
+// caller releases only rows its transition took out of the spam view or
+// the pending check (Not spam, Restore, an AI "not spam", a give-up).
+func (d *DB) releaseHeld(ctx context.Context, tx *sql.Tx, projectID int64, ids []string, now time.Time) error {
+	for _, id := range ids {
+		var form string
+		var held int
+		switch err := tx.QueryRowContext(ctx, `SELECT form, held_notice FROM submissions WHERE project_id=? AND id=?`,
+			projectID, id).Scan(&form, &held); {
+		case errors.Is(err, sql.ErrNoRows):
+			continue
+		case err != nil:
+			return fmt.Errorf("release submission %s: %w", id, err)
+		}
+		if held&heldSubmissionNotice != 0 {
+			var notifies int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM forms WHERE project_id=? AND name=?
+				AND status='approved' AND archived_at IS NULL AND notify=1`, projectID, form).Scan(&notifies); err != nil {
+				return err
+			}
+			if notifies == 1 {
+				if err := notifySubmission(ctx, tx, projectID, form, now); err != nil {
+					return err
+				}
+			}
+		}
+		if err := announceDraft(ctx, tx, projectID, form, now); err != nil {
+			return err
+		}
+		if held != 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE submissions SET held_notice=0 WHERE project_id=? AND id=?`,
+				projectID, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// announceDraft adds the form_draft_created notification, stamped at, for
+// a form still an active draft whose draft was never announced and marks
+// it announced, within tx; an announced form changes nothing, so a draft
+// is announced once. A form approved or archived meanwhile is not
+// announced: a person (or the expiry, silently) already dealt with it.
+func announceDraft(ctx context.Context, tx *sql.Tx, projectID int64, form string, at time.Time) error {
+	res, err := tx.ExecContext(ctx, `UPDATE forms SET draft_announced=1
+		WHERE project_id=? AND name=? AND draft_announced=0 AND status='draft' AND archived_at IS NULL`, projectID, form)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	_, err = insertNotification(ctx, tx, store.NewNotification{Type: store.NotifyFormDraftCreated,
+		ProjectID: projectID, Subject: form, Fields: map[string]string{"form": form}, At: at})
+	return err
+}
+
 // FlushFormBursts sends every burst whose window ended at now with
 // submissions pending: one form_submission notification each, count the
 // pending number, stamped now, and a new window from now with nothing

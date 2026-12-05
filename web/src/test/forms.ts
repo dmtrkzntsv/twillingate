@@ -21,6 +21,7 @@ export function form(name: string, over: Partial<Form> = {}): Form {
     submissions: 0,
     new_submissions: 0,
     archived_submissions: 0,
+    spam_submissions: 0,
     notify_submissions: true,
     archived: false,
     ...over,

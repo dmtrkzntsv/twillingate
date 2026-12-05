@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowDownIcon, ArrowUpIcon } from 'lucide-react'
 import { useCardMode } from '@/components/share/card-mode'
 import { FilterBar, PageFooter } from '@/components/table-filters'
@@ -94,9 +94,12 @@ export default function Table({
   reloading,
   onRow,
   selection,
+  checking,
+  rowIds,
 }: WidgetProps<TableProps>) {
   const sql = data as SqlData
   const card = useCardMode()
+  const uid = useId()
   // On a card, drop a row at a time until the table fits its box: each
   // pass runs before paint, so only the fitted table is ever drawn. jsdom
   // measures nothing, so a test sees all CARD_ROWS.
@@ -259,6 +262,8 @@ export default function Table({
                     ? {
                         role: 'button',
                         tabIndex: 0,
+                        'data-row-id': rowIds?.[ri],
+                        'aria-describedby': checking?.has(ri) ? `${uid}-checking-${ri}` : undefined,
                         className: 'outline-none focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
                         onClick: () => onRow(ri),
                         onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => {
@@ -313,6 +318,8 @@ export default function Table({
                           <button
                             type="button"
                             aria-label={row.join(' ')}
+                            aria-describedby={checking?.has(ri) ? `${uid}-checking-${ri}` : undefined}
+                            data-row-id={rowIds?.[ri]}
                             onClick={() => onRow?.(ri)}
                             className="text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
                           >
@@ -320,6 +327,12 @@ export default function Table({
                           </button>
                         ) : (
                           text
+                        )}
+                        {ci === 0 && remote && !card && checking?.has(ri) && (
+                          <span id={`${uid}-checking-${ri}`} className="ml-2 text-xs font-normal text-muted-foreground">
+                            <span aria-hidden>Checking…</span>
+                            <span className="sr-only">Checking for spam</span>
+                          </span>
                         )}
                       </TableCell>
                     )

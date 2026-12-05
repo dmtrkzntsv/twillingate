@@ -181,6 +181,34 @@ func TestProjectUpdateMergeSemantics(t *testing.T) {
 	}
 }
 
+func TestProjectUpdateSpamFilterFlag(t *testing.T) {
+	withDB(t)
+	var out bytes.Buffer
+	if code := run([]string{"project", "create", "-name", "Shop"}, &out); code != 0 {
+		t.Fatalf("create: exit %d: %s", code, out.String())
+	}
+	if !snapshotProject(t, 1).SpamFilter {
+		t.Fatal("a new project has the spam filter off")
+	}
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"-spam-filter=false"}, false},
+		{[]string{"-name", "Shop 2"}, false}, // left out keeps it
+		{[]string{"-spam-filter"}, true},
+	} {
+		out.Reset()
+		args := append([]string{"project", "update", "-id", "1"}, c.args...)
+		if code := run(args, &out); code != 0 {
+			t.Fatalf("%v: exit %d: %s", c.args, code, out.String())
+		}
+		if got := snapshotProject(t, 1).SpamFilter; got != c.want {
+			t.Fatalf("%v: spam filter = %v, want %v", c.args, got, c.want)
+		}
+	}
+}
+
 // snapshotProject reopens the registry and returns project id: the CLI's
 // own output is not the source of truth, the database is.
 func snapshotProject(t *testing.T, id int64) *manage.Project {

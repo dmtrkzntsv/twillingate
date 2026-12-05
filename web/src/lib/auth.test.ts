@@ -6,6 +6,7 @@ import {
   completeLogin,
   currentAuthState,
   detectAuth,
+  ensureAccess,
   getAuthHeader,
   logout,
   onUnauthorized,
@@ -483,6 +484,31 @@ describe('refreshAccess', () => {
     expect(getAuthHeader()).toBeUndefined()
     expect(sessionStorage.getItem('twillingate.refresh_token')).toBe('refresh-1')
     expect(localStorage.getItem('twillingate.client_id')).toBe('client-1')
+  })
+})
+
+describe('ensureAccess', () => {
+  function storeRefreshCredentials() {
+    sessionStorage.setItem('twillingate.refresh_token', 'refresh-1')
+    localStorage.setItem('twillingate.token_endpoint', 'https://api.example/oauth/token')
+    localStorage.setItem('twillingate.resource', 'https://api.example')
+    localStorage.setItem('twillingate.client_id', 'client-1')
+  }
+
+  it('redeems the refresh token when a fresh page has no access token yet', async () => {
+    storeRefreshCredentials()
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ access_token: 'access-2', refresh_token: 'refresh-2' }))
+    expect(getAuthHeader()).toBeUndefined()
+    await ensureAccess()
+    expect(getAuthHeader()).toBe('Bearer access-2')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks nothing with a live or pasted token, or nothing to refresh with', async () => {
+    await ensureAccess()
+    setPastedToken('pasted')
+    await ensureAccess()
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
 

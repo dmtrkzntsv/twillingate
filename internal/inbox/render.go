@@ -87,6 +87,10 @@ func Render(n store.Notification) notify.Message {
 	case store.NotifyAlertBroken:
 		m.Title = n.Subject + " is broken"
 		m.Body = n.Fields["reason"] + "."
+	case store.NotifyAIDisconnected:
+		m.Title = "AI disconnected from twillingate cloud"
+		m.Body = sentences(sentence(n.Fields["reason"]),
+			"Form submissions are not checked for spam until someone connects again from a project's settings.")
 	default:
 		m.Title = n.Type
 	}
@@ -108,7 +112,8 @@ func Outgoing(n store.Notification, consoleURL string) notify.Message {
 
 // Emoji is the sign a channel message about n starts with: 🔥 for
 // something failing, breached or expired, ✅ for its recovery, ⚠️ for an
-// outage over by the time it was told or a broken alert, ⏳ for an expiry
+// outage over by the time it was told, a broken alert or a broken AI
+// connection, ⏳ for an expiry
 // ahead, 🆕, 🗑️ and 📝 for forms, 🔔 for anything else.
 func Emoji(n store.Notification) string {
 	switch n.Type {
@@ -120,7 +125,7 @@ func Emoji(n store.Notification) string {
 	case store.NotifyUptimeUp, store.NotifyCertRecovered, store.NotifyDomainRecovered,
 		store.NotifyAlertRecovered:
 		return "✅"
-	case store.NotifyUptimeBlip, store.NotifyAlertBroken:
+	case store.NotifyUptimeBlip, store.NotifyAlertBroken, store.NotifyAIDisconnected:
 		return "⚠️"
 	case store.NotifyCertExpiring, store.NotifyDomainExpiring:
 		if days, err := strconv.Atoi(n.Fields["days"]); err == nil && days < 0 {
@@ -181,6 +186,15 @@ func sentences(parts ...string) string {
 		}
 	}
 	return strings.Join(kept, " ")
+}
+
+// sentence is s ended by one full stop; empty when s is.
+func sentence(s string) string {
+	s = strings.TrimSuffix(strings.TrimSpace(s), ".")
+	if s == "" {
+		return ""
+	}
+	return s + "."
 }
 
 // subject is what n is about: its Subject, else the named field.

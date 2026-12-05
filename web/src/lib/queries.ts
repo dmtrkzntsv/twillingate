@@ -92,6 +92,9 @@ export const keysQuery = (projectId?: number) => ({
  */
 export const limitsQuery = { queryKey: ['limits'], queryFn: () => endpoints.limits(), staleTime: 5 * 60_000 }
 
+/** The instance-wide AI state (ai_status), which changes with the server's environment or a cloud connection. */
+export const aiStatusQuery = { queryKey: ['ai-status'], queryFn: () => endpoints.aiStatus(), staleTime: 60_000 }
+
 /** Per-project usage over a range (the last 30 days when empty). */
 export const usageQuery = (q: RangeQuery & { project_id?: number }) => ({
   queryKey: ['usage', q.project_id ?? 'all', q.from ?? '', q.to ?? ''],

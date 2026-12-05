@@ -48,8 +48,9 @@ func (h *host) projectActivity(ctx context.Context, _ struct{}) (projectActivity
 		// Submissions are read through h.subs, the handle that may.
 		// One seek per live form on (project_id, form, received_at), not a
 		// scan of every submission the project holds.
+		// Only the inbox view counts: spam is not new to anyone.
 		sub, err := h.runSubs(ctx, `SELECT COALESCE(SUM((SELECT COUNT(*) FROM submissions s
-			WHERE s.project_id = f.project_id AND s.form = f.name AND s.archived_at IS NULL
+			WHERE s.project_id = f.project_id AND s.form = f.name AND `+activityInbox+`
 			  AND s.received_at > COALESCE(f.seen_at, ''))), 0),
 			COUNT(*), COALESCE(SUM(f.status = 'draft'), 0)
 			FROM forms f WHERE f.project_id = ?1 AND f.archived_at IS NULL`, p.ID)
@@ -64,6 +65,11 @@ func (h *host) projectActivity(ctx context.Context, _ struct{}) (projectActivity
 	}
 	return out, nil
 }
+
+// activityInbox is the inbox view over submissions aliased s; a constant
+// so internal/sqlcheck can read the query, bound to store.ViewPredicate by
+// TestActivityInboxMatchesStore.
+const activityInbox = `(s.spam_at IS NULL AND s.archived_at IS NULL)`
 
 // activityTTL is how long the days project_activity reads answer before
 // a read starts another scan: the sidebar asks on every load.

@@ -24,6 +24,7 @@ const (
 	NotifyAlertStillBreached = "alert_still_breached"
 	NotifyAlertRecovered     = "alert_recovered"
 	NotifyAlertBroken        = "alert_broken"
+	NotifyAIDisconnected     = "ai_disconnected"
 )
 
 // NotificationTypes is every notification type, in the order above.
@@ -34,6 +35,7 @@ var NotificationTypes = []string{
 	NotifyCertExpiring, NotifyDomainExpiring,
 	NotifyFormDraftCreated, NotifyFormDraftDiscarded, NotifyFormSubmission,
 	NotifyAlertBreached, NotifyAlertStillBreached, NotifyAlertRecovered, NotifyAlertBroken,
+	NotifyAIDisconnected,
 }
 
 // Delivery outcomes of a notification on the channel: pending until the

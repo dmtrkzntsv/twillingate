@@ -34,6 +34,9 @@ type Dashboards struct {
 	Timezone       string          `json:"timezone"` // "UTC" (D19)
 	Dashboards     []DashboardInfo `json:"dashboards"`
 	PurgeAfterDays int             `json:"purge_after_days,omitempty"` // RETENTION_ARCHIVED_DAYS; 0 (omitted): kept forever
+	// SpamPurgeAfterDays is RETENTION_SPAM_DAYS: how long a form submission
+	// marked as spam is kept; 0 (omitted): kept forever.
+	SpamPurgeAfterDays int `json:"spam_purge_after_days,omitempty"`
 	// AutoRefreshSeconds is how often the page reloads a dashboard whose
 	// viewer turned auto-refresh on: the longer of REPORTING_CACHE_MAX_AGE
 	// and REPORTING_REFRESH_MAX_AGE, so a reload never comes back with the
@@ -176,7 +179,7 @@ func (s *Service) Dashboards(ctx context.Context) (Dashboards, error) {
 		return Dashboards{}, err
 	}
 	out := Dashboards{
-		Timezone: "UTC", Dashboards: make([]DashboardInfo, 0, len(ds)), PurgeAfterDays: s.archivedDays,
+		Timezone: "UTC", Dashboards: make([]DashboardInfo, 0, len(ds)), PurgeAfterDays: s.archivedDays, SpamPurgeAfterDays: s.spamDays,
 		AutoRefreshSeconds: int(max(s.cache.cacheAge, s.cache.refreshAge) / time.Second),
 		ConsoleURL:         s.consoleURL,
 	}

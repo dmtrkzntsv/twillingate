@@ -74,7 +74,7 @@ func (o *Ops) written(ctx context.Context, spec ProjectSpec, reloaded bool) *Pro
 	// for the caller's next read.
 	cur := o.Reg.snap.Load().Project(spec.ID)
 	p := &Project{ID: spec.ID, Name: spec.Name,
-		AllowedOrigins: spec.AllowedOrigins}
+		AllowedOrigins: spec.AllowedOrigins, SpamFilter: spec.SpamFilter == nil || *spec.SpamFilter}
 	if cur != nil {
 		p.Archived = cur.Archived
 	}
@@ -92,6 +92,9 @@ type ProjectSpec struct {
 	ID             int64
 	Name           string
 	AllowedOrigins []string
+	// SpamFilter: nil keeps the current value on update and is on on
+	// create; a value sets it.
+	SpamFilter *bool
 }
 
 // validate checks a complete spec: the one a caller built for create, or
@@ -139,7 +142,7 @@ func (sp *ProjectSpec) row() (store.RegistryProject, error) {
 		return store.RegistryProject{}, err
 	}
 	return store.RegistryProject{ID: sp.ID, Name: sp.Name,
-		AllowedOrigins: string(origins)}, nil
+		AllowedOrigins: string(origins), SpamFilter: sp.SpamFilter}, nil
 }
 
 func (o *Ops) CreateProject(ctx context.Context, actor string, spec ProjectSpec) (*Project, error) {
@@ -221,6 +224,12 @@ func (o *Ops) UpdateProject(ctx context.Context, actor string, spec ProjectSpec)
 	if spec.AllowedOrigins == nil {
 		spec.AllowedOrigins = cur.AllowedOrigins
 	}
+	detail := ""
+	if spec.SpamFilter == nil {
+		spec.SpamFilter = &cur.SpamFilter
+	} else if *spec.SpamFilter != cur.SpamFilter {
+		detail = "spam_filter " + map[bool]string{true: "on", false: "off"}[*spec.SpamFilter]
+	}
 	if err := spec.validate(); err != nil {
 		return nil, err
 	}
@@ -234,7 +243,7 @@ func (o *Ops) UpdateProject(ctx context.Context, actor string, spec ProjectSpec)
 		row.MonitorOrigins = append([]string{}, MonitorOrigins(spec.AllowedOrigins)...)
 	}
 	if err := o.St.UpdateProject(ctx, row, store.AuditEntry{
-		Actor: actor, Action: "project.update", Subject: idSubject(spec.ID)}); err != nil {
+		Actor: actor, Action: "project.update", Subject: idSubject(spec.ID), Detail: detail}); err != nil {
 		return nil, err
 	}
 	return o.written(ctx, spec, o.afterWrite(ctx, spec.ID)), nil

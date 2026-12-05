@@ -123,6 +123,23 @@ func TestEnvOverrides(t *testing.T) {
 	}
 }
 
+func TestRetentionSpamDaysDefault(t *testing.T) {
+	c, err := load(t, nil)
+	if err != nil || c.Retention.SpamDays != 30 || DefaultSpamDays != 30 {
+		t.Fatalf("SpamDays = %d, %v; want 30", c.Retention.SpamDays, err)
+	}
+	if c, err = load(t, map[string]string{"RETENTION_SPAM_DAYS": "0"}); err != nil || c.Retention.SpamDays != 0 {
+		t.Fatalf("SpamDays = %d, %v; want 0 (forever)", c.Retention.SpamDays, err)
+	}
+}
+
+func TestRetentionSpamDaysNegative(t *testing.T) {
+	_, err := load(t, map[string]string{"RETENTION_SPAM_DAYS": "-1"})
+	if err == nil || !strings.Contains(err.Error(), "RETENTION_SPAM_DAYS") {
+		t.Fatalf("err = %v, want one naming RETENTION_SPAM_DAYS", err)
+	}
+}
+
 func TestValidationErrors(t *testing.T) {
 	base := func(over map[string]string) map[string]string {
 		vars := map[string]string{"DATABASE_DSN": "sqlite:///tmp/a.db"}
@@ -1070,6 +1087,112 @@ func TestTrustedProxies(t *testing.T) {
 	for _, v := range []string{"proxy.example.com", "10.0.0.0/40", "10.0.0.1,,10.0.0.2"} {
 		if _, err := load(t, map[string]string{"TRUSTED_PROXIES": v}); err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") {
 			t.Errorf("TRUSTED_PROXIES=%q: err = %v, want a refusal naming the variable", v, err)
+		}
+	}
+}
+
+func TestAIDSN(t *testing.T) {
+	const console = "oauth://cloud.example.com?resource=https://t.example.com"
+	cases := []struct {
+		name string
+		vars map[string]string
+		want AIConfig
+		err  string // substring of the refusal; "" means it loads
+	}{
+		{name: "unset is off", vars: nil, want: AIConfig{}},
+		{name: "openrouter", vars: map[string]string{"AI_DSN": "openrouter://sk-or-1@openrouter.ai?model=m1&decision_model=d1"},
+			want: AIConfig{Mode: "openrouter", Key: "sk-or-1",
+				ChatURL:      "https://openrouter.ai/api/v1/chat/completions",
+				DecisionsURL: "https://openrouter.ai/api/alpha/decisions",
+				Model:        "m1", DecisionModel: "d1", JSONSchema: true}},
+		{name: "openrouter chat only, json off", vars: map[string]string{"AI_DSN": "openrouter://k@openrouter.ai?model=m1&json=0"},
+			want: AIConfig{Mode: "openrouter", Key: "k",
+				ChatURL:      "https://openrouter.ai/api/v1/chat/completions",
+				DecisionsURL: "https://openrouter.ai/api/alpha/decisions",
+				Model:        "m1"}},
+		{name: "openrouter loopback is plain http", vars: map[string]string{"AI_DSN": "openrouter://k@127.0.0.1:8099?decision_model=d1"},
+			want: AIConfig{Mode: "openrouter", Key: "k",
+				ChatURL:       "http://127.0.0.1:8099/api/v1/chat/completions",
+				DecisionsURL:  "http://127.0.0.1:8099/api/alpha/decisions",
+				DecisionModel: "d1", JSONSchema: true, Insecure: true}},
+		{name: "openrouter localhost is plain http", vars: map[string]string{"AI_DSN": "openrouter://k@localhost:1?model=m"},
+			want: AIConfig{Mode: "openrouter", Key: "k",
+				ChatURL:      "http://localhost:1/api/v1/chat/completions",
+				DecisionsURL: "http://localhost:1/api/alpha/decisions",
+				Model:        "m", JSONSchema: true, Insecure: true}},
+		{name: "cloud from the console issuer", vars: map[string]string{"AI_DSN": "twillingate://?model=m1&decision_model=d1", "CONSOLE_AUTH_DSN": "oauth://cloud.example.com/tenant?resource=https://t.example.com"},
+			want: AIConfig{Mode: "cloud",
+				ChatURL:      "https://cloud.example.com/tenant/ai/v1/chat/completions",
+				DecisionsURL: "https://cloud.example.com/tenant/ai/v1/decisions",
+				Model:        "m1", DecisionModel: "d1", JSONSchema: true}},
+		{name: "cloud over oauth+insecure", vars: map[string]string{"AI_DSN": "twillingate://?decision_model=d1", "CONSOLE_AUTH_DSN": "oauth+insecure://cloud.lan:9000?resource=https://t.example.com"},
+			want: AIConfig{Mode: "cloud",
+				ChatURL:       "http://cloud.lan:9000/ai/v1/chat/completions",
+				DecisionsURL:  "http://cloud.lan:9000/ai/v1/decisions",
+				DecisionModel: "d1", JSONSchema: true, Insecure: true}},
+		{name: "no model", vars: map[string]string{"AI_DSN": "openrouter://k@openrouter.ai"}, err: "model or decision_model"},
+		{name: "empty models", vars: map[string]string{"AI_DSN": "openrouter://k@openrouter.ai?model=&decision_model="}, err: "model or decision_model"},
+		{name: "openrouter without key", vars: map[string]string{"AI_DSN": "openrouter://openrouter.ai?model=m"}, err: "key"},
+		{name: "openrouter with a password", vars: map[string]string{"AI_DSN": "openrouter://k:pw@openrouter.ai?model=m"}, err: "no password"},
+		{name: "openrouter without host", vars: map[string]string{"AI_DSN": "openrouter://k@?model=m"}, err: "host"},
+		{name: "openrouter with a path", vars: map[string]string{"AI_DSN": "openrouter://k@openrouter.ai/api?model=m"}, err: "path"},
+		{name: "unknown parameter", vars: map[string]string{"AI_DSN": "openrouter://k@openrouter.ai?model=m&decision-model=d"}, err: "decision-model"},
+		{name: "insecure is not a parameter", vars: map[string]string{"AI_DSN": "openrouter://k@openrouter.ai?model=m&insecure=true"}, err: "insecure"},
+		{name: "bad json flag", vars: map[string]string{"AI_DSN": "openrouter://k@openrouter.ai?model=m&json=maybe"}, err: "json"},
+		{name: "unknown scheme", vars: map[string]string{"AI_DSN": "openai://k@api.openai.com?model=m"}, err: "scheme"},
+		{name: "cloud without console", vars: map[string]string{"AI_DSN": "twillingate://?model=m"}, err: "CONSOLE_AUTH_DSN"},
+		{name: "cloud with token console", vars: map[string]string{"AI_DSN": "twillingate://?model=m", "CONSOLE_AUTH_DSN": "token://abc"}, err: "CONSOLE_AUTH_DSN"},
+		{name: "cloud with a host", vars: map[string]string{"AI_DSN": "twillingate://cloud.example.com?model=m", "CONSOLE_AUTH_DSN": console}, err: "host"},
+		{name: "cloud with a key", vars: map[string]string{"AI_DSN": "twillingate://k@?model=m", "CONSOLE_AUTH_DSN": console}, err: "key"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, err := load(t, c.vars)
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("err = %v, want one naming %q", err, c.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.AI != c.want {
+				t.Errorf("AI = %+v\nwant %+v", cfg.AI, c.want)
+			}
+		})
+	}
+}
+
+// An AI_DSN refusal never repeats the DSN: its userinfo is the key.
+func TestAIDSNErrorHidesTheKey(t *testing.T) {
+	for _, dsn := range []string{
+		"openrouter://sk-or-SECRET@openrouter.ai",
+		"openrouter://sk-or-SECRET@openrouter.ai/x?model=m",
+		"openrouter://sk-or-SECRET@openrouter.ai?model=m&bogus=1",
+		"openrouter://sk-or-SECRET@open%zzrouter.ai?model=m",
+		"openrouter://user:sk-or-SECRET@openrouter.ai?model=m",
+		// The key parses as the scheme (lower-cased by url.Parse).
+		"sk-or-v1-SECRET:@openrouter.ai?model=m",
+	} {
+		_, err := load(t, map[string]string{"AI_DSN": dsn})
+		if err == nil {
+			t.Fatalf("%s: loaded", dsn)
+		}
+		if strings.Contains(strings.ToLower(err.Error()), "secret") {
+			t.Errorf("error repeats the key: %v", err)
+		}
+		if strings.HasPrefix(dsn, "sk-") && !strings.Contains(err.Error(), "unsupported scheme") {
+			t.Errorf("%s: %v, want the unsupported scheme refusal", dsn, err)
+		}
+	}
+}
+
+func TestIsLoopbackHost(t *testing.T) {
+	for host, want := range map[string]bool{"localhost": true, "LOCALHOST": true, "127.0.0.1": true, "::1": true,
+		"127.0.0.2": false, "example.com": false, "": false, "localhost.example.com": false} {
+		if got := IsLoopbackHost(host); got != want {
+			t.Errorf("IsLoopbackHost(%q) = %v, want %v", host, got, want)
 		}
 	}
 }

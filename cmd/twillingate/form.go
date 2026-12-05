@@ -227,7 +227,11 @@ func cmdForm(args []string, stdout io.Writer) int {
 		defer db.Close()
 		// Read everything before writing a byte, so a failure leaves
 		// stdout empty rather than a truncated file.
-		header, rows, err := ops.ExportSubmissions(ctx, db, *project, *name, *archived, readsql.Page{})
+		view := store.ViewInbox
+		if *archived {
+			view = store.ViewArchived
+		}
+		header, rows, err := ops.ExportSubmissions(ctx, db, *project, *name, view, readsql.Page{})
 		if err != nil {
 			return fail(err)
 		}

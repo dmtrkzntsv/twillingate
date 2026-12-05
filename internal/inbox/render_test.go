@@ -67,6 +67,9 @@ func sample(typ string) store.Notification {
 		set("Signup conversion", "alert_id", "12", "since", since, "until", created.Format(time.RFC3339), "value", "3.4%", "detail", alertDetail)
 	case store.NotifyAlertBroken:
 		set("Signup conversion", "alert_id", "12", "reason", "the funnel's first step no longer exists")
+	case store.NotifyAIDisconnected:
+		// Instance-wide: no project.
+		n.ProjectID, n.Fields = 0, map[string]string{"reason": "twillingate cloud refused the grant (invalid_grant)"}
 	}
 	return n
 }
@@ -97,6 +100,9 @@ func TestRenderGolden(t *testing.T) {
 	long := sample(store.NotifyUptimeStillDown)
 	long.CreatedAt = time.Date(2026, 11, 9, 11, 0, 0, 0, time.UTC)
 	cases["uptime_still_down_2d3h"] = long
+	bare := sample(store.NotifyAIDisconnected)
+	bare.Fields = map[string]string{}
+	cases["ai_disconnected_no_reason"] = bare
 
 	for key, n := range cases {
 		got := rendered{Inbox: inbox.Render(n), Outgoing: inbox.Outgoing(n, "https://c.example")}
@@ -112,6 +118,12 @@ func TestRenderCoversVocabulary(t *testing.T) {
 		m := inbox.Render(sample(typ))
 		if m.Title == "" || m.Title == typ {
 			t.Errorf("%s: title %q is empty or the raw type", typ, m.Title)
+		}
+		if typ == store.NotifyAIDisconnected {
+			if m.Link != "/inbox" {
+				t.Errorf("%s: link %q, want the inbox", typ, m.Link)
+			}
+			continue
 		}
 		if !strings.HasPrefix(m.Link, "/projects/3/") {
 			t.Errorf("%s: link %q", typ, m.Link)

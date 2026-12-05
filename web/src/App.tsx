@@ -7,6 +7,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useOnline } from '@/hooks/use-online'
 import { currentAppPath, onUnauthorized } from '@/lib/auth'
+import AICallback from '@/pages/AICallback'
 import Archive from '@/pages/Archive'
 import Callback from '@/pages/Callback'
 import Dashboard from '@/pages/Dashboard'
@@ -182,6 +183,8 @@ function App() {
           <Route path="/gallery" element={<Navigate to="/gallery/components" replace />} />
           <Route path="/gallery/*" element={<Navigate to="/gallery/components" replace />} />
           <Route path="/callback" element={<Callback />} />
+          {/* Back from twillingate cloud after Connect (AI for the spam filter). */}
+          <Route path="/ai/callback" element={<AICallback />} />
           <Route path="/login" element={<Login />} />
           <Route path="*" element={<NoSuchPage />} />
         </Routes>
