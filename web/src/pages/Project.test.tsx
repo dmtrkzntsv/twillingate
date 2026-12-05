@@ -109,7 +109,8 @@ describe('Project', () => {
     vi.spyOn(endpoints, 'aiStatus').mockRejectedValue(new ApiError(500, 'boom', 'internal'))
     renderAt('/projects/4/settings')
     const card = await screen.findByRole('region', { name: 'Spam filter' })
-    expect(await within(card).findByText(/Could not read this instance's AI state/)).toBeInTheDocument()
+    expect(await within(card).findByText(/Couldn't load the AI connection/)).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
   it('heads the page with a breadcrumb back to the projects', async () => {
@@ -664,7 +665,9 @@ describe('Project tabs', () => {
     await vi.waitFor(() => expect(location()).toBe('/projects/7/forms/contact?range=30d'))
     expect(await screen.findByRole('table')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /^Forms/ })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['contact', 'survey'])
+    // The form tabs, not the submissions' view selector (Inbox, Archived, Spam) below them.
+    const formTabs = screen.getAllByRole('tab').filter((t) => !t.closest('[aria-label="Submissions shown"]'))
+    expect(formTabs.map((t) => t.textContent)).toEqual(['contact', 'survey'])
     expect(screen.getByRole('tab', { name: 'contact' })).toHaveAttribute('aria-selected', 'true')
     await user.click(screen.getByRole('tab', { name: 'survey' }))
     expect(location()).toBe('/projects/7/forms/survey?range=30d')

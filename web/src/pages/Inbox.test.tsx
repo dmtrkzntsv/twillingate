@@ -194,4 +194,26 @@ describe('Inbox', () => {
     expect(await item('An older one')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
+
+  it('links a broken AI connection to the spam filter settings', async () => {
+    vi.spyOn(endpoints, 'projects').mockResolvedValue({
+      projects: [
+        { project_id: 2, name: 'old', allowed_origins: [], archived: true },
+        { project_id: 5, name: 'shop', allowed_origins: [] },
+      ],
+    } as Awaited<ReturnType<typeof endpoints.projects>>)
+    const ai = note(9, {
+      type: 'ai_disconnected',
+      project_id: undefined,
+      project: undefined,
+      title: 'AI disconnected from twillingate cloud',
+      body: 'Form submissions are not checked for spam until someone connects again from a project\'s settings.',
+      path: '/inbox',
+    })
+    active = [ai, down]
+    renderInbox()
+    const it = await item(ai.title)
+    expect(await within(it).findByRole('link', { name: 'Open spam filter settings' })).toHaveAttribute('href', '/projects/5/settings')
+    expect(within(await item(down.title)).queryByRole('link', { name: 'Open spam filter settings' })).toBeNull()
+  })
 })

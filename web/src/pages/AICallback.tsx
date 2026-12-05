@@ -5,7 +5,8 @@ import SeaLoading from '@/components/SeaLoading'
 import StatusCard from '@/components/StatusCard'
 import { Button } from '@/components/ui/button'
 import { endpoints, errorMessage } from '@/lib/api'
-import { sanitizeReturnTo } from '@/lib/auth'
+import { ensureAccess, sanitizeReturnTo } from '@/lib/auth'
+import { takeConnectReturn } from '@/lib/ai-connect'
 import { aiStatusQuery } from '@/lib/queries'
 
 /**
@@ -18,7 +19,8 @@ const finishing = new Map<string, Promise<{ return_to: string }>>()
 function finishOnce(code: string, state: string, iss: string | null) {
   let p = finishing.get(state)
   if (!p) {
-    p = endpoints.aiConnectFinish(iss ? { code, state, iss } : { code, state })
+    // The page was just loaded from the cloud's redirect: its access token is redeemed first, so finish goes out once.
+    p = ensureAccess().then(() => endpoints.aiConnectFinish(iss ? { code, state, iss } : { code, state }))
     p.catch(() => finishing.delete(state))
     finishing.set(state, p)
   }
@@ -27,15 +29,16 @@ function finishOnce(code: string, state: string, iss: string | null) {
 
 /** What the cloud's error parameter means to the person who clicked Connect. */
 function cloudError(code: string): string {
-  return code === 'access_denied'
-    ? 'The connect was cancelled at twillingate cloud.'
-    : 'twillingate cloud did not connect this instance (' + code + ').'
+  return code === 'access_denied' ? 'Connection cancelled.' : 'twillingate cloud did not connect this instance (' + code + ').'
 }
 
 /**
  * /ai/callback: where twillingate cloud sends the browser back after a
  * Connect. It finishes the connect with the code and state (and iss), then
- * goes back to the page the connect was started from.
+ * goes back to the page the connect was started from. A failure (a cancel
+ * at the cloud included) goes back there too, with the error for the Spam
+ * filter card to show beside **Try again**; only when that page is unknown
+ * does it stay here.
  */
 export default function AICallback() {
   const navigate = useNavigate()
@@ -47,23 +50,23 @@ export default function AICallback() {
     const q = new URLSearchParams(search)
     const code = q.get('code')
     const state = q.get('state')
-    if (q.get('error')) {
-      setError(cloudError(q.get('error')!))
-      return
-    }
-    if (!code || !state) {
-      setError('The answer from twillingate cloud holds no code; connect again.')
-      return
-    }
     let cancelled = false
-    finishOnce(code, state, q.get('iss'))
-      .then(({ return_to }) => {
-        void client.invalidateQueries({ queryKey: aiStatusQuery.queryKey })
-        if (!cancelled) navigate(sanitizeReturnTo(return_to), { replace: true })
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(errorMessage(e))
-      })
+    const fail = (message: string) => {
+      if (cancelled) return
+      const back = takeConnectReturn()
+      if (back) navigate(back, { replace: true, state: { aiConnectError: message } })
+      else setError(message)
+    }
+    if (q.get('error')) fail(cloudError(q.get('error')!))
+    else if (!code || !state) fail('The answer from twillingate cloud holds no code; connect again.')
+    else
+      finishOnce(code, state, q.get('iss'))
+        .then(({ return_to }) => {
+          void client.invalidateQueries({ queryKey: aiStatusQuery.queryKey })
+          takeConnectReturn()
+          if (!cancelled) navigate(sanitizeReturnTo(return_to), { replace: true })
+        })
+        .catch((e: unknown) => fail(errorMessage(e)))
     return () => {
       cancelled = true
     }

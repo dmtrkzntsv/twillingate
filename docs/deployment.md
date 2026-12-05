@@ -208,7 +208,11 @@ instance, every project on it.
    exchanges the code, checks the access token (signed with a key from the
    cloud's `/.well-known/jwks.json`, issued by the cloud, for its `/ai`
    audience, for this instance, with the `ai` scope, for the same user), and
-   stores the grant. A connection it replaces has its grant revoked.
+   stores the grant. A connection it replaces has its grant revoked. A
+   connect that fails or is cancelled at the cloud returns to the settings
+   page it started from, with the reason on the Spam filter card and **Try
+   again**; a connection the cloud later refuses for good shows there as
+   paused, with **Reconnect**.
 
 **Disconnect** clears the stored grant and asks the cloud to revoke it; the
 grant can also be revoked from the cloud's Connected apps. The process that
