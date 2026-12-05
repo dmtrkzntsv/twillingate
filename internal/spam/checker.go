@@ -64,8 +64,7 @@ type Checker struct {
 	cls    Classifier // nil: AI not configured
 	logger *slog.Logger
 
-	available      func() bool // nil: available whenever cls is set
-	onUnauthorized func(error)
+	available func() bool // nil: available whenever cls is set
 
 	now                   func() time.Time
 	sweepEvery, workEvery time.Duration
@@ -96,10 +95,6 @@ func NewChecker(st Store, cls Classifier, logger *slog.Logger) *Checker {
 // connection not broken, say), asked before each call; false releases the
 // row unchecked. Set it before Run.
 func (c *Checker) SetAvailable(fn func() bool) { c.available = fn }
-
-// OnUnauthorized sets what a 401 from the model's endpoint is reported to
-// (the cloud connection marks itself broken). Set it before Run.
-func (c *Checker) OnUnauthorized(fn func(error)) { c.onUnauthorized = fn }
 
 // Wake asks the workers to claim now rather than at the next tick, after
 // a held write. It never blocks.
@@ -277,8 +272,9 @@ func (c *Checker) releaseUnchecked(ctx context.Context, cc store.ClaimedCheck) {
 }
 
 // failed records a failed call and pauses the workers after a spent
-// quota, a rate limit, a server error or a refused token (reported to the
-// OnUnauthorized hook). The row waits for the sweep.
+// quota, a rate limit, a server error or a refused token (the AI client
+// tells the cloud connection which token was refused, and it breaks
+// itself). The row waits for the sweep.
 func (c *Checker) failed(cc store.ClaimedCheck, err error) {
 	c.setLastError(err.Error())
 	c.logger.Warn("spam check failed; the submission is released at its deadline",
@@ -286,9 +282,6 @@ func (c *Checker) failed(cc store.ClaimedCheck, err error) {
 	var he *ai.HTTPError
 	if !errors.As(err, &he) {
 		return
-	}
-	if he.Status == http.StatusUnauthorized && c.onUnauthorized != nil {
-		c.onUnauthorized(err)
 	}
 	if he.Status == http.StatusUnauthorized || he.Status == http.StatusTooManyRequests ||
 		he.Status >= http.StatusInternalServerError || ai.IsQuota(err) {

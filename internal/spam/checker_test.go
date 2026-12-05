@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -514,9 +515,9 @@ func TestQuotaErrorPausesWorkers(t *testing.T) {
 	}
 }
 
-// A 401 is reported to the hook (the cloud connection marks itself
-// broken) and pauses the workers too.
-func TestUnauthorizedIsReportedAndPauses(t *testing.T) {
+// A 401 pauses the workers (the AI client reports the refused token to
+// the cloud connection, which breaks itself).
+func TestUnauthorizedPauses(t *testing.T) {
 	h := newHarness(t)
 	h.hold(t, "s1", t0)
 	h.hold(t, "s2", t0.Add(time.Second))
@@ -525,11 +526,9 @@ func TestUnauthorizedIsReportedAndPauses(t *testing.T) {
 	}}
 	c := h.checker(cls)
 	c.maxInFlight = 1
-	var reported []error
-	c.OnUnauthorized(func(err error) { reported = append(reported, err) })
 	step(c)
-	if len(reported) != 1 || !ai.IsUnauthorized(reported[0]) {
-		t.Fatalf("reported %v, want the 401", reported)
+	if cls.count() != 1 || !strings.Contains(c.LastError(), "401") {
+		t.Fatalf("%d calls, last error %q; want the 401", cls.count(), c.LastError())
 	}
 	h.clock.set(t0.Add(10 * time.Second))
 	step(c)

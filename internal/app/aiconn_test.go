@@ -41,7 +41,7 @@ func TestAIConnStoreCarriesTheRows(t *testing.T) {
 	if err != nil || got.Generation != 1 || got.RefreshToken != "rt2" || got.Account != "alice" || got.BrokenAt == nil || got.LastError != "gone" {
 		t.Fatalf("connection: %+v %v", got, err)
 	}
-	prev, err := a.DisconnectAI(ctx, now)
+	prev, err := a.DisconnectAI(ctx)
 	if err != nil || prev.RefreshToken != "rt2" {
 		t.Fatalf("disconnect: %+v %v", prev, err)
 	}

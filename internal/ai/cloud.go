@@ -60,7 +60,7 @@ type ConnStore interface {
 	RotateAIRefresh(ctx context.Context, gen int64, refresh string, now time.Time) (bool, error)
 	BreakAIConnection(ctx context.Context, gen int64, reason string, now time.Time) (bool, error)
 	SetAIError(ctx context.Context, gen int64, msg string) error
-	DisconnectAI(ctx context.Context, now time.Time) (Connection, error)
+	DisconnectAI(ctx context.Context) (Connection, error)
 	DeleteExpiredAIAttempts(ctx context.Context, now time.Time) (int, error)
 }
 
@@ -110,6 +110,8 @@ const (
 	cloudTimeout = 15 * time.Second
 	// maxCloudBody bounds what the cloud's answers can make us buffer.
 	maxCloudBody = 64 << 10
+	// AttemptTTL is how long a connect attempt can be finished.
+	AttemptTTL = 10 * time.Minute
 	// rotateTries and rotateBackoff: a rotated refresh token's write is
 	// tried this often, this far apart, before the grant is given up.
 	rotateTries   = 3
@@ -202,7 +204,7 @@ func (s *CloudSource) sameCloud(c Connection) bool {
 // cloud's authorize URL.
 func (s *CloudSource) Start(ctx context.Context, sub, returnTo string) (string, error) {
 	if sub == "" {
-		return "", refuse(ErrInvalid, "connecting needs a signed-in caller")
+		return "", refuse(ErrInvalid, "connecting AI needs a console user signed in through twillingate cloud; a static or API token cannot connect")
 	}
 	if !appPath(returnTo) {
 		return "", refuse(ErrInvalid, "return_to must be a path of the app, starting with one /")
@@ -223,7 +225,7 @@ func (s *CloudSource) Start(ctx context.Context, sub, returnTo string) (string, 
 	state, verifier := randomToken(), randomToken()
 	now := s.now()
 	if err := s.st.AddAIAttempt(ctx, Attempt{State: state, Verifier: verifier, Sub: sub, Issuer: s.cfg.Issuer,
-		ClientID: clientID, Generation: conn.Generation, ReturnTo: returnTo, ExpiresAt: now.Add(10 * time.Minute)}, now); err != nil {
+		ClientID: clientID, Generation: conn.Generation, ReturnTo: returnTo, ExpiresAt: now.Add(AttemptTTL)}, now); err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256([]byte(verifier))
@@ -293,9 +295,12 @@ func (s *CloudSource) Finish(ctx context.Context, sub, code, state, iss string) 
 		}
 		return "", refuse(ErrUnavailable, "twillingate cloud did not complete the connect, try again: %v", err)
 	}
-	revokeNew := func() { s.revoke(ctx, att.ClientID, tr.RefreshToken) }
+	revokeNew := func() { s.cleanup(func(ctx context.Context) { s.revoke(ctx, att.ClientID, tr.RefreshToken) }) }
 	if _, err := s.verify(ctx, tr.AccessToken, sub); err != nil {
 		revokeNew()
+		if errors.Is(err, errKeysUnavailable) {
+			return "", refuse(ErrUnavailable, "the cloud's signing keys could not be read, try again: %v", err)
+		}
 		return "", refuse(ErrInvalid, "%v", err)
 	}
 	prev, ok, err := s.st.InstallAIConnection(ctx, att.Generation, Connection{Issuer: s.cfg.Issuer, Instance: s.cfg.Instance,
@@ -310,7 +315,7 @@ func (s *CloudSource) Finish(ctx context.Context, sub, code, state, iss string) 
 	}
 	s.logger.Info("ai connected to twillingate cloud", "generation", att.Generation+1, "account", sub)
 	if s.sameCloud(prev) {
-		s.revoke(ctx, prev.ClientID, prev.RefreshToken)
+		s.cleanup(func(ctx context.Context) { s.revoke(ctx, prev.ClientID, prev.RefreshToken) })
 	}
 	return att.ReturnTo, nil
 }
@@ -319,15 +324,13 @@ func (s *CloudSource) Finish(ctx context.Context, sub, code, state, iss string) 
 // attempts) and asks the cloud to revoke its grant, best effort: a
 // credential made for another issuer is never sent.
 func (s *CloudSource) Disconnect(ctx context.Context) error {
-	prev, err := s.st.DisconnectAI(ctx, s.now())
+	prev, err := s.st.DisconnectAI(ctx)
 	if err != nil {
 		return err
 	}
 	s.drop()
 	if s.sameCloud(prev) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cloudTimeout)
-		defer cancel()
-		s.revoke(ctx, prev.ClientID, prev.RefreshToken)
+		s.cleanup(func(ctx context.Context) { s.revoke(ctx, prev.ClientID, prev.RefreshToken) })
 	}
 	s.logger.Info("ai disconnected from twillingate cloud", "generation", prev.Generation+1)
 	return nil
@@ -446,10 +449,11 @@ func (s *CloudSource) refresh(ctx context.Context, conn Connection) (string, err
 		"client_id":     {conn.ClientID},
 		"resource":      {s.cfg.Origin},
 	})
+	received := s.now()
 	var oe *oauthError
 	switch {
-	case errors.As(err, &oe) && oe.Code == "invalid_grant":
-		reason := "twillingate cloud refused the grant (invalid_grant): it was revoked, expired, replayed, or the account is no longer a member"
+	case errors.As(err, &oe) && breaks(oe.Code):
+		reason := fmt.Sprintf("twillingate cloud refused the grant (%s): it was revoked, expired or replayed, the account is no longer a member, or the client or instance is gone", oe.Code)
 		s.breakAt(ctx, gen, reason)
 		return "", ErrNotConnected
 	case err != nil:
@@ -460,18 +464,26 @@ func (s *CloudSource) refresh(ctx context.Context, conn Connection) (string, err
 		// The cloud has rotated and the new token cannot be kept: the
 		// stored one is spent, so the grant is lost. Revoke it rather than
 		// leave it live and unreachable, and say so.
-		s.revoke(ctx, conn.ClientID, tr.RefreshToken)
-		s.breakAt(ctx, gen, "the rotated refresh token could not be stored, so the grant was given up")
+		s.cleanup(func(ctx context.Context) {
+			s.revoke(ctx, conn.ClientID, tr.RefreshToken)
+			s.breakAt(ctx, gen, "the rotated refresh token could not be stored, so the grant was given up")
+		})
 		return "", fmt.Errorf("ai: storing the rotated refresh token: %w", err)
 	}
 	if !ok {
 		// The connection moved on meanwhile: this grant is no longer it.
-		s.revoke(ctx, conn.ClientID, tr.RefreshToken)
+		s.cleanup(func(ctx context.Context) { s.revoke(ctx, conn.ClientID, tr.RefreshToken) })
 		return "", ErrNotConnected
 	}
 	exp, err := s.verify(ctx, tr.AccessToken, conn.Account)
 	if err != nil {
 		return "", s.temporary(ctx, gen, fmt.Sprintf("the refreshed access token failed its checks: %v", err))
+	}
+	// The token's life as this clock counts it, from the answer's
+	// expires_in: a clock out of step with the cloud's must not keep a
+	// token past its end and have the proxy refuse it.
+	if tr.ExpiresIn > 0 {
+		exp = received.Add(time.Duration(tr.ExpiresIn) * time.Second)
 	}
 	s.mu.Lock()
 	s.tok, s.retryErr = cachedToken{value: tr.AccessToken, gen: gen, exp: exp}, nil
@@ -508,10 +520,27 @@ func (s *CloudSource) temporary(ctx context.Context, gen int64, msg string) erro
 	}
 	s.logger.Warn("ai: cloud connection unavailable for now", "generation", gen, "error", msg)
 	err := fmt.Errorf("ai: %s: %w", msg, &HTTPError{Status: http.StatusServiceUnavailable, Type: "temporarily_unavailable"})
+	// A cached access token still good is kept: a failed daily refresh
+	// must not take away one the checks can use.
 	s.mu.Lock()
-	s.tok, s.retryGen, s.retryAt, s.retryErr = cachedToken{}, gen, s.now().Add(retryAfter), err
+	s.retryGen, s.retryAt, s.retryErr = gen, s.now().Add(retryAfter), err
 	s.mu.Unlock()
 	return err
+}
+
+// breaks reports the token endpoint's refusals that never heal without a
+// reconnect: the grant (revoked, expired, replayed, the account no longer a
+// member), the client or the instance is gone.
+func breaks(code string) bool {
+	return code == "invalid_grant" || code == "invalid_client" || code == "invalid_target"
+}
+
+// cleanup runs fn, the clean-up after a failure (a revoke, a break), on a
+// context of its own: the request's may have run out by then.
+func (s *CloudSource) cleanup(fn func(ctx context.Context)) {
+	ctx, cancel := context.WithTimeout(context.Background(), cloudTimeout)
+	defer cancel()
+	fn(ctx)
 }
 
 // breakAt marks the connection at gen broken (one notification, on the
@@ -541,7 +570,7 @@ func (s *CloudSource) rejected(token string, he *HTTPError) {
 	if !match {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cloudTimeout)
-	defer cancel()
-	s.breakAt(ctx, gen, "twillingate cloud refused the access token (invalid_token): the grant was revoked or the account is no longer a member")
+	s.cleanup(func(ctx context.Context) {
+		s.breakAt(ctx, gen, "twillingate cloud refused the access token (invalid_token): the grant was revoked or the account is no longer a member")
+	})
 }

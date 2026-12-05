@@ -33,6 +33,3 @@ type AIAttempt struct {
 	ReturnTo   string // the console page to come back to
 	ExpiresAt  time.Time
 }
-
-// AIAttemptTTL is how long a connect attempt can be finished.
-const AIAttemptTTL = 10 * time.Minute

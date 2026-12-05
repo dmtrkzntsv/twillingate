@@ -22,6 +22,7 @@ import (
 type tokenReply struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
+	ExpiresIn    int64  `json:"expires_in"` // seconds; 0 when absent
 }
 
 // oauthError is the cloud's RFC 6749 error answer; only the code is kept.

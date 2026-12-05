@@ -108,7 +108,7 @@ func TestRotateAIRefreshIsConditional(t *testing.T) {
 	if ok, _ := db.RotateAIRefresh(ctx, 1, "rt-3", later); ok {
 		t.Error("rotate on a broken connection went through")
 	}
-	if _, err := db.DisconnectAI(ctx, later); err != nil {
+	if _, err := db.DisconnectAI(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if ok, _ := db.RotateAIRefresh(ctx, 2, "rt-4", later); ok {
@@ -178,13 +178,21 @@ func TestSetAIErrorOnlyAtItsGeneration(t *testing.T) {
 	if c := readConn(t, db); c.LastError != "HTTP 503" || c.BrokenAt != nil {
 		t.Fatalf("error: %+v", c)
 	}
+	// A broken connection keeps the reason it broke.
+	db.BreakAIConnection(ctx, 1, "revoked", aiNow)
+	if err := db.SetAIError(ctx, 1, "HTTP 502"); err != nil {
+		t.Fatal(err)
+	}
+	if c := readConn(t, db); c.LastError != "revoked" {
+		t.Fatalf("a broken connection's reason was overwritten: %q", c.LastError)
+	}
 }
 
 func TestDisconnectAIClearsAndBumps(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	// Disconnecting a never-connected instance makes the row.
-	prev, err := db.DisconnectAI(ctx, aiNow)
+	prev, err := db.DisconnectAI(ctx)
 	if err != nil || prev.RefreshToken != "" {
 		t.Fatalf("first disconnect: prev=%+v err=%v", prev, err)
 	}
@@ -195,7 +203,7 @@ func TestDisconnectAIClearsAndBumps(t *testing.T) {
 	db.SetAIError(ctx, 2, "boom")
 	db.AddAIAttempt(ctx, store.AIAttempt{State: "s1", Verifier: "v", Sub: "acct", Issuer: "i", ClientID: "c",
 		Generation: 2, ReturnTo: "/", ExpiresAt: aiNow.Add(time.Minute)}, aiNow)
-	prev, err = db.DisconnectAI(ctx, aiNow)
+	prev, err = db.DisconnectAI(ctx)
 	if err != nil || prev.RefreshToken != "rt-1" || prev.ClientID != "client-1" || prev.Issuer != "https://cloud.example" {
 		t.Fatalf("disconnect: prev=%+v err=%v", prev, err)
 	}
@@ -212,7 +220,7 @@ func TestTakeAIAttemptIsSingleUseForItsCallerUntilExpiry(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	a := store.AIAttempt{State: "s1", Verifier: "verifier", Sub: "alice", Issuer: "https://cloud.example",
-		ClientID: "client-1", Generation: 4, ReturnTo: "/projects/1/settings", ExpiresAt: aiNow.Add(store.AIAttemptTTL)}
+		ClientID: "client-1", Generation: 4, ReturnTo: "/projects/1/settings", ExpiresAt: aiNow.Add(10 * time.Minute)}
 	if err := db.AddAIAttempt(ctx, a, aiNow); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +253,7 @@ func TestTakeAIAttemptIsSingleUseForItsCallerUntilExpiry(t *testing.T) {
 	d := a
 	d.State = "s4"
 	db.AddAIAttempt(ctx, d, aiNow)
-	db.AddAIAttempt(ctx, store.AIAttempt{State: "s5", Sub: "alice", ExpiresAt: aiNow.Add(time.Hour)}, aiNow.Add(store.AIAttemptTTL))
+	db.AddAIAttempt(ctx, store.AIAttempt{State: "s5", Sub: "alice", ExpiresAt: aiNow.Add(time.Hour)}, aiNow.Add(10*time.Minute))
 	if _, ok, _ := db.TakeAIAttempt(ctx, "s4", "alice", aiNow); ok {
 		t.Error("an add did not delete the attempts expired at its time")
 	}
@@ -266,7 +274,7 @@ func TestAIConnectionErrors(t *testing.T) {
 	if _, _, err := db.InstallAIConnection(ctx, 1, aiConn("a", "b")); err == nil {
 		t.Error("install over an unreadable row succeeded")
 	}
-	if _, err := db.DisconnectAI(ctx, aiNow); err == nil {
+	if _, err := db.DisconnectAI(ctx); err == nil {
 		t.Error("disconnect of an unreadable row succeeded")
 	}
 	db.db.Exec(`INSERT INTO ai_connect_attempts VALUES ('s', 'v', 'u', 'i', 'c', 1, '/', 'soon')`)
@@ -289,7 +297,7 @@ func TestAIConnectionErrors(t *testing.T) {
 	if _, err := db.BreakAIConnection(ctx, 1, "r", aiNow); err == nil {
 		t.Error("break on a closed database")
 	}
-	if _, err := db.DisconnectAI(ctx, aiNow); err == nil {
+	if _, err := db.DisconnectAI(ctx); err == nil {
 		t.Error("disconnect on a closed database")
 	}
 }

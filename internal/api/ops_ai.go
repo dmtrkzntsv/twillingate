@@ -126,12 +126,27 @@ func (h *host) connector() (AIConnector, error) {
 	return h.aiConnect, nil
 }
 
-// caller is the signed-in console user's sub.
+// staticUser is the identity the token:// modes give every bearer (the
+// static token, the login server's tokens): no person, so no account to
+// connect AI with.
+const staticUser = "mcp"
+
+// caller is the signed-in console user's sub, "" for a bearer that names
+// no person (staticUser) or none at all.
 func caller(ctx context.Context) string {
-	if info := auth.TokenInfoFromContext(ctx); info != nil {
+	if info := auth.TokenInfoFromContext(ctx); info != nil && info.UserID != staticUser {
 		return info.UserID
 	}
 	return ""
+}
+
+// signedInCaller is caller, refused when it names nobody: a grant is the
+// connecting person's, so a static or API token cannot make one.
+func signedInCaller(ctx context.Context) (string, error) {
+	if sub := caller(ctx); sub != "" {
+		return sub, nil
+	}
+	return "", invalidf("connecting AI needs a console user signed in through twillingate cloud; a static or API token cannot connect")
 }
 
 // aiRefusal maps the connection's refusals to the API's.
@@ -151,7 +166,11 @@ func (h *host) aiConnectStart(ctx context.Context, in aiConnectIn) (aiConnectOut
 	if err != nil {
 		return aiConnectOut{}, err
 	}
-	u, err := c.Start(ctx, caller(ctx), in.ReturnTo)
+	sub, err := signedInCaller(ctx)
+	if err != nil {
+		return aiConnectOut{}, err
+	}
+	u, err := c.Start(ctx, sub, in.ReturnTo)
 	if err != nil {
 		return aiConnectOut{}, aiRefusal(err)
 	}
@@ -163,7 +182,11 @@ func (h *host) aiConnectFinish(ctx context.Context, in aiFinishIn) (aiFinishOut,
 	if err != nil {
 		return aiFinishOut{}, err
 	}
-	ret, err := c.Finish(ctx, caller(ctx), in.Code, in.State, in.Iss)
+	sub, err := signedInCaller(ctx)
+	if err != nil {
+		return aiFinishOut{}, err
+	}
+	ret, err := c.Finish(ctx, sub, in.Code, in.State, in.Iss)
 	if err != nil {
 		return aiFinishOut{}, aiRefusal(err)
 	}

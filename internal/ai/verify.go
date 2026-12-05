@@ -24,8 +24,12 @@ func (s *CloudSource) verify(ctx context.Context, raw, sub string) (time.Time, e
 		jwt.WithIssuer(s.cfg.Issuer),
 		jwt.WithAudience(s.cfg.Issuer+"/ai"),
 		jwt.WithExpirationRequired(),
+		jwt.WithLeeway(verifyLeeway),
 		jwt.WithTimeFunc(s.now),
 	)
+	if errors.Is(err, errKeysUnavailable) {
+		return time.Time{}, errKeysUnavailable
+	}
 	if err != nil {
 		return time.Time{}, fmt.Errorf("the access token does not verify: %s", jwtReason(err))
 	}
@@ -46,6 +50,10 @@ func (s *CloudSource) verify(ctx context.Context, raw, sub string) (time.Time, e
 	exp, _ := claims.GetExpirationTime()
 	return exp.Time, nil
 }
+
+// verifyLeeway admits a clock a little out of step with the cloud's when
+// checking exp, iat and nbf.
+const verifyLeeway = time.Minute
 
 func containsField(s, want string) bool {
 	for _, f := range strings.Fields(s) {
@@ -77,4 +85,3 @@ func jwtReason(err error) string {
 	}
 	return "invalid"
 }
-

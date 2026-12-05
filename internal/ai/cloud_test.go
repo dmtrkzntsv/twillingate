@@ -40,6 +40,7 @@ type fakeIssuer struct {
 	*httptest.Server
 	t   *testing.T
 	key *ecdsa.PrivateKey
+	mux *http.ServeMux
 
 	mu      sync.Mutex
 	clients map[string][]string // client id -> redirect URIs
@@ -62,6 +63,8 @@ type fakeIssuer struct {
 	redirectAll bool
 	// proxy answers the AI proxy's chat completions.
 	proxy func(w http.ResponseWriter, auth string)
+	// override, when set, answers every request.
+	override http.HandlerFunc
 
 	tokenRequests, revokes, elsewhere atomic.Int32
 }
@@ -79,20 +82,31 @@ func newFakeIssuer(t *testing.T) *fakeIssuer {
 	}
 	f := &fakeIssuer{t: t, key: key, clients: map[string][]string{}, codes: map[string]fakeCode{}}
 	mux := http.NewServeMux()
+	f.mux = mux
 	mux.HandleFunc("GET /.well-known/jwks.json", f.jwks)
 	mux.HandleFunc("POST /oauth/register", f.register)
 	mux.HandleFunc("POST /oauth/token", f.token)
 	mux.HandleFunc("POST /oauth/revoke", f.revoke)
 	mux.HandleFunc("POST /ai/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
-		if f.proxy != nil {
-			f.proxy(w, r.Header.Get("Authorization"))
+		f.mu.Lock()
+		proxy := f.proxy
+		f.mu.Unlock()
+		if proxy != nil {
+			proxy(w, r.Header.Get("Authorization"))
 			return
 		}
 		w.Write([]byte(`{"model":"m","choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
 	})
 	mux.HandleFunc("/elsewhere", func(w http.ResponseWriter, r *http.Request) { f.elsewhere.Add(1) })
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if f.redirectAll && r.URL.Path != "/.well-known/jwks.json" && r.URL.Path != "/elsewhere" {
+		f.mu.Lock()
+		redirectAll, override := f.redirectAll, f.override
+		f.mu.Unlock()
+		if override != nil {
+			override(w, r)
+			return
+		}
+		if redirectAll && r.URL.Path != "/.well-known/jwks.json" && r.URL.Path != "/elsewhere" {
 			http.Redirect(w, r, "/elsewhere", http.StatusFound)
 			return
 		}
@@ -194,10 +208,15 @@ func (f *fakeIssuer) token(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if f.tokenHook != nil {
-		f.tokenHook(v.Get("grant_type"))
+	f.mu.Lock()
+	hook := f.tokenHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook(v.Get("grant_type"))
 	}
-	if res := v.Get("resource"); res != "" && res != testOrigin {
+	// The instance sends its origin as the resource on every exchange and
+	// refresh; the cloud would read a missing one as no instance at all.
+	if v.Get("resource") != testOrigin {
 		oauthErr(w, "invalid_target")
 		return
 	}
@@ -254,14 +273,13 @@ func (f *fakeIssuer) sign(sub, grant string) string {
 	claims := jwt.MapClaims{"iss": f.URL, "sub": sub, "aud": []string{f.URL + "/ai"}, "instance": testInstance,
 		"scope": "ai", "grant": grant, "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(), "jti": grant + "-" + sub}
 	f.mu.Lock()
-	edit := f.claims
+	edit, key, hmac := f.claims, f.key, f.hmac
+	if f.signKey != nil {
+		key = f.signKey
+	}
 	f.mu.Unlock()
 	if edit != nil {
 		edit(claims)
-	}
-	key, hmac := f.key, f.hmac
-	if f.signKey != nil {
-		key = f.signKey
 	}
 	if hmac {
 		tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -317,7 +335,22 @@ func (f *fakeIssuer) live() []bool {
 	return out
 }
 
-func (f *fakeIssuer) setTokenErr(e string) { f.mu.Lock(); f.tokenErr = e; f.mu.Unlock() }
+// The knobs are set under mu: the server's goroutines read them.
+func (f *fakeIssuer) setTokenErr(e string)             { f.mu.Lock(); f.tokenErr = e; f.mu.Unlock() }
+func (f *fakeIssuer) setHook(fn func(string))          { f.mu.Lock(); f.tokenHook = fn; f.mu.Unlock() }
+func (f *fakeIssuer) setClaims(fn func(jwt.MapClaims)) { f.mu.Lock(); f.claims = fn; f.mu.Unlock() }
+func (f *fakeIssuer) setRedirectAll(b bool)            { f.mu.Lock(); f.redirectAll = b; f.mu.Unlock() }
+func (f *fakeIssuer) setOverride(h http.HandlerFunc)   { f.mu.Lock(); f.override = h; f.mu.Unlock() }
+func (f *fakeIssuer) setProxy(fn func(http.ResponseWriter, string)) {
+	f.mu.Lock()
+	f.proxy = fn
+	f.mu.Unlock()
+}
+func (f *fakeIssuer) setSign(key *ecdsa.PrivateKey, hmac bool) {
+	f.mu.Lock()
+	f.signKey, f.hmac = key, hmac
+	f.mu.Unlock()
+}
 
 // ---- an in-memory ConnStore with the sqlite store's semantics ----
 
@@ -405,13 +438,13 @@ func (m *memStore) BreakAIConnection(_ context.Context, gen int64, reason string
 func (m *memStore) SetAIError(_ context.Context, gen int64, msg string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.conn.Generation == gen {
+	if m.conn.Generation == gen && m.conn.BrokenAt == nil {
 		m.conn.LastError = msg
 	}
 	return nil
 }
 
-func (m *memStore) DisconnectAI(context.Context, time.Time) (Connection, error) {
+func (m *memStore) DisconnectAI(context.Context) (Connection, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	prev := m.conn
@@ -431,6 +464,28 @@ func (m *memStore) DeleteExpiredAIAttempts(_ context.Context, now time.Time) (in
 		}
 	}
 	return n, nil
+}
+
+func (m *memStore) notifications() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.notified
+}
+
+func (m *memStore) attempt(state string) Attempt {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.attempts[state]
+}
+
+func (m *memStore) allAttempts() []Attempt {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Attempt
+	for _, a := range m.attempts {
+		out = append(out, a)
+	}
+	return out
 }
 
 func (m *memStore) get() Connection {
@@ -488,10 +543,11 @@ func TestStartBuildsTheAuthorizeURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.approve(u, "alice") // checks every parameter
-	if len(st.attempts) != 1 {
-		t.Fatalf("attempts: %d", len(st.attempts))
+	attempts := st.allAttempts()
+	if len(attempts) != 1 {
+		t.Fatalf("attempts: %d", len(attempts))
 	}
-	for _, a := range st.attempts {
+	for _, a := range attempts {
 		if a.Sub != "alice" || a.Issuer != f.URL || a.ClientID == "" || a.ReturnTo != "/projects/1/settings?x=1" || len(a.Verifier) < 43 {
 			t.Errorf("attempt: %+v", a)
 		}
@@ -522,7 +578,7 @@ func TestFinishRejectsOtherCallerSub(t *testing.T) {
 		t.Fatalf("connection: %+v", c)
 	}
 	// A token whose sub is not the caller's is refused too.
-	f.claims = func(c jwt.MapClaims) { c["sub"] = "mallory" }
+	f.setClaims(func(c jwt.MapClaims) { c["sub"] = "mallory" })
 	if err := connect(t, cs, f, "alice"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("token for another account: err = %v, want ErrInvalid", err)
 	}
@@ -534,7 +590,7 @@ func TestFinishRejectsExpiredOrUsedAttempt(t *testing.T) {
 	cs, clk := newCloud(t, f, st)
 	u, _ := cs.Start(context.Background(), "alice", "/")
 	code, state := f.approve(u, "alice")
-	clk.add(10*time.Minute + time.Second)
+	clk.add(AttemptTTL + time.Second)
 	if _, err := cs.Finish(context.Background(), "alice", code, state, ""); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("expired: err = %v, want ErrInvalid", err)
 	}
@@ -562,13 +618,13 @@ func TestFinishAfterDisconnectIsConflictAndRevokes(t *testing.T) {
 	st := newMemStore()
 	cs, _ := newCloud(t, f, st)
 	// Disconnect while the code is being exchanged: the generation moved.
-	f.tokenHook = func(gt string) {
+	f.setHook(func(gt string) {
 		if gt == "authorization_code" {
 			if err := cs.Disconnect(context.Background()); err != nil {
 				t.Error(err)
 			}
 		}
-	}
+	})
 	if err := connect(t, cs, f, "alice"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("finish after disconnect: err = %v, want ErrConflict", err)
 	}
@@ -579,7 +635,7 @@ func TestFinishAfterDisconnectIsConflictAndRevokes(t *testing.T) {
 		t.Fatalf("a connection was installed: %+v", c)
 	}
 	// A disconnect before the callback deletes the attempt.
-	f.tokenHook = nil
+	f.setHook(nil)
 	u, _ := cs.Start(context.Background(), "alice", "/")
 	code, state := f.approve(u, "alice")
 	cs.Disconnect(context.Background())
@@ -598,14 +654,14 @@ func TestFinishChecksAudScopeInstanceSub(t *testing.T) {
 		"iss":      func(c jwt.MapClaims) { c["iss"] = "https://evil.example" },
 		"grant":    func(c jwt.MapClaims) { delete(c, "grant") },
 		"exp":      func(c jwt.MapClaims) { delete(c, "exp") },
-		"expired":  func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Minute).Unix() },
+		"expired":  func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-10 * time.Minute).Unix() },
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeIssuer(t)
 			st := newMemStore()
 			cs, _ := newCloud(t, f, st)
-			f.claims = edit
+			f.setClaims(edit)
 			if err := connect(t, cs, f, "alice"); !errors.Is(err, ErrInvalid) {
 				t.Fatalf("err = %v, want ErrInvalid", err)
 			}
@@ -621,7 +677,8 @@ func TestFinishChecksAudScopeInstanceSub(t *testing.T) {
 		f := newFakeIssuer(t)
 		st := newMemStore()
 		cs, _ := newCloud(t, f, st)
-		f.signKey, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader) // a key the JWKS does not hold
+		other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		f.setSign(other, false) // a key the JWKS does not hold
 		if err := connect(t, cs, f, "alice"); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("err = %v, want ErrInvalid", err)
 		}
@@ -632,7 +689,7 @@ func TestFinishChecksAudScopeInstanceSub(t *testing.T) {
 	t.Run("hs256", func(t *testing.T) {
 		f := newFakeIssuer(t)
 		cs, _ := newCloud(t, f, newMemStore())
-		f.hmac = true
+		f.setSign(nil, true)
 		if err := connect(t, cs, f, "alice"); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("err = %v, want ErrInvalid", err)
 		}
@@ -675,8 +732,8 @@ func TestRefreshRotationPersistsBeforeUse(t *testing.T) {
 		t.Fatalf("token with an unstored rotation: %q, %v", tok, err)
 	}
 	st.rotateErr = nil
-	if c := st.get(); c.RefreshToken != first || c.BrokenAt == nil || st.notified != 1 {
-		t.Fatalf("after an unstored rotation: %+v (notified %d)", c, st.notified)
+	if c := st.get(); c.RefreshToken != first || c.BrokenAt == nil || st.notifications() != 1 {
+		t.Fatalf("after an unstored rotation: %+v (notified %d)", c, st.notifications())
 	}
 	if live := f.live(); live[0] {
 		t.Fatal("the grant whose rotation was lost is still live")
@@ -717,16 +774,16 @@ func TestStaleRefreshCannotOverwriteNewGeneration(t *testing.T) {
 	// While the refresh is at the cloud, the console installs a new
 	// connection (its revoke of alice's grant not yet arrived).
 	console, _ := newCloud(t, f, st)
-	f.tokenHook = func(gt string) {
+	f.setHook(func(gt string) {
 		if gt == "refresh_token" {
-			f.tokenHook = nil
+			f.setHook(nil)
 			u, _ := console.Start(context.Background(), "bob", "/")
 			code, state := f.approve(u, "bob")
 			// Exchange and install as Finish does, without the predecessor's
 			// revoke, then let the refresh go on.
 			tr, err := console.tokenRequest(context.Background(), url.Values{"grant_type": {"authorization_code"}, "code": {code},
-				"redirect_uri": {console.redirectURI()}, "client_id": {st.attempts[state].ClientID},
-				"code_verifier": {st.attempts[state].Verifier}})
+				"redirect_uri": {console.redirectURI()}, "client_id": {st.attempt(state).ClientID},
+				"code_verifier": {st.attempt(state).Verifier}, "resource": {testOrigin}})
 			if err != nil {
 				t.Error(err)
 				return
@@ -737,7 +794,7 @@ func TestStaleRefreshCannotOverwriteNewGeneration(t *testing.T) {
 				t.Error("install lost")
 			}
 		}
-	}
+	})
 	if tok, err := cs.Token(context.Background()); err == nil || tok != "" {
 		t.Fatalf("stale refresh handed out %q, %v", tok, err)
 	}
@@ -755,21 +812,21 @@ func TestStaleRefreshCannotOverwriteNewGeneration(t *testing.T) {
 	}
 
 	// A stale invalid_grant cannot break the newer connection either.
-	f.tokenHook = func(gt string) {
+	f.setHook(func(gt string) {
 		if gt == "refresh_token" {
-			f.tokenHook = nil
+			f.setHook(nil)
 			if err := connect(t, console, f, "carol"); err != nil {
 				t.Error(err)
 			}
 			f.setTokenErr("invalid_grant")
 		}
-	}
+	})
 	cs.drop()
 	if _, err := cs.Token(context.Background()); err == nil {
 		t.Fatal("refresh refused by the cloud succeeded")
 	}
-	if c := st.get(); c.BrokenAt != nil || c.Account != "carol" || st.notified != 0 {
-		t.Fatalf("a stale refusal broke the new connection: %+v (notified %d)", c, st.notified)
+	if c := st.get(); c.BrokenAt != nil || c.Account != "carol" || st.notifications() != 0 {
+		t.Fatalf("a stale refusal broke the new connection: %+v (notified %d)", c, st.notifications())
 	}
 }
 
@@ -795,8 +852,8 @@ func TestInvalidGrantBreaksOnceAndNotifiesOnce(t *testing.T) {
 	if f.tokenRequests.Load() != n {
 		t.Error("a broken connection kept asking the cloud")
 	}
-	if st.notified != 1 {
-		t.Errorf("notified %d times, want 1", st.notified)
+	if st.notifications() != 1 {
+		t.Errorf("notified %d times, want 1", st.notifications())
 	}
 	c := st.get()
 	if c.BrokenAt == nil || c.LastError == "" || strings.Contains(c.LastError, c.RefreshToken) {
@@ -829,10 +886,10 @@ func TestProxy503DoesNotBreak(t *testing.T) {
 		status int
 		typ    string
 	}{{503, "instance_unavailable"}, {503, ""}, {502, ""}, {500, "server_error"}, {401, "unauthorized"}} {
-		f.proxy = func(w http.ResponseWriter, _ string) {
+		f.setProxy(func(w http.ResponseWriter, _ string) {
 			w.WriteHeader(body.status)
 			fmt.Fprintf(w, `{"error":{"message":"x","type":%q}}`, body.typ)
-		}
+		})
 		if _, err := cl.Complete(context.Background(), ChatRequest{User: "hi"}); err == nil {
 			t.Fatalf("%d: no error", body.status)
 		}
@@ -845,14 +902,14 @@ func TestProxy503DoesNotBreak(t *testing.T) {
 	}
 
 	// 401 invalid_token for the current token breaks it, once.
-	f.proxy = func(w http.ResponseWriter, _ string) {
+	f.setProxy(func(w http.ResponseWriter, _ string) {
 		w.WriteHeader(401)
 		fmt.Fprint(w, `{"error":{"message":"x","type":"invalid_token"}}`)
-	}
+	})
 	if _, err := cl.Complete(context.Background(), ChatRequest{User: "hi"}); !IsUnauthorized(err) {
 		t.Fatalf("err = %v, want a 401", err)
 	}
-	if c := st.get(); c.BrokenAt == nil || st.notified != 1 {
+	if c := st.get(); c.BrokenAt == nil || st.notifications() != 1 {
 		t.Fatalf("401 invalid_token did not break: %+v", c)
 	}
 }
@@ -876,13 +933,13 @@ func TestProxy401ForAnOldTokenDoesNotBreakANewConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs.rejected(old, &HTTPError{Status: 401, Type: "invalid_token"})
-	if c := st.get(); c.BrokenAt != nil || st.notified != 0 {
+	if c := st.get(); c.BrokenAt != nil || st.notifications() != 0 {
 		t.Fatalf("a 401 for the old token broke the new connection: %+v", c)
 	}
 }
 
 func TestTemporarilyUnavailableDoesNotBreak(t *testing.T) {
-	for _, why := range []string{"temporarily_unavailable", "invalid_client", "invalid_target", "server"} {
+	for _, why := range []string{"temporarily_unavailable", "slow_down", "server"} {
 		t.Run(why, func(t *testing.T) {
 			f := newFakeIssuer(t)
 			st := newMemStore()
@@ -891,7 +948,7 @@ func TestTemporarilyUnavailableDoesNotBreak(t *testing.T) {
 				t.Fatal(err)
 			}
 			if why == "server" {
-				f.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(502) })
+				f.setOverride(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(502) }))
 			} else {
 				f.setTokenErr(why)
 			}
@@ -901,8 +958,8 @@ func TestTemporarilyUnavailableDoesNotBreak(t *testing.T) {
 				t.Fatalf("err = %v, want a 503 the checker pauses on", err)
 			}
 			c := st.get()
-			if c.BrokenAt != nil || st.notified != 0 || c.LastError == "" {
-				t.Fatalf("connection: %+v (notified %d)", c, st.notified)
+			if c.BrokenAt != nil || st.notifications() != 0 || c.LastError == "" {
+				t.Fatalf("connection: %+v (notified %d)", c, st.notifications())
 			}
 			if !cs.Available() {
 				t.Fatal("not available")
@@ -923,6 +980,31 @@ func TestTemporarilyUnavailableDoesNotBreak(t *testing.T) {
 			}
 			if c := st.get(); c.LastError != "" {
 				t.Errorf("last error kept after a refresh: %q", c.LastError)
+			}
+		})
+	}
+}
+
+// The token endpoint's refusals that never heal (the grant, the client or
+// the instance gone) break the connection, with one notification.
+func TestRefreshRefusalsBreak(t *testing.T) {
+	for _, code := range []string{"invalid_grant", "invalid_client", "invalid_target"} {
+		t.Run(code, func(t *testing.T) {
+			f := newFakeIssuer(t)
+			st := newMemStore()
+			cs, _ := newCloud(t, f, st)
+			if err := connect(t, cs, f, "alice"); err != nil {
+				t.Fatal(err)
+			}
+			f.setTokenErr(code)
+			for range 2 {
+				if _, err := cs.Token(context.Background()); !errors.Is(err, ErrNotConnected) {
+					t.Fatalf("err = %v, want ErrNotConnected", err)
+				}
+			}
+			c := st.get()
+			if c.BrokenAt == nil || !strings.Contains(c.LastError, code) || st.notifications() != 1 {
+				t.Fatalf("connection: %+v (notified %d)", c, st.notifications())
 			}
 		})
 	}
@@ -958,7 +1040,7 @@ func TestSuccessfulInstallRevokesPredecessor(t *testing.T) {
 	if err := connect(t, cs, f, "bob"); err != nil {
 		t.Fatal(err)
 	}
-	f.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) })
+	f.setOverride(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }))
 	if err := cs.Disconnect(context.Background()); err != nil {
 		t.Fatalf("disconnect with a failing revoke: %v", err)
 	}
@@ -1033,7 +1115,7 @@ func TestNoRedirectsFollowed(t *testing.T) {
 	if err := connect(t, cs, f, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	f.redirectAll = true
+	f.setRedirectAll(true)
 	cs.drop()
 	if _, err := cs.Token(context.Background()); err == nil {
 		t.Fatal("a redirected refresh succeeded")
@@ -1104,16 +1186,20 @@ func TestFinishWhenTheCloudIsDown(t *testing.T) {
 	f.setTokenErr("")
 	u, _ = cs.Start(context.Background(), "alice", "/")
 	code, state = f.approve(u, "alice")
-	f.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.setOverride(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/.well-known/jwks.json" {
 			w.WriteHeader(500)
 			return
 		}
-		f.token(w, r)
-	})
-	if _, err := cs.Finish(context.Background(), "alice", code, state, ""); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("unreadable JWKS: err = %v, want ErrInvalid", err)
+		f.mux.ServeHTTP(w, r)
+	}))
+	if _, err := cs.Finish(context.Background(), "alice", code, state, ""); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("unreadable JWKS: err = %v, want ErrUnavailable", err)
 	}
+	if live := f.live(); len(live) != 1 || live[0] {
+		t.Fatalf("grants live: %v, want the unchecked one revoked", live)
+	}
+	f.setOverride(nil)
 	if (&oauthError{Status: 400, Code: "invalid_grant"}).Error() != "HTTP 400 (invalid_grant)" {
 		t.Error("oauthError text")
 	}
@@ -1140,5 +1226,52 @@ func TestCloudKeysSkipWhatTheyCannotUse(t *testing.T) {
 	k = &cloudKeys{url: "x", get: func(context.Context, string) (int, []byte, error) { return 0, nil, errors.New("down") }}
 	if _, err := k.key(context.Background(), "k"); err == nil {
 		t.Error("an unreachable JWKS gave a key")
+	}
+}
+
+// The cached token's life is the answer's expires_in on this clock, not
+// its exp claim: a cloud clock ahead of ours must not keep it past its end.
+func TestAccessTokenLifeComesFromExpiresIn(t *testing.T) {
+	f := newFakeIssuer(t)
+	st := newMemStore()
+	cs, clk := newCloud(t, f, st)
+	if err := connect(t, cs, f, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	f.setClaims(func(c jwt.MapClaims) { c["exp"] = time.Now().Add(5 * time.Hour).Unix() })
+	tok, err := cs.Token(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.add(57 * time.Minute)
+	if again, _ := cs.Token(context.Background()); again != tok {
+		t.Fatal("a token with 3 minutes left was not reused")
+	}
+	n := f.tokenRequests.Load()
+	clk.add(2 * time.Minute)
+	if _, err := cs.Token(context.Background()); err != nil || f.tokenRequests.Load() != n+1 {
+		t.Fatalf("a token with a minute left by expires_in was not refreshed: %v", err)
+	}
+}
+
+// A daily refresh that fails for now keeps the access token the checks use.
+func TestFailedDailyRefreshKeepsTheCachedToken(t *testing.T) {
+	f := newFakeIssuer(t)
+	st := newMemStore()
+	cs, _ := newCloud(t, f, st)
+	if err := connect(t, cs, f, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := cs.Token(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.setTokenErr("temporarily_unavailable")
+	cs.RefreshDaily(context.Background())
+	if c := st.get(); c.LastError == "" || c.BrokenAt != nil {
+		t.Fatalf("connection: %+v", c)
+	}
+	if again, err := cs.Token(context.Background()); err != nil || again != tok {
+		t.Fatalf("after a failed daily refresh: %q, %v; want the cached token", again, err)
 	}
 }

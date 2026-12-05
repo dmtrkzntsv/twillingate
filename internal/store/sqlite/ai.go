@@ -29,7 +29,7 @@ const (
 		WHERE id=1 AND generation=? AND refresh_token IS NOT NULL AND broken_at IS NULL`
 	aiBreakSQL = `UPDATE ai_connection SET broken_at=?, last_error=?
 		WHERE id=1 AND generation=? AND refresh_token IS NOT NULL AND broken_at IS NULL`
-	aiSetErrorSQL   = `UPDATE ai_connection SET last_error=? WHERE id=1 AND generation=?`
+	aiSetErrorSQL   = `UPDATE ai_connection SET last_error=? WHERE id=1 AND generation=? AND broken_at IS NULL`
 	aiDisconnectSQL = `INSERT INTO ai_connection (id, generation) VALUES (1, 1)
 		ON CONFLICT(id) DO UPDATE SET generation=generation+1, account='', refresh_token=NULL,
 		connected_at=NULL, refreshed_at=NULL, broken_at=NULL, last_error=''`
@@ -175,7 +175,8 @@ func (d *DB) BreakAIConnection(ctx context.Context, gen int64, reason string, no
 	return broke && err == nil, err
 }
 
-// SetAIError records msg as the last error while the connection is at gen.
+// SetAIError records msg as the last error while the connection is at gen
+// and not broken (a broken one keeps the reason it broke).
 func (d *DB) SetAIError(ctx context.Context, gen int64, msg string) error {
 	_, err := d.db.ExecContext(ctx, aiSetErrorSQL, msg, gen)
 	return err
@@ -183,7 +184,7 @@ func (d *DB) SetAIError(ctx context.Context, gen int64, msg string) error {
 
 // DisconnectAI clears the credential, bumps the generation (making the row
 // when there is none) and deletes every attempt; it returns what it cleared.
-func (d *DB) DisconnectAI(ctx context.Context, _ time.Time) (store.AIConnection, error) {
+func (d *DB) DisconnectAI(ctx context.Context) (store.AIConnection, error) {
 	var prev store.AIConnection
 	err := d.tx(ctx, func(tx *sql.Tx) error {
 		var err error

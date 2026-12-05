@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -15,6 +16,10 @@ import (
 
 // keysRefetch is how often an unknown key id may refetch the JWKS.
 const keysRefetch = time.Minute
+
+// errKeysUnavailable: the JWKS could not be fetched or read, so a token
+// could not be checked at all (not a token that failed its checks).
+var errKeysUnavailable = errors.New("the cloud's signing keys could not be read")
 
 // cloudKeys caches the cloud issuer's P-256 signing keys from its pinned
 // JWKS URL (never discovered from metadata), refetching for a key id it
@@ -38,7 +43,7 @@ func (k *cloudKeys) key(ctx context.Context, kid string) (any, error) {
 		return nil, fmt.Errorf("unknown key id")
 	}
 	if err := k.fetch(ctx); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errKeysUnavailable, err)
 	}
 	if key, ok := k.keys[kid]; ok {
 		return key, nil

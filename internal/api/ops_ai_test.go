@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dmtrkzntsv/twillingate/internal/ai"
 	"github.com/dmtrkzntsv/twillingate/internal/config"
+	"github.com/modelcontextprotocol/go-sdk/auth"
 )
 
 // The instance's AI state from AI_DSN: off, OpenRouter with its own key
@@ -123,23 +125,36 @@ func postAI(t *testing.T, h http.Handler, path, body string) (int, string) {
 	return rec.Code, rec.Body.String()
 }
 
+// cloudConsole is the REST routes behind a bearer that names the cloud
+// account sub, as an oauth:// console's JWT does.
+func cloudConsole(t *testing.T, fc AIConnector, sub string) http.Handler {
+	t.Helper()
+	h := newBareHost(t)
+	h.aiConnect = fc
+	r := newTestRegistrar(t, h)
+	verify := func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
+		return &auth.TokenInfo{UserID: sub, Expiration: time.Now().Add(time.Hour)}, nil
+	}
+	return auth.RequireBearerToken(verify, nil)(r.rest)
+}
+
 // The connect routes hand the caller's sub to the connection and answer
 // its refusals 400, 409 and 504.
 func TestAIConnectRoutes(t *testing.T) {
 	fc := &fakeConnector{}
-	h := newHandlerFixture(t, nil, WithAIConnect(fc))
+	h := cloudConsole(t, fc, "acct-1")
 	code, body := postAI(t, h, "/api/ai/connect", `{"return_to":"/projects/1/settings"}`)
 	if code != 200 || !jsonEqual(t, body, `{"authorize_url":"https://cloud.example/oauth/authorize?state=s"}`) {
 		t.Fatalf("connect = %d %s", code, body)
 	}
-	if fc.sub != "mcp" || fc.returnTo != "/projects/1/settings" {
+	if fc.sub != "acct-1" || fc.returnTo != "/projects/1/settings" {
 		t.Errorf("start got sub %q return_to %q", fc.sub, fc.returnTo)
 	}
 	code, body = postAI(t, h, "/api/ai/connect/finish", `{"code":"c1","state":"s1","iss":"https://cloud.example"}`)
 	if code != 200 || !jsonEqual(t, body, `{"return_to":"/projects/1/settings"}`) {
 		t.Fatalf("finish = %d %s", code, body)
 	}
-	if fc.code != "c1" || fc.state != "s1" || fc.iss != "https://cloud.example" || fc.sub != "mcp" {
+	if fc.code != "c1" || fc.state != "s1" || fc.iss != "https://cloud.example" || fc.sub != "acct-1" {
 		t.Errorf("finish got %+v", fc)
 	}
 	if code, body := postAI(t, h, "/api/ai/disconnect", `{}`); code != 200 || fc.disconnected != 1 {
@@ -158,6 +173,28 @@ func TestAIConnectRoutes(t *testing.T) {
 	}
 }
 
+// A static or API token names no person: it cannot connect (or finish),
+// though it can disconnect.
+func TestAIConnectRefusesAStaticToken(t *testing.T) {
+	fc := &fakeConnector{}
+	h := newHandlerFixture(t, nil, WithAIConnect(fc))
+	for path, req := range map[string]string{
+		"/api/ai/connect":        `{"return_to":"/"}`,
+		"/api/ai/connect/finish": `{"code":"c","state":"s"}`,
+	} {
+		code, body := postAI(t, h, path, req)
+		if code != 400 || !strings.Contains(body, "static or API token") {
+			t.Errorf("%s = %d %s, want 400 naming the token", path, code, body)
+		}
+	}
+	if fc.sub != "" || fc.code != "" {
+		t.Errorf("the connection was called: %+v", fc)
+	}
+	if code, body := postAI(t, h, "/api/ai/disconnect", `{}`); code != 200 {
+		t.Errorf("disconnect = %d %s", code, body)
+	}
+}
+
 // Without a cloud connection (AI off, or openrouter://) the routes refuse.
 func TestAIConnectRoutesRefuseWithoutTheCloud(t *testing.T) {
 	h := newHandlerFixture(t, nil)
@@ -172,7 +209,7 @@ func TestAIConnectRoutesRefuseWithoutTheCloud(t *testing.T) {
 // its own is an internal one; a context with no signed-in caller has no sub.
 func TestAIConnectRefusals(t *testing.T) {
 	fc := &fakeConnector{err: fmt.Errorf("wrapped: %w", ai.ErrUnavailable)}
-	h := newHandlerFixture(t, nil, WithAIConnect(fc))
+	h := cloudConsole(t, fc, "acct-1")
 	if code, body := postAI(t, h, "/api/ai/connect", `{"return_to":"/"}`); code != 504 {
 		t.Errorf("connect = %d %s, want 504", code, body)
 	}
@@ -186,5 +223,9 @@ func TestAIConnectRefusals(t *testing.T) {
 	}
 	if got := caller(context.Background()); got != "" {
 		t.Errorf("caller with no token = %q", got)
+	}
+	// A bearer with no sub cannot connect either.
+	if code, body := postAI(t, cloudConsole(t, fc, ""), "/api/ai/connect", `{"return_to":"/"}`); code != 400 {
+		t.Errorf("no sub: connect = %d %s, want 400", code, body)
 	}
 }

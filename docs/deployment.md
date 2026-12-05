@@ -195,12 +195,13 @@ checked until someone connects it from the console: a project's Settings →
 Overview, Spam filter, **Connect**. The connection is for the whole
 instance, every project on it.
 
-1. Connect registers the instance once per connect as a public OAuth client
-   at the cloud (`POST <issuer>/oauth/register`, client name "Twillingate
+1. Connect registers a public OAuth client at the cloud for each connect
+   made while not connected (a live connection keeps its client) (`POST <issuer>/oauth/register`, client name "Twillingate
    AI", its one redirect `<CONSOLE_URL>/app/ai/callback`) and sends the
    browser to the cloud's `/oauth/authorize` with `scope=ai`, the console's
    origin as `resource` and a PKCE challenge. The attempt is for the user who
-   clicked, single use, for 10 minutes.
+   clicked, single use, for 10 minutes. Only a person signed in to the
+   console through the cloud can connect: a static or API token cannot.
 2. The cloud signs the user in, checks they are a member of the instance,
    and asks them to approve AI use billed to their account.
 3. Back at `/app/ai/callback`, the console finishes it: the instance
@@ -214,8 +215,8 @@ grant can also be revoked from the cloud's Connected apps. The process that
 ingests refreshes the access token (an hour long) when it needs one and once
 a day in the daily pass, so a quiet instance stays inside the cloud's idle
 limit; the access token is only ever in that process's memory. A refusal for
-good (revoked, expired, replayed, or the user is no longer a member) marks the
-connection broken: AI stays off, one `ai_disconnected` notification is
+good (revoked, expired, replayed, the user no longer a member, or the client or
+instance gone at the cloud) marks the connection broken: AI stays off, one `ai_disconnected` notification is
 raised, and someone connects again. A cloud that cannot be reached, or an
 instance that is paused at the cloud, only pauses the checks until it is
 back; submissions held meanwhile are released as genuine at their 2 minutes.

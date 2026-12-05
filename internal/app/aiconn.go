@@ -47,8 +47,8 @@ func (a aiConnStore) SetAIError(ctx context.Context, gen int64, msg string) erro
 	return a.st.SetAIError(ctx, gen, msg)
 }
 
-func (a aiConnStore) DisconnectAI(ctx context.Context, now time.Time) (ai.Connection, error) {
-	prev, err := a.st.DisconnectAI(ctx, now)
+func (a aiConnStore) DisconnectAI(ctx context.Context) (ai.Connection, error) {
+	prev, err := a.st.DisconnectAI(ctx)
 	return toAIConn(prev), err
 }
 

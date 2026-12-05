@@ -541,12 +541,13 @@ type Store interface {
 	// and on the transition from not broken writes one ai_disconnected
 	// notification in the same transaction; true on that transition.
 	BreakAIConnection(ctx context.Context, gen int64, reason string, now time.Time) (bool, error)
-	// SetAIError records msg as the connection's last error, only at gen.
+	// SetAIError records msg as the connection's last error, only at gen
+	// and while not broken.
 	SetAIError(ctx context.Context, gen int64, msg string) error
 	// DisconnectAI bumps the generation, clears the credential and the
 	// account, deletes every attempt, and returns the connection it
 	// cleared.
-	DisconnectAI(ctx context.Context, now time.Time) (AIConnection, error)
+	DisconnectAI(ctx context.Context) (AIConnection, error)
 	// DeleteExpiredAIAttempts deletes the attempts expired at now.
 	DeleteExpiredAIAttempts(ctx context.Context, now time.Time) (int, error)
 	// AttributeSubmission stores ev's referrer and UTMs as p's attribution
