@@ -10,6 +10,7 @@ import {
   detectAuth,
   getAuthHeader,
   logout,
+  onAIHandoff,
   onUnauthorized,
   refreshAccess,
   reportUnauthorized,
@@ -526,6 +527,24 @@ describe('the AI handoff in the sign-in', () => {
     await _lastHandoffForTests()
     expect(handoffCalls()).toHaveLength(1)
     expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain('hc-1')
+  })
+
+  it('says so once the instance installed the grant (200), so the AI status is read again', async () => {
+    const heard = vi.fn()
+    const stop = onAIHandoff(heard)
+    try {
+      await signIn({ ai_handoff: 'hc-7' }, () => vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 204 })))
+      await _lastHandoffForTests()
+      expect(heard).not.toHaveBeenCalled()
+      await signIn({ ai_handoff: 'hc-8' }, () => vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ connected: true, account: 'a' })))
+      await _lastHandoffForTests()
+      expect(heard).toHaveBeenCalledTimes(1)
+    } finally {
+      stop()
+    }
+    await signIn({ ai_handoff: 'hc-9' }, () => vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ connected: true, account: 'a' })))
+    await _lastHandoffForTests()
+    expect(heard).toHaveBeenCalledTimes(1)
   })
 
   it('sends an empty live_grant when the response names none', async () => {

@@ -66,10 +66,11 @@ describe('SpamFilterCard', () => {
   })
 
   it.each([
-    ['SPAM_FILTER off', { ...openrouter, spam_filter: false }],
-    ['AI not configured', off],
-  ] as [string, AIStatus][])('disables the switch when the spam filter is off on the instance: %s', (_, status) => {
-    renderCard({ status })
+    ['SPAM_FILTER off', { ...openrouter, spam_filter: false }, true],
+    ['AI not configured', off, true],
+    ['SPAM_FILTER off and the project off', { ...openrouter, spam_filter: false }, false],
+  ] as [string, AIStatus, boolean][])('disables the switch when the spam filter is off on the instance: %s', (_, status, projectOn) => {
+    renderCard({ status, project: { ...project, spam_filter: projectOn } })
     const sw = screen.getByRole('switch', { name: 'Spam filter' })
     expect(sw).toHaveAccessibleDescription('The spam filter is off on this instance.')
     expect(sw).toBeDisabled()

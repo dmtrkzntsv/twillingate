@@ -32,9 +32,9 @@ const broken = (s: AIStatus) => s.mode === 'cloud' && !s.connected && s.account 
 
 /** Whether checks run on this project now, in one line; undefined while the AI state is unknown. */
 function effectiveState(on: boolean, status?: AIStatus): string | undefined {
+  if (status && off(status)) return 'The spam filter is off on this instance.'
   if (!on) return "This project's submissions are not checked."
   if (!status) return undefined
-  if (off(status)) return 'The spam filter is off on this instance.'
   if (broken(status)) return 'Spam checks are paused until the instance owner signs in to the console again.'
   if (!status.connected) return 'Spam checks start once the instance owner signs in to the console.'
   if (status.paused) return 'Spam checks are paused while twillingate cloud is unreachable. New submissions go straight to the inbox.'

@@ -182,7 +182,6 @@ function App() {
           <Route path="/gallery" element={<Navigate to="/gallery/components" replace />} />
           <Route path="/gallery/*" element={<Navigate to="/gallery/components" replace />} />
           <Route path="/callback" element={<Callback />} />
-          {/* Back from twillingate cloud after Connect (AI for the spam filter). */}
           <Route path="/login" element={<Login />} />
           <Route path="*" element={<NoSuchPage />} />
         </Routes>

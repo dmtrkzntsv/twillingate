@@ -350,6 +350,15 @@ let handoffRetryDelays = [1000, 3000, 9000]
 
 let lastHandoff: Promise<void> | null = null
 
+/** Dispatched on window when the instance installed the grant a sign-in handed over. */
+const AI_HANDOFF_EVENT = 'twillingate:ai-handoff'
+
+/** Calls fn each time a sign-in's AI grant was installed (the AI status changed); returns its removal. */
+export function onAIHandoff(fn: () => void): () => void {
+  window.addEventListener(AI_HANDOFF_EVENT, fn)
+  return () => window.removeEventListener(AI_HANDOFF_EVENT, fn)
+}
+
 /**
  * Hands the AI grant twillingate cloud offered in this sign-in over to the
  * instance (spec §6.1): posts the code and the live grant id with the
@@ -367,6 +376,7 @@ async function handOff(code: string, liveGrant: string, accessToken: string, epo
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
         body: JSON.stringify({ code, live_grant: liveGrant }),
       })
+      if (res.status === 200) window.dispatchEvent(new Event(AI_HANDOFF_EVENT))
       retry = res.status >= 500
     } catch {
       retry = true
@@ -517,4 +527,5 @@ export function _lastHandoffForTests(): Promise<void> | null {
 export function _setHandoffRetryDelaysForTests(ms: number[]): void {
   handoffRetryDelays = ms
 }
+
 

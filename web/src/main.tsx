@@ -3,7 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import './index.css'
 import App from './App.tsx'
+import { onAIHandoff } from './lib/auth.ts'
 import { adoptCredentials } from './lib/credentials.ts'
+import { aiStatusQuery } from './lib/queries.ts'
 import { shouldRetry } from './lib/retry.ts'
 import { followSystemTheme } from './lib/theme.ts'
 import { trackWindowFocus } from './lib/window-focus.ts'
@@ -20,6 +22,10 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+// The grant the owner's sign-in handed over is installed in the
+// background: read the AI status again once it is.
+onAIHandoff(() => void queryClient.invalidateQueries({ queryKey: aiStatusQuery.queryKey }))
 
 // Before the first render, so the app does not show its login to a tab
 // that another, logged-in tab is about to hand its credentials.
