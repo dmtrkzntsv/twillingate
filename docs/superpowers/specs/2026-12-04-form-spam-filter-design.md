@@ -497,7 +497,9 @@ needs a reconnect; documented.
 ### 7.1 Issuer: the AI grant
 
 - Authorize accepts `scope`, today ignored. The only scope is `ai`; any
-  other value is `invalid_scope`. `scope=ai` is accepted only from a client
+  other value is ignored as today (RFC 6749 §3.3), so existing MCP clients
+  that send scopes keep working. `ai` is not advertised in
+  `scopes_supported`. `scope=ai` is accepted only from a client
   whose sole registered redirect URI is exactly the resolved instance's
   `<origin>/app/ai/callback` (anything else: `invalid_scope`), so no
   third-party client can obtain a spending grant.
@@ -524,8 +526,10 @@ needs a reconnect; documented.
   again.
 - `POST /oauth/revoke` (RFC 7009, refresh tokens only, public client by
   `client_id`): revokes the grant, also when presented with the token
-  rotated away within the 60 s grace. Used by Disconnect; idempotent;
-  always 200.
+  rotated away earlier (a spent token of that grant). Used by Disconnect;
+  idempotent; 200 for every token or client outcome (400 for a malformed
+  request, 500 on a server error, both treated as best effort by the
+  instance). Exchange and refresh send `resource` = the instance origin.
 - Connected apps already lists grants; an `ai` grant shows as such and can
   be revoked there.
 
