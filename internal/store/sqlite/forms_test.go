@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -1825,8 +1827,9 @@ func notifyingDB(t *testing.T) *DB {
 	return db
 }
 
-// heldNotice is the submission's held_notice and spam_check.
-func heldNotice(t *testing.T, db *DB, id string) (int, string) {
+// heldNotice is the submission's held_notice and spam_check (Valid false
+// for NULL).
+func heldNotice(t *testing.T, db *DB, id string) (int, sql.NullString) {
 	t.Helper()
 	var bits int
 	var check sql.NullString
@@ -1834,8 +1837,14 @@ func heldNotice(t *testing.T, db *DB, id string) (int, string) {
 		Scan(&bits, &check); err != nil {
 		t.Fatal(err)
 	}
-	return bits, check.String
+	return bits, check
 }
+
+// The spam_check values heldNotice returns.
+var (
+	checkPending = sql.NullString{String: "pending", Valid: true}
+	checkDone    = sql.NullString{String: "done", Valid: true}
+)
 
 func draftAnnounced(t *testing.T, db *DB, form string) int {
 	t.Helper()
@@ -1851,8 +1860,8 @@ func TestHeldWriteNotifiesNothing(t *testing.T) {
 	if c := countRows(t, db, `SELECT COUNT(*) FROM notifications`); c != 0 {
 		t.Fatalf("%d notifications after a held write that created its draft, want 0", c)
 	}
-	if bits, check := heldNotice(t, db, "s1"); bits != 2 || check != "pending" {
-		t.Fatalf("held_notice, spam_check = %d, %q; want 2, pending", bits, check)
+	if bits, check := heldNotice(t, db, "s1"); bits != 2 || check != checkPending {
+		t.Fatalf("held_notice, spam_check = %d, %+v; want 2, pending", bits, check)
 	}
 	if a := draftAnnounced(t, db, "contact"); a != 0 {
 		t.Fatalf("draft_announced = %d, want 0", a)
@@ -1871,13 +1880,13 @@ func TestHeldWriteNotifiesNothing(t *testing.T) {
 	if c := countRows(t, db, `SELECT COUNT(*) FROM form_bursts`); c != 0 {
 		t.Fatalf("held write opened a burst window (%d rows)", c)
 	}
-	if bits, check := heldNotice(t, db, "s1"); bits != 1 || check != "pending" {
-		t.Fatalf("held_notice, spam_check = %d, %q; want 1, pending", bits, check)
+	if bits, check := heldNotice(t, db, "s1"); bits != 1 || check != checkPending {
+		t.Fatalf("held_notice, spam_check = %d, %+v; want 1, pending", bits, check)
 	}
 	// An unheld write is as before.
 	mustWrite(t, db, subAt("s2", formsNow))
-	if bits, check := heldNotice(t, db, "s2"); bits != 0 || check != "" {
-		t.Fatalf("unheld write: held_notice, spam_check = %d, %q; want 0, NULL", bits, check)
+	if bits, check := heldNotice(t, db, "s2"); bits != 0 || check.Valid {
+		t.Fatalf("unheld write: held_notice, spam_check = %d, %+v; want 0, NULL", bits, check)
 	}
 	if ns := notificationsOf(t, db, store.NotifyFormSubmission); len(ns) != 1 {
 		t.Fatalf("unheld write: %d submission notices, want 1", len(ns))
@@ -2017,8 +2026,8 @@ func TestArchiveDropsHeldNotice(t *testing.T) {
 	if _, err := db.SetSubmissionsArchived(ctx, 1, []string{"s1"}, true, spamAudit); err != nil {
 		t.Fatal(err)
 	}
-	if bits, check := heldNotice(t, db, "s1"); bits != 0 || check != "done" {
-		t.Fatalf("archived held row: held_notice, spam_check = %d, %q; want 0, done", bits, check)
+	if bits, check := heldNotice(t, db, "s1"); bits != 0 || check != checkDone {
+		t.Fatalf("archived held row: held_notice, spam_check = %d, %+v; want 0, done", bits, check)
 	}
 	if _, err := db.SetSubmissionsArchived(ctx, 1, []string{"s1"}, false, spamAudit); err != nil {
 		t.Fatal(err)
@@ -2037,5 +2046,40 @@ func TestArchiveDropsHeldNotice(t *testing.T) {
 	}
 	if ns := notificationsOf(t, db, store.NotifyFormDraftCreated); len(ns) != 1 {
 		t.Fatalf("restore: %d draft announcements, want 1", len(ns))
+	}
+}
+
+// The attribution queue's partial index carries the query's spam terms,
+// so spam rows holding their event for weeks are not walked every pass,
+// and the planner uses it for PendingSubmissions.
+func TestPendingSubmissionsUsesItsIndex(t *testing.T) {
+	db := newFormsDB(t)
+	var def string
+	if err := db.db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='index' AND name='submissions_pending'`).
+		Scan(&def); err != nil {
+		t.Fatal(err)
+	}
+	if want := `WHERE pending_event IS NOT NULL AND spam_at IS NULL AND spam_check IS NOT 'pending'`; !strings.Contains(def, want) {
+		t.Fatalf("submissions_pending = %s; want its WHERE to be %s", def, want)
+	}
+	rows, err := db.db.Query(`EXPLAIN QUERY PLAN `+pendingSubmissionsSQL, fmtTime(formsNow), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(plan, func(d string) bool { return strings.Contains(d, "USING INDEX submissions_pending") }) {
+		t.Fatalf("PendingSubmissions plan = %q, want it to use submissions_pending", plan)
 	}
 }

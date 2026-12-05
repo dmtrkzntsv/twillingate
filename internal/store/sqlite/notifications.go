@@ -315,7 +315,7 @@ func notifySubmission(ctx context.Context, tx *sql.Tx, projectID int64, form str
 // never tried and an hour old, so receipt time would lose them): the
 // submission notification through notifySubmission's burst folding when
 // held_notice has it and the form still notifies, and form_draft_created
-// when the form's draft was never announced. It clears held_notice, so a
+// when the form is an active draft never announced. It clears held_notice, so a
 // second release sends nothing. Ids that match nothing are skipped. The
 // caller releases only rows its transition took out of the spam view or
 // the pending check (Not spam, Restore, an AI "not spam", a give-up).
@@ -356,11 +356,13 @@ func (d *DB) releaseHeld(ctx context.Context, tx *sql.Tx, projectID int64, ids [
 }
 
 // announceDraft adds the form_draft_created notification, stamped at, for
-// a form whose draft was never announced and marks it announced, within
-// tx; an announced form changes nothing, so a draft is announced once.
+// a form still an active draft whose draft was never announced and marks
+// it announced, within tx; an announced form changes nothing, so a draft
+// is announced once. A form approved or archived meanwhile is not
+// announced: a person (or the expiry, silently) already dealt with it.
 func announceDraft(ctx context.Context, tx *sql.Tx, projectID int64, form string, at time.Time) error {
 	res, err := tx.ExecContext(ctx, `UPDATE forms SET draft_announced=1
-		WHERE project_id=? AND name=? AND draft_announced=0`, projectID, form)
+		WHERE project_id=? AND name=? AND draft_announced=0 AND status='draft' AND archived_at IS NULL`, projectID, form)
 	if err != nil {
 		return err
 	}

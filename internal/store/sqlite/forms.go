@@ -232,6 +232,14 @@ func (d *DB) WriteSubmission(ctx context.Context, n store.NewSubmission) (store.
 	return form, inserted, nil
 }
 
+// pendingSubmissionsSQL is PendingSubmissions' query: its spam terms
+// match the submissions_pending partial index's WHERE (migration 053), so
+// the index serves it and spam rows holding their event are not walked.
+const pendingSubmissionsSQL = `SELECT project_id, id, received_at, pending_event, pending_write, pending_connection
+	FROM submissions WHERE pending_event IS NOT NULL AND spam_at IS NULL AND spam_check IS NOT 'pending'
+	  AND received_at <= ?
+	ORDER BY received_at, project_id, id LIMIT ?`
+
 // PendingSubmissions lists up to limit submissions received at or before
 // `before` and not yet attributed, oldest first, leaving out the spam ones
 // and those whose spam check is pending: their events wait for a verdict
@@ -240,10 +248,7 @@ func (d *DB) WriteSubmission(ctx context.Context, n store.NewSubmission) (store.
 // toward limit, and the job clears it, so one bad row cannot hold the
 // queue.
 func (d *DB) PendingSubmissions(ctx context.Context, before time.Time, limit int) ([]store.PendingSubmission, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT project_id, id, received_at, pending_event, pending_write, pending_connection
-		FROM submissions WHERE pending_event IS NOT NULL AND received_at <= ?
-		  AND spam_at IS NULL AND spam_check IS NOT 'pending'
-		ORDER BY received_at, project_id, id LIMIT ?`, fmtTime(before), limit)
+	rows, err := d.db.QueryContext(ctx, pendingSubmissionsSQL, fmtTime(before), limit)
 	if err != nil {
 		return nil, err
 	}

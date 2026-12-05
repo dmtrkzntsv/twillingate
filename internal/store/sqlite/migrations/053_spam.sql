@@ -6,6 +6,9 @@
 -- 1, a notification is owed and not yet delivered; 2, the write created its
 -- draft form. forms.draft_announced: existing forms count as announced.
 -- projects.spam_filter: the filter is on unless a project turns it off.
+-- submissions_pending (041) gains the attribution queue's spam terms, so
+-- spam rows holding their event for weeks stay out of the index the
+-- queue walks; its WHERE matches PendingSubmissions' terms.
 ALTER TABLE submissions ADD COLUMN spam_at TEXT;
 ALTER TABLE submissions ADD COLUMN spam_by TEXT;
 ALTER TABLE submissions ADD COLUMN spam_score REAL;
@@ -16,3 +19,6 @@ ALTER TABLE forms ADD COLUMN draft_announced INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE projects ADD COLUMN spam_filter INTEGER NOT NULL DEFAULT 1;
 CREATE INDEX idx_submissions_spam ON submissions(project_id, form, spam_at) WHERE spam_at IS NOT NULL;
 CREATE INDEX idx_submissions_spam_pending ON submissions(received_at) WHERE spam_check = 'pending';
+DROP INDEX submissions_pending;
+CREATE INDEX submissions_pending ON submissions (received_at)
+  WHERE pending_event IS NOT NULL AND spam_at IS NULL AND spam_check IS NOT 'pending';

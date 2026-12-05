@@ -344,8 +344,8 @@ func TestSpamThenNotSpamDeliversHeldNotice(t *testing.T) {
 	if len(ns) != 1 || ns[0].CreatedAt.Before(before) || ns[0].CreatedAt.After(after) {
 		t.Fatalf("submission notices = %+v, want one stamped in [%v, %v]", ns, before, after)
 	}
-	if bits, check := heldNotice(t, db, "s2"); bits != 1 || check != "pending" {
-		t.Fatalf("s2 (never spam) = %d, %q; want its notice still held and pending", bits, check)
+	if bits, check := heldNotice(t, db, "s2"); bits != 1 || check != checkPending {
+		t.Fatalf("s2 (never spam) = %d, %+v; want its notice still held and pending", bits, check)
 	}
 	if c := countRows(t, db, `SELECT COUNT(*) FROM form_bursts WHERE pending=0`); c != 1 {
 		t.Fatal("s2 joined the burst: it was released")
@@ -385,6 +385,29 @@ func TestReleaseToAFormNoLongerNotifying(t *testing.T) {
 				t.Fatalf("release opened a burst window (%d rows)", c)
 			}
 			if bits, _ := heldNotice(t, db, "s1"); bits != 0 {
+				t.Fatalf("held_notice after release = %d, want 0", bits)
+			}
+		})
+	}
+}
+
+// A draft approved (or archived) before its held first submission's
+// verdict is not announced on release: a person has already seen it.
+func TestReleaseDoesNotAnnounceADraftNoLongerDraft(t *testing.T) {
+	for name, change := range map[string]string{
+		"approved": `UPDATE forms SET status='approved', draft_until=NULL, approved_at='2026-10-06T12:01:00Z'
+			WHERE project_id=1 AND name='contact'`,
+		"archived": `UPDATE forms SET archived_at='2026-10-06T12:01:00Z' WHERE project_id=1 AND name='contact'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newFormsDB(t)
+			mustWrite(t, db, heldAt("d1", formsNow))
+			execAll(t, db, change)
+			releaseIn(t, db, []string{"d1"}, formsNow.Add(5*time.Minute))
+			if ns := notificationsOf(t, db, store.NotifyFormDraftCreated); len(ns) != 0 {
+				t.Fatalf("released draft no longer a draft announced: %+v", ns)
+			}
+			if bits, _ := heldNotice(t, db, "d1"); bits != 0 {
 				t.Fatalf("held_notice after release = %d, want 0", bits)
 			}
 		})
