@@ -238,7 +238,15 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 	aiAvailable := func() bool { return false }
 	if archiveLog != nil {
 		var cls spam.Classifier
-		switch cfg.AI.Mode {
+		// SPAM_FILTER off: no classifier, so nothing is held or sent.
+		mode := cfg.AI.Mode
+		if !cfg.AI.SpamFilter {
+			mode = ""
+			if cfg.AI.Mode != "" {
+				logger.Info("form submissions are not checked for spam: SPAM_FILTER is off")
+			}
+		}
+		switch mode {
 		case config.AIModeOpenRouter:
 			cls = spam.New(ai.New(cfg.AI, ai.StaticToken(cfg.AI.Key), nil))
 			aiAvailable = func() bool { return true }
@@ -286,7 +294,7 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 		// stops first at shutdown; PassDone never blocks, so a pass ending
 		// after it is harmless.
 		runner.OnPassDone(alertRunner.PassDone)
-		if cloud != nil {
+		if cloud != nil && cfg.AI.SpamFilter {
 			runner.WithAIRefresh(cloud)
 		}
 	}

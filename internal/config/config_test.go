@@ -1164,6 +1164,46 @@ func TestAIDSN(t *testing.T) {
 	}
 }
 
+// SPAM_FILTER turns the spam check on for the instance, on top of AI_DSN:
+// off by default, on only with AI_DSN set, nothing but on or off.
+func TestSpamFilter(t *testing.T) {
+	const dsn = "openrouter://k@openrouter.ai?model=m"
+	for _, c := range []struct {
+		name string
+		vars map[string]string
+		want bool
+		err  string
+	}{
+		{name: "unset is off", vars: map[string]string{"AI_DSN": dsn}},
+		{name: "unset without AI is off", vars: nil},
+		{name: "on", vars: map[string]string{"AI_DSN": dsn, "SPAM_FILTER": "on"}, want: true},
+		{name: "ON", vars: map[string]string{"AI_DSN": dsn, "SPAM_FILTER": "ON"}, want: true},
+		{name: "off", vars: map[string]string{"AI_DSN": dsn, "SPAM_FILTER": "off"}},
+		{name: "off without AI", vars: map[string]string{"SPAM_FILTER": "off"}},
+		{name: "on without AI refuses", vars: map[string]string{"SPAM_FILTER": "on"}, err: "SPAM_FILTER"},
+		{name: "a boolean is not on", vars: map[string]string{"AI_DSN": dsn, "SPAM_FILTER": "true"}, err: "SPAM_FILTER"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, err := load(t, c.vars)
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("err = %v, want one naming %q", err, c.err)
+				}
+				if c.vars["AI_DSN"] == "" && !strings.Contains(err.Error(), "AI_DSN") {
+					t.Errorf("err = %v, want it to name AI_DSN too", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.AI.SpamFilter != c.want {
+				t.Errorf("SpamFilter = %v, want %v", cfg.AI.SpamFilter, c.want)
+			}
+		})
+	}
+}
+
 // An AI_DSN refusal never repeats the DSN: its userinfo is the key.
 func TestAIDSNErrorHidesTheKey(t *testing.T) {
 	for _, dsn := range []string{

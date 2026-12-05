@@ -27,6 +27,8 @@ func TestAIStatusFromConfig(t *testing.T) {
 		"off": {config.AIConfig{}, AIStatus{}},
 		"openrouter": {config.AIConfig{Mode: config.AIModeOpenRouter, Key: "sk-secret", Model: "m1", DecisionModel: "d1"},
 			AIStatus{Configured: true, Mode: config.AIModeOpenRouter, Connected: true, Models: AIModels{Chat: "m1", Decision: "d1"}}},
+		"spam filter on": {config.AIConfig{Mode: config.AIModeOpenRouter, Key: "sk-secret", Model: "m1", SpamFilter: true},
+			AIStatus{Configured: true, SpamFilter: true, Mode: config.AIModeOpenRouter, Connected: true, Models: AIModels{Chat: "m1"}}},
 		"cloud": {config.AIConfig{Mode: config.AIModeCloud, DecisionModel: "d1"},
 			AIStatus{Configured: true, Mode: config.AIModeCloud, Models: AIModels{Decision: "d1"}}},
 	} {
@@ -40,16 +42,16 @@ func TestAIStatusFromConfig(t *testing.T) {
 func TestAIStatusTool(t *testing.T) {
 	h, cs := newTestHost(t)
 	if got := textOf(callTool(t, cs, "ai_status", map[string]any{})); !jsonEqual(t, got,
-		`{"configured":false,"mode":null,"connected":false,"paused":false,"account":"","models":{"chat":"","decision":""},"last_error":""}`) {
+		`{"configured":false,"spam_filter":false,"mode":null,"connected":false,"paused":false,"account":"","models":{"chat":"","decision":""},"last_error":""}`) {
 		t.Errorf("unconfigured = %s", got)
 	}
 	h.aiStatus = func(context.Context) (AIStatus, error) {
-		s := AIStatusFrom(config.AIConfig{Mode: config.AIModeOpenRouter, Model: "m1", DecisionModel: "d1"})
+		s := AIStatusFrom(config.AIConfig{Mode: config.AIModeOpenRouter, Model: "m1", DecisionModel: "d1", SpamFilter: true})
 		s.LastError = "ai: endpoint returned HTTP 402"
 		return s, nil
 	}
 	if got := textOf(callTool(t, cs, "ai_status", map[string]any{})); !jsonEqual(t, got,
-		`{"configured":true,"mode":"openrouter","connected":true,"paused":false,"account":"","models":{"chat":"m1","decision":"d1"},"last_error":"ai: endpoint returned HTTP 402"}`) {
+		`{"configured":true,"spam_filter":true,"mode":"openrouter","connected":true,"paused":false,"account":"","models":{"chat":"m1","decision":"d1"},"last_error":"ai: endpoint returned HTTP 402"}`) {
 		t.Errorf("openrouter = %s", got)
 	}
 }
@@ -70,21 +72,26 @@ func TestAIStatusRoute(t *testing.T) {
 	}
 	h := newHandlerFixture(t, map[string]string{"AI_DSN": "openrouter://sk-or-secret@openrouter.ai?model=m1&decision_model=d1"})
 	if got := get(h); !jsonEqual(t, got,
-		`{"configured":true,"mode":"openrouter","connected":true,"paused":false,"account":"","models":{"chat":"m1","decision":"d1"},"last_error":""}`) {
+		`{"configured":true,"spam_filter":false,"mode":"openrouter","connected":true,"paused":false,"account":"","models":{"chat":"m1","decision":"d1"},"last_error":""}`) {
 		t.Errorf("from AI_DSN = %s", got)
+	}
+	h = newHandlerFixture(t, map[string]string{"AI_DSN": "openrouter://sk-or-secret@openrouter.ai?model=m1", "SPAM_FILTER": "on"})
+	if got := get(h); !jsonEqual(t, got,
+		`{"configured":true,"spam_filter":true,"mode":"openrouter","connected":true,"paused":false,"account":"","models":{"chat":"m1","decision":""},"last_error":""}`) {
+		t.Errorf("from AI_DSN and SPAM_FILTER = %s", got)
 	}
 	h = newHandlerFixture(t, nil, WithAIStatus(func(context.Context) (AIStatus, error) {
 		return AIStatus{Configured: true, Mode: config.AIModeCloud, Account: "ann@example.com"}, nil
 	}))
 	if got := get(h); !jsonEqual(t, got,
-		`{"configured":true,"mode":"cloud","connected":false,"paused":false,"account":"ann@example.com","models":{"chat":"","decision":""},"last_error":""}`) {
+		`{"configured":true,"spam_filter":false,"mode":"cloud","connected":false,"paused":false,"account":"ann@example.com","models":{"chat":"","decision":""},"last_error":""}`) {
 		t.Errorf("provider = %s", got)
 	}
 	h = newHandlerFixture(t, nil, WithAIStatus(func(context.Context) (AIStatus, error) {
-		return AIStatus{Configured: true, Mode: config.AIModeCloud, Connected: true, Paused: true, Account: "ann@example.com"}, nil
+		return AIStatus{Configured: true, SpamFilter: true, Mode: config.AIModeCloud, Connected: true, Paused: true, Account: "ann@example.com"}, nil
 	}))
 	if got := get(h); !jsonEqual(t, got,
-		`{"configured":true,"mode":"cloud","connected":true,"paused":true,"account":"ann@example.com","models":{"chat":"","decision":""},"last_error":""}`) {
+		`{"configured":true,"spam_filter":true,"mode":"cloud","connected":true,"paused":true,"account":"ann@example.com","models":{"chat":"","decision":""},"last_error":""}`) {
 		t.Errorf("paused = %s", got)
 	}
 }

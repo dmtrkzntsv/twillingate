@@ -22,6 +22,7 @@ type AIModels struct {
 
 // AIStatus is the instance-wide state of the AI the form spam filter
 // uses: whether AI_DSN is set and how (Mode "openrouter", "cloud" or ""),
+// whether SPAM_FILTER=on sends submissions to it (SpamFilter),
 // whether it can be used now (Connected: always for OpenRouter's own key,
 // the cloud connection's state for the cloud), whether a connected cloud
 // is unreachable for now so checks are skipped (Paused), the connected
@@ -29,6 +30,7 @@ type AIModels struct {
 // call's error (a status and an error type, never a prompt).
 type AIStatus struct {
 	Configured bool
+	SpamFilter bool
 	Mode       string
 	Connected  bool
 	Paused     bool
@@ -44,7 +46,7 @@ func AIStatusFrom(cfg config.AIConfig) AIStatus {
 	if cfg.Mode == "" {
 		return AIStatus{}
 	}
-	return AIStatus{Configured: true, Mode: cfg.Mode, Connected: cfg.Mode == config.AIModeOpenRouter,
+	return AIStatus{Configured: true, SpamFilter: cfg.SpamFilter, Mode: cfg.Mode, Connected: cfg.Mode == config.AIModeOpenRouter,
 		Models: AIModels{Chat: cfg.Model, Decision: cfg.DecisionModel}}
 }
 
@@ -61,7 +63,8 @@ func WithAIStatus(fn func(context.Context) (AIStatus, error)) Option {
 }
 
 type aiStatusOut struct {
-	Configured bool     `json:"configured" jsonschema:"AI_DSN is set: new form submissions of a project with spam_filter on can be checked"`
+	Configured bool     `json:"configured" jsonschema:"AI_DSN is set: where the spam checks go"`
+	SpamFilter bool     `json:"spam_filter" jsonschema:"the instance has SPAM_FILTER=on: it checks the new form submissions of a project with spam_filter on; off, nothing is held or sent whatever the projects say"`
 	Mode       *string  `json:"mode" jsonschema:"openrouter (OpenRouter with the instance's own key) or cloud (through twillingate cloud); null when not configured"`
 	Connected  bool     `json:"connected" jsonschema:"AI can be used: always for openrouter; for cloud, a connection that is approved, not broken and made for this cloud (see paused for one unreachable for now)"`
 	Paused     bool     `json:"paused" jsonschema:"connected to twillingate cloud, but it is unreachable for now with no access token still good: new submissions go straight to the inbox unchecked until a refresh succeeds; always false for openrouter and in a process that does not run the checks (console only)"`
@@ -78,7 +81,7 @@ func (h *host) aiStatusTool(ctx context.Context, _ struct{}) (aiStatusOut, error
 			return aiStatusOut{}, err
 		}
 	}
-	out := aiStatusOut{Configured: s.Configured, Connected: s.Connected, Paused: s.Paused, Account: s.Account,
+	out := aiStatusOut{Configured: s.Configured, SpamFilter: s.SpamFilter, Connected: s.Connected, Paused: s.Paused, Account: s.Account,
 		Models: s.Models, LastError: s.LastError}
 	if s.Mode != "" {
 		out.Mode = &s.Mode
@@ -213,7 +216,7 @@ func (h *host) aiDisconnect(ctx context.Context, _ struct{}) (aiDisconnectOut, e
 
 func (h *host) registerAI(r *registrar) {
 	expose(r, spec{Name: "ai_status", Annotations: ro, Method: "GET", Path: "/api/ai",
-		Description: "The instance-wide AI the form spam filter uses: configured (AI_DSN is set), mode (openrouter, cloud, or null when not configured), connected (AI can be used now; always true for openrouter), account (the connected cloud account), models (chat and decision, empty for a kind turned off) and last_error (the latest failed check's HTTP status and error type, or why the endpoint could not be reached; empty in a console-only process, which runs no checks). Set in the server's environment, not here; a project opts out with update_project spam_filter."},
+		Description: "The instance-wide AI the form spam filter uses: configured (AI_DSN is set), spam_filter (SPAM_FILTER=on: the instance checks submissions at all; off, nothing is held or sent), mode (openrouter, cloud, or null when not configured), connected (AI can be used now; always true for openrouter), account (the connected cloud account), models (chat and decision, empty for a kind turned off) and last_error (the latest failed check's HTTP status and error type, or why the endpoint could not be reached; empty in a console-only process, which runs no checks). Set in the server's environment, not here; a project opts out with update_project spam_filter."},
 		h.aiStatusTool)
 	// The connect flow runs in a browser, so its routes are the web app's
 	// alone, with no MCP tool.

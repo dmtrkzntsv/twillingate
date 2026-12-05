@@ -17,9 +17,15 @@ import (
 	"github.com/dmtrkzntsv/twillingate/internal/store"
 )
 
-// With AI_DSN set, a form submission is held, checked by the model in the
-// background and settled: spam to the spam view, a genuine one released.
+// With AI_DSN set and SPAM_FILTER=on, a form submission is held, checked
+// by the model in the background and settled: spam to the spam view, a
+// genuine one released. With SPAM_FILTER off nothing is held or sent.
 func TestServeChecksFormSubmissionsForSpam(t *testing.T) {
+	t.Run("on", func(t *testing.T) { serveSpamCheck(t, "on") })
+	t.Run("off", func(t *testing.T) { serveSpamCheck(t, "") })
+}
+
+func serveSpamCheck(t *testing.T, spamFilter string) {
 	var calls atomic.Int32
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -40,6 +46,7 @@ func TestServeChecksFormSubmissionsForSpam(t *testing.T) {
 		"INGEST_ADDR":  addr,
 		"DATABASE_DSN": "sqlite://" + dbPath,
 		"AI_DSN":       "openrouter://k@" + strings.TrimPrefix(model.URL, "http://") + "?model=m",
+		"SPAM_FILTER":  spamFilter,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -85,14 +92,25 @@ func TestServeChecksFormSubmissionsForSpam(t *testing.T) {
 		t.Fatalf("submission %s still pending", id)
 		return store.SpamInfo{}
 	}
-	if s := settled(spam); s.At == nil || s.By != "ai" || s.Check != "done" {
-		t.Errorf("spam submission = %+v, want marked by ai", s)
-	}
-	if s := settled(genuine); s.At != nil || s.Check != "done" {
-		t.Errorf("genuine submission = %+v, want released, done", s)
-	}
-	if n := calls.Load(); n != 2 {
-		t.Errorf("%d model calls, want 2", n)
+	if spamFilter == "" {
+		for _, id := range []string{spam, genuine} {
+			if s := settled(id); s.At != nil || s.Check != "" {
+				t.Errorf("submission with SPAM_FILTER off = %+v, want never held", s)
+			}
+		}
+		if n := calls.Load(); n != 0 {
+			t.Errorf("%d model calls with SPAM_FILTER off, want none", n)
+		}
+	} else {
+		if s := settled(spam); s.At == nil || s.By != "ai" || s.Check != "done" {
+			t.Errorf("spam submission = %+v, want marked by ai", s)
+		}
+		if s := settled(genuine); s.At != nil || s.Check != "done" {
+			t.Errorf("genuine submission = %+v, want released, done", s)
+		}
+		if n := calls.Load(); n != 2 {
+			t.Errorf("%d model calls, want 2", n)
+		}
 	}
 
 	cancel()

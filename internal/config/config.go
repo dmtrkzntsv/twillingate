@@ -400,6 +400,9 @@ func FromEnv(lookup func(string) (string, bool)) (*Config, error) {
 		return nil, err
 	}
 	c.AI = ai
+	if c.AI.SpamFilter, err = spamFilter(e.str("SPAM_FILTER", ""), ai.Mode != ""); err != nil {
+		return nil, err
+	}
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
@@ -421,6 +424,10 @@ type AIConfig struct {
 	// oauth+insecure issuer. Every AI and cloud OAuth client refuses plain
 	// http otherwise.
 	Insecure bool
+	// SpamFilter is SPAM_FILTER=on: this instance sends its new form
+	// submissions to the AI above for the spam check. Off (the default),
+	// nothing is held or sent, and the cloud handoff redeems nothing.
+	SpamFilter bool
 }
 
 // AI modes, AIConfig.Mode.
@@ -512,6 +519,21 @@ func (c *Config) parseAIDSN(dsn string) (AIConfig, error) {
 		return AIConfig{}, fmt.Errorf("config: AI_DSN: unsupported scheme (want openrouter:// or twillingate://)")
 	}
 	return a, nil
+}
+
+// spamFilter reads SPAM_FILTER: on or off (any case), unset is off. On
+// needs AI_DSN, where the checks go.
+func spamFilter(v string, ai bool) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "off":
+		return false, nil
+	case "on":
+		if !ai {
+			return false, fmt.Errorf("config: SPAM_FILTER=on needs AI_DSN, where the spam checks go")
+		}
+		return true, nil
+	}
+	return false, fmt.Errorf("config: SPAM_FILTER must be on or off")
 }
 
 // renamed maps each retired variable to its current name. A set old name
