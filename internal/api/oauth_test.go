@@ -212,6 +212,12 @@ func TestRedirectAllowed(t *testing.T) {
 		{"http://claude.ai/api/mcp/auth_callback", false},
 		{"https://foo.claude.ai/cb", false},
 		{"https://claude.ai.evil.com/cb", false},
+		{"https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc", true},
+		{"https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-abc", true},
+		{"https://oauth-redirect-test.googleusercontent.com/a/x", true},
+		{"http://oauth-redirect.googleusercontent.com/r/x", false},
+		{"https://googleusercontent.com/r/x", false},
+		{"https://evil.googleusercontent.com/r/x", false},
 		// Configured hosts, likewise.
 		{"https://app.example.com/cb?tenant=1", true},
 		// The dashboards opened on a configured host return there.
