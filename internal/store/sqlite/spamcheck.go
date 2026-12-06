@@ -235,14 +235,3 @@ func (d *DB) ReleaseUnchecked(ctx context.Context, c store.ClaimedCheck, now tim
 		return d.releaseHeld(ctx, tx, c.ProjectID, []string{c.ID}, now)
 	})
 }
-
-// ProjectSpamFilter reads a live project's spam_filter.
-func (d *DB) ProjectSpamFilter(ctx context.Context, projectID int64) (bool, error) {
-	var on bool
-	err := d.db.QueryRowContext(ctx, `SELECT spam_filter FROM projects WHERE id=? AND archived_at IS NULL`,
-		projectID).Scan(&on)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, fmt.Errorf("project %d: %w", projectID, store.ErrNotFound)
-	}
-	return on, err
-}

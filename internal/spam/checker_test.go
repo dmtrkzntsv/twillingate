@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -362,51 +360,6 @@ func TestCheckerKeepsFourInFlight(t *testing.T) {
 	}
 }
 
-// The project's filter is read from the database right before the request
-// goes out; off, nothing is sent and the row is released unchecked.
-func TestFilterOffRightBeforeSendReleasesWithoutCalling(t *testing.T) {
-	h := newHarness(t)
-	var requests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		io.Copy(io.Discard, r.Body)
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"model":"m","choices":[{"message":{"content":"{\"spam_probability\":0.1}"}}]}`)
-	}))
-	defer srv.Close()
-	client := ai.New(config.AIConfig{Mode: config.AIModeOpenRouter, ChatURL: srv.URL + "/chat", Model: "m", JSONSchema: true},
-		ai.StaticToken("k"), srv.Client())
-	c := h.checker(New(client))
-
-	// On: the request is sent and the verdict lands.
-	h.hold(t, "on", t0)
-	step(c)
-	if n := requests.Load(); n != 1 {
-		t.Fatalf("%d requests with the filter on, want 1", n)
-	}
-	if s := h.spamOf(t, "on"); s.Check != "done" {
-		t.Fatalf("on = %+v, want done", s)
-	}
-
-	// Held while on, turned off before the check.
-	h.hold(t, "off", t0)
-	off := false
-	if err := h.st.UpdateProject(context.Background(), store.RegistryProject{ID: h.project, Name: "site",
-		AllowedOrigins: "[]", SpamFilter: &off}, store.AuditEntry{Actor: "test", Action: "project.update"}); err != nil {
-		t.Fatal(err)
-	}
-	step(c)
-	if n := requests.Load(); n != 1 {
-		t.Fatalf("%d requests after the filter went off, want still 1", n)
-	}
-	if s := h.spamOf(t, "off"); s.Check != "" || s.At != nil || s.Score != nil {
-		t.Fatalf("off = %+v, want released unchecked", s)
-	}
-	if n := h.notices(t); n != 2 {
-		t.Fatalf("%d notifications, want both released", n)
-	}
-}
-
 // AI unavailable at claim time (none configured, or a broken cloud
 // connection): released at once, unchecked, with no call.
 func TestCheckerReleasesUncheckedWhenAIUnavailable(t *testing.T) {
@@ -610,33 +563,20 @@ func (failingStore) GiveUpSpamChecks(context.Context, time.Time, int) (int, erro
 func (failingStore) ReleaseUnchecked(context.Context, store.ClaimedCheck, time.Time) error {
 	return errStore
 }
-func (failingStore) ProjectSpamFilter(context.Context, int64) (bool, error) { return false, errStore }
 
 // A store that fails leaves the rows pending, for a later sweep: nothing
-// panics or blocks, and a filter that cannot be read sends nothing.
+// panics or blocks.
 func TestCheckerSurvivesStoreErrors(t *testing.T) {
 	h := newHarness(t)
 	h.hold(t, "s1", t0)
-	var requests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1) }))
-	defer srv.Close()
-	client := ai.New(config.AIConfig{Mode: config.AIModeOpenRouter, ChatURL: srv.URL + "/chat", Model: "m"},
-		ai.StaticToken("k"), srv.Client())
-	c := NewChecker(failingStore{h.st}, New(client), slog.New(slog.DiscardHandler))
-	c.now = h.clock.now
-	step(c)
-	if n := requests.Load(); n != 0 {
-		t.Fatalf("%d requests with the filter unreadable, want none", n)
-	}
-
 	h.hold(t, "s2", t0)
 	cls := answer(0.1)
-	c = NewChecker(failingStore{h.st}, cls, slog.New(slog.DiscardHandler))
+	c := NewChecker(failingStore{h.st}, cls, slog.New(slog.DiscardHandler))
 	c.now = h.clock.now
 	step(c)
 	c.sweep(context.Background())
-	if cls.count() != 1 {
-		t.Fatalf("%d calls, want 1", cls.count())
+	if cls.count() != 2 {
+		t.Fatalf("%d calls, want 2", cls.count())
 	}
 	for _, id := range []string{"s1", "s2"} {
 		if s := h.spamOf(t, id); s.Check != "pending" {
@@ -645,32 +585,27 @@ func TestCheckerSurvivesStoreErrors(t *testing.T) {
 	}
 }
 
-// slowFilterStore reads the filter only once the call's time is up.
-type slowFilterStore struct{ Store }
-
-func (slowFilterStore) ProjectSpamFilter(ctx context.Context, _ int64) (bool, error) {
-	<-ctx.Done()
-	return false, ctx.Err()
-}
-
-// A call whose time runs out (here, on the filter read right before the
-// request) is a failed call: nothing is sent and the row stays pending,
-// for the sweep to settle as failed; it is never released as unchecked.
+// A call whose time runs out (here, on an endpoint that never answers) is
+// a failed call: the row stays pending, for the sweep to settle as
+// failed; it is never released as unchecked.
 func TestCallTimeoutLeavesTheRowToTheSweep(t *testing.T) {
 	h := newHarness(t)
 	h.hold(t, "s1", t0)
-	var requests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1) }))
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-done:
+		}
+	}))
 	defer srv.Close()
+	defer close(done) // before Close: the server never sees the client hang up
 	client := ai.New(config.AIConfig{Mode: config.AIModeOpenRouter, ChatURL: srv.URL + "/chat", Model: "m"},
 		ai.StaticToken("k"), srv.Client())
-	c := NewChecker(slowFilterStore{h.st}, New(client), slog.New(slog.DiscardHandler))
+	c := NewChecker(h.st, New(client), slog.New(slog.DiscardHandler))
 	c.now = h.clock.now
 	c.callTimeout = 20 * time.Millisecond
 	step(c)
-	if n := requests.Load(); n != 0 {
-		t.Fatalf("%d requests, want none", n)
-	}
 	if s := h.spamOf(t, "s1"); s.Check != "pending" {
 		t.Fatalf("s1 = %+v, want still pending", s)
 	}

@@ -2,8 +2,7 @@ import { useId, type ReactNode } from 'react'
 import { ChevronDownIcon } from 'lucide-react'
 import LoadError from '@/components/projects/LoadError'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { Switch } from '@/components/ui/switch'
-import type { AIStatus, Project } from '@/lib/api'
+import type { AIStatus } from '@/lib/api'
 
 /** Small error text on the card's panels: darker than --destructive in the light theme, so it reads at 4.5:1 there. */
 const ERROR_TEXT = 'text-red-700 dark:text-red-400'
@@ -12,10 +11,6 @@ const ERROR_TEXT = 'text-red-700 dark:text-red-400'
 export const SENT = 'Each check sends the site, form name and description, expected field names, page path, referring host, visitor country, and submitted field names and values.'
 
 interface Props {
-  project: Project
-  pending?: boolean
-  /** Saves the switch; resolves true when saved. */
-  onSave: (body: { spam_filter: boolean }) => Promise<boolean>
   /** The instance's AI state (GET /api/ai); undefined while it loads. */
   status?: AIStatus
   /** Why reading it failed. */
@@ -24,17 +19,16 @@ interface Props {
   onRetry?: () => void
 }
 
-/** The instance checks nothing (SPAM_FILTER off, which AI_DSN unset implies): the switch has no effect. */
+/** The instance checks nothing (SPAM_FILTER off, which AI_DSN unset implies). */
 const off = (s: AIStatus) => !s.spam_filter
 
 /** A cloud connection the cloud refused for good: it keeps its account, but is not connected. */
 const broken = (s: AIStatus) => s.mode === 'cloud' && !s.connected && s.account !== ''
 
-/** Whether checks run on this project now, in one line; undefined while the AI state is unknown. */
-function effectiveState(on: boolean, status?: AIStatus): string | undefined {
-  if (status && off(status)) return 'The spam filter is off on this instance.'
-  if (!on) return "This project's submissions are not checked."
+/** Whether checks run now, in one line; undefined while the AI state is unknown. */
+function effectiveState(status?: AIStatus): string | undefined {
   if (!status) return undefined
+  if (off(status)) return 'The spam filter is off on this instance.'
   if (broken(status)) return 'Spam checks are paused until the instance owner signs in to the console again.'
   if (!status.connected) return 'Spam checks start once the instance owner signs in to the console.'
   if (status.paused) return 'Spam checks are paused while twillingate cloud is unreachable. New submissions go straight to the inbox.'
@@ -68,43 +62,25 @@ function Disclosure({ label, children }: { label: string; children: ReactNode })
 }
 
 /**
- * Settings → Overview: whether the project's new form submissions are
- * checked for spam. Under the heading, whether checks actually run (the
- * switch and the instance's AI together); the switch stays editable, so a
- * project can be excluded before AI is connected, unless the instance
- * checks nothing at all (SPAM_FILTER off). Then to whom a check goes,
- * what it sends behind **What gets sent**, and the AI connection all
- * projects share.
+ * Settings → Overview: whether new form submissions are checked for spam.
+ * The instance decides for every project (SPAM_FILTER), so the card has no
+ * switch: under the heading, whether checks actually run; then to whom a
+ * check goes, what it sends behind **What gets sent**, and the AI
+ * connection all projects share.
  */
-export default function SpamFilterCard({ project, pending, onSave, status, statusError, onRetry }: Props) {
-  const on = project.spam_filter ?? true
+export default function SpamFilterCard({ status, statusError, onRetry }: Props) {
   const headingId = useId()
-  const stateId = useId()
-  const state = effectiveState(on, status)
-  const instanceOff = status !== undefined && off(status)
+  const state = effectiveState(status)
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3 rounded-lg border p-4">
-      <header className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h2 id={headingId} className="text-base font-semibold">
-            Spam filter
-          </h2>
-          {state && (
-            <p id={stateId} className="text-sm">
-              {state}
-            </p>
-          )}
-        </div>
-        <Switch
-          aria-labelledby={headingId}
-          aria-describedby={state ? stateId : undefined}
-          checked={on}
-          disabled={pending || instanceOff}
-          onCheckedChange={(spam_filter) => void onSave({ spam_filter })}
-        />
+      <header className="flex min-w-0 flex-col gap-1">
+        <h2 id={headingId} className="text-base font-semibold">
+          Spam filter
+        </h2>
+        {state && <p className="text-sm">{state}</p>}
       </header>
       <p className="text-sm text-muted-foreground">
-        With this on, each new form submission is checked by AI and, if it looks like spam, held in the form's Spam view instead of notifying you.
+        When it is on, each new form submission is checked by AI and, if it looks like spam, held in the form's Spam view instead of notifying you. It is on or off for every project on this instance at once (SPAM_FILTER).
       </p>
       <p className="text-sm text-muted-foreground">{recipients(status)}</p>
       <Disclosure label="What gets sent">

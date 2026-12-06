@@ -15,15 +15,15 @@ import (
 // connection's generation, which only an install moves.
 
 const aiConnectionSQL = `SELECT generation, issuer, instance, client_id, account, refresh_token, grant_id,
-	connected_at, refreshed_at, broken_at, last_error FROM ai_connection WHERE id=1`
+	refreshed_at, broken_at, last_error FROM ai_connection WHERE id=1`
 
 const (
 	aiInstallSQL = `INSERT INTO ai_connection (id, generation, issuer, instance, client_id, account,
-		refresh_token, grant_id, connected_at, refreshed_at, broken_at, last_error)
-		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '')
+		refresh_token, grant_id, refreshed_at, broken_at, last_error)
+		VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '')
 		ON CONFLICT(id) DO UPDATE SET generation=excluded.generation, issuer=excluded.issuer,
 		instance=excluded.instance, client_id=excluded.client_id, account=excluded.account,
-		refresh_token=excluded.refresh_token, grant_id=excluded.grant_id, connected_at=excluded.connected_at,
+		refresh_token=excluded.refresh_token, grant_id=excluded.grant_id,
 		refreshed_at=excluded.refreshed_at, broken_at=NULL, last_error=''`
 	aiRotateSQL = `UPDATE ai_connection SET refresh_token=?, grant_id=COALESCE(NULLIF(?, ''), grant_id),
 		refreshed_at=?, last_error=''
@@ -46,9 +46,9 @@ func (d *DB) AIConnection(ctx context.Context) (store.AIConnection, error) {
 
 func readAIConnection(_ context.Context, row rowScanner) (store.AIConnection, error) {
 	var c store.AIConnection
-	var refresh, connected, refreshed, broken sql.NullString
+	var refresh, refreshed, broken sql.NullString
 	err := row.Scan(&c.Generation, &c.Issuer, &c.Instance, &c.ClientID, &c.Account, &refresh, &c.GrantID,
-		&connected, &refreshed, &broken, &c.LastError)
+		&refreshed, &broken, &c.LastError)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.AIConnection{}, nil
 	}
@@ -59,7 +59,7 @@ func readAIConnection(_ context.Context, row rowScanner) (store.AIConnection, er
 	for _, t := range []struct {
 		src sql.NullString
 		dst **time.Time
-	}{{connected, &c.ConnectedAt}, {refreshed, &c.RefreshedAt}, {broken, &c.BrokenAt}} {
+	}{{refreshed, &c.RefreshedAt}, {broken, &c.BrokenAt}} {
 		if !t.src.Valid {
 			continue
 		}
@@ -85,7 +85,7 @@ func (d *DB) InstallAIConnection(ctx context.Context, gen int64, c store.AIConne
 			return nil
 		}
 		if _, err := tx.ExecContext(ctx, aiInstallSQL, gen+1, c.Issuer, c.Instance, c.ClientID, c.Account,
-			c.RefreshToken, c.GrantID, nullTime(c.ConnectedAt), nullTime(c.RefreshedAt)); err != nil {
+			c.RefreshToken, c.GrantID, nullTime(c.RefreshedAt)); err != nil {
 			return err
 		}
 		ok = true

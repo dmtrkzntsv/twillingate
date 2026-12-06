@@ -84,9 +84,8 @@ type Server struct {
 type Waker interface{ Wake() }
 
 // WithSpamCheck holds each new form submission for a spam check while
-// available reports AI usable and its project's spam_filter is on (as the
-// registry has it; the checker reads the database again before it sends
-// anything), and wakes w after each held write. Set it before serving.
+// available reports AI usable (SPAM_FILTER on, AI_DSN set, a cloud
+// connection usable), and wakes w after each held write. Set it before serving.
 func (s *Server) WithSpamCheck(available func() bool, w Waker) {
 	s.aiAvailable, s.spamCheck = available, w
 }

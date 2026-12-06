@@ -728,25 +728,22 @@ type fakeWaker struct{ n atomic.Int32 }
 
 func (w *fakeWaker) Wake() { w.n.Add(1) }
 
-// A submission is held for a spam check when AI is available and the
-// project's filter is on, and the checker is woken; otherwise it is not.
-func TestFormIngestHoldsWhenAIAvailableAndFilterOn(t *testing.T) {
-	off := false
+// A submission is held for a spam check when AI is available, and the
+// checker is woken; otherwise it is not.
+func TestFormIngestHoldsWhenAIAvailable(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		available bool
-		filter    *bool
 		hold      bool
 	}{
-		{"available, filter on", true, nil, true},
-		{"available, filter off", true, &off, false},
-		{"unavailable", false, nil, false},
+		{"available", true, true},
+		{"unavailable", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			forms := newFakeForms()
 			cfg := configtest.Load(t, nil)
 			reg := newTestRegistry(t,
-				[]manage.ProjectSpec{{Name: "App", AllowedOrigins: []string{testOrigin}, SpamFilter: tc.filter}},
+				[]manage.ProjectSpec{{Name: "App", AllowedOrigins: []string{testOrigin}}},
 				map[int][2]string{0: {testKey, "web"}})
 			g, _ := geo.New("cloudflare://", t.TempDir(), slog.Default())
 			s := New(cfg, reg, &fakeQueue{}, g, fixedSalt{}, forms, slog.Default())

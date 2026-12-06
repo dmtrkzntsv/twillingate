@@ -32,7 +32,7 @@ func TestHandoffRedeemsAndInstalls(t *testing.T) {
 	c := st.get()
 	ids := f.grantIDs()
 	if c.Generation != 1 || c.Issuer != f.URL || c.Instance != testInstance || c.ClientID != fakeAIClient ||
-		c.Account != "alice" || c.RefreshToken == "" || len(ids) != 1 || c.GrantID != ids[0] || c.ConnectedAt == nil {
+		c.Account != "alice" || c.RefreshToken == "" || len(ids) != 1 || c.GrantID != ids[0] || c.RefreshedAt == nil {
 		t.Fatalf("connection: %+v (grants %v)", c, ids)
 	}
 	if st.lease() != (time.Time{}) {

@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -280,25 +279,6 @@ func TestReleaseUncheckedClearsTheCheck(t *testing.T) {
 	}
 	if ns := notificationsOf(t, db, store.NotifyFormSubmission); len(ns) != 1 {
 		t.Fatalf("notifications = %+v, want s1's alone", ns)
-	}
-}
-
-func TestProjectSpamFilterReadsTheDatabase(t *testing.T) {
-	db := newFormsDB(t)
-	ctx := context.Background()
-	if on, err := db.ProjectSpamFilter(ctx, 1); err != nil || !on {
-		t.Fatalf("default = %v, %v; want on", on, err)
-	}
-	execAll(t, db, `UPDATE projects SET spam_filter=0 WHERE id=1`)
-	if on, err := db.ProjectSpamFilter(ctx, 1); err != nil || on {
-		t.Fatalf("after turning off = %v, %v", on, err)
-	}
-	if _, err := db.ProjectSpamFilter(ctx, 99); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("unknown project: %v, want ErrNotFound", err)
-	}
-	execAll(t, db, `UPDATE projects SET archived_at='2026-01-01T00:00:00Z' WHERE id=2`)
-	if _, err := db.ProjectSpamFilter(ctx, 2); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("archived project: %v, want ErrNotFound", err)
 	}
 }
 

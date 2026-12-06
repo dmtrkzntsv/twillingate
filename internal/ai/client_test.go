@@ -371,40 +371,6 @@ func TestHTTPErrorClassifies401And429(t *testing.T) {
 	}
 }
 
-func TestBeforeSendRunsBeforeRetry(t *testing.T) {
-	u := newUpstream(t, func(n int, w http.ResponseWriter, _ map[string]any) {
-		fail(w, 400, map[string]any{"message": "response_format json_schema is not supported"})
-	})
-	var hooks atomic.Int32
-	stop := errors.New("filter off")
-	ctx := WithBeforeSend(context.Background(), func(context.Context) error {
-		if hooks.Add(1) == 2 {
-			return stop
-		}
-		return nil
-	})
-	_, err := New(u.cfg(), StaticToken("k"), nil).Complete(ctx, ChatRequest{User: "u", Schema: schema})
-	if !errors.Is(err, stop) {
-		t.Fatalf("err = %v, want the hook's", err)
-	}
-	if u.n.Load() != 1 {
-		t.Errorf("upstream requests = %d, want exactly 1", u.n.Load())
-	}
-	if hooks.Load() != 2 {
-		t.Errorf("hook calls = %d, want 2", hooks.Load())
-	}
-}
-
-func TestBeforeSendGuardsDecide(t *testing.T) {
-	u := newUpstream(t, func(_ int, w http.ResponseWriter, _ map[string]any) { _, _ = io.WriteString(w, `{"answers":{}}`) })
-	stop := errors.New("filter off")
-	ctx := WithBeforeSend(context.Background(), func(context.Context) error { return stop })
-	_, err := New(u.cfg(), StaticToken("k"), nil).Decide(ctx, nil, map[string]Question{"s": {Type: QuestionNoul, Instructions: "i"}})
-	if !errors.Is(err, stop) || u.n.Load() != 0 {
-		t.Errorf("err = %v, requests = %d; want the hook's error and nothing sent", err, u.n.Load())
-	}
-}
-
 func TestHasChatAndDecisions(t *testing.T) {
 	cfg := config.AIConfig{ChatURL: "https://x/c", DecisionsURL: "https://x/d", Model: "m"}
 	c := New(cfg, nil, nil)

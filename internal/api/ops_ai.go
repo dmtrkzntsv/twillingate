@@ -65,7 +65,7 @@ func WithAIStatus(fn func(context.Context) (AIStatus, error)) Option {
 
 type aiStatusOut struct {
 	Configured bool     `json:"configured" jsonschema:"AI_DSN is set: where the spam checks go"`
-	SpamFilter bool     `json:"spam_filter" jsonschema:"the instance has SPAM_FILTER=on: it checks the new form submissions of a project with spam_filter on; off, nothing is held or sent whatever the projects say"`
+	SpamFilter bool     `json:"spam_filter" jsonschema:"the instance has SPAM_FILTER=on: it checks every project's new form submissions; off, nothing is held or sent"`
 	Mode       *string  `json:"mode" jsonschema:"openrouter (OpenRouter with the instance's own key) or cloud (through twillingate cloud); null when not configured"`
 	Connected  bool     `json:"connected" jsonschema:"AI can be used: always for openrouter; for cloud, a grant handed over by the owner's console sign-in, not broken and made for this cloud (see paused for one unreachable for now)"`
 	Paused     bool     `json:"paused" jsonschema:"connected to twillingate cloud, but it is unreachable for now with no access token still good: new submissions go straight to the inbox unchecked until a refresh succeeds; always false for openrouter and in a process that does not run the checks (console only)"`
@@ -164,7 +164,7 @@ func aiRefusal(err error) error {
 
 func (h *host) registerAI(r *registrar) {
 	expose(r, spec{Name: "ai_status", Annotations: ro, Method: "GET", Path: "/api/ai",
-		Description: "The instance-wide AI the form spam filter uses: configured (AI_DSN is set), spam_filter (SPAM_FILTER=on: the instance checks submissions at all; off, nothing is held or sent), mode (openrouter, cloud, or null when not configured), connected (AI can be used now; always true for openrouter), account (the connected cloud account), models (chat and decision, empty for a kind turned off) and last_error (the latest failed check's HTTP status and error type, or why the endpoint could not be reached; empty in a console-only process, which runs no checks). Set in the server's environment, not here; a project opts out with update_project spam_filter."},
+		Description: "The instance-wide AI the form spam filter uses: configured (AI_DSN is set), spam_filter (SPAM_FILTER=on: the instance checks submissions at all; off, nothing is held or sent), mode (openrouter, cloud, or null when not configured), connected (AI can be used now; always true for openrouter), account (the connected cloud account), models (chat and decision, empty for a kind turned off) and last_error (the latest failed check's HTTP status and error type, or why the endpoint could not be reached; empty in a console-only process, which runs no checks). Set in the server's environment, not here."},
 		h.aiStatusTool)
 	// The console posts the handoff from its own sign-in: no MCP tool.
 	s := spec{Name: "ai_handoff", Method: "POST", Path: "/api/ai/handoff", RESTOnly: true,

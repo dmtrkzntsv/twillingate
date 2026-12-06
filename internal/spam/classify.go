@@ -96,9 +96,9 @@ type Verdict struct {
 }
 
 // Classifier judges one submission. Classify returns an error only when the
-// call failed (transport, an HTTP error status, the BeforeSend hook, the
-// context, a kind not configured), so the caller can back off; invalid
-// model output is a Verdict that is not answered, with a nil error.
+// call failed (transport, an HTTP error status, the context, a kind not
+// configured), so the caller can back off; invalid model output is a
+// Verdict that is not answered, with a nil error.
 type Classifier interface {
 	Classify(ctx context.Context, in Input) (Verdict, error)
 }

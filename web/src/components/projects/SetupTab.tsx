@@ -75,7 +75,7 @@ export default function SetupTab({ project, dash, actions, section }: Props) {
       {section === 'overview' && !project.archived && (
         <>
           <InstallSection project={project} keys={keysQ.data?.keys} error={keysQ.error} onRetry={() => void keysQ.refetch()} note={keysQ.data?.note} domainsPath={settingsPath(id, 'domains', rangeParams(url).toString())} />
-          <SpamFilterCard project={project} pending={actions.pending} onSave={(body) => actions.update(id, body)} status={aiQ.data} statusError={aiQ.error} onRetry={() => void aiQ.refetch()} />
+          <SpamFilterCard status={aiQ.data} statusError={aiQ.error} onRetry={() => void aiQ.refetch()} />
           <KeysSection
             keys={keysQ.data?.keys}
             error={keysQ.error}

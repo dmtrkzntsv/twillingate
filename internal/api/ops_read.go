@@ -138,7 +138,6 @@ type projectOut struct {
 	Archived       bool     `json:"archived,omitempty"`
 	ArchivedAt     string   `json:"archived_at,omitempty"`
 	AllowedOrigins []string `json:"allowed_origins"`
-	SpamFilter     bool     `json:"spam_filter" jsonschema:"new form submissions are checked for spam; on unless the project turned it off"`
 }
 
 type listProjectsOut struct {
@@ -153,7 +152,7 @@ func (h *host) listProjects(ctx context.Context, _ struct{}) (listProjectsOut, e
 	for _, p := range h.reg.Snapshot(ctx).Projects() {
 		out.Projects = append(out.Projects, projectOut{
 			ProjectID: p.ID, Name: p.Name, Archived: p.Archived, ArchivedAt: p.ArchivedAt,
-			AllowedOrigins: p.AllowedOrigins, SpamFilter: p.SpamFilter,
+			AllowedOrigins: p.AllowedOrigins,
 		})
 	}
 	return out, nil

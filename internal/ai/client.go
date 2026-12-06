@@ -54,16 +54,6 @@ func (s staticToken) Token(context.Context) (string, error) { return string(s), 
 // Authorization header.
 func StaticToken(key string) TokenSource { return staticToken(key) }
 
-type beforeSendKey struct{}
-
-// WithBeforeSend returns ctx carrying fn, which the client calls right
-// before every HTTP request it makes on ctx, a schema-fallback retry
-// included. An error from fn aborts the call unsent and is returned,
-// wrapped (errors.Is finds it).
-func WithBeforeSend(ctx context.Context, fn func(context.Context) error) context.Context {
-	return context.WithValue(ctx, beforeSendKey{}, fn)
-}
-
 // Client calls one configured endpoint pair. Safe for concurrent use.
 type Client struct {
 	cfg  config.AIConfig
@@ -188,9 +178,8 @@ func (c *Client) Complete(ctx context.Context, req ChatRequest) (ChatResponse, e
 	return ChatResponse{Content: out.Choices[0].Message.Content, Model: out.Model}, nil
 }
 
-// post sends one JSON request: the token first, then the BeforeSend hook,
-// then the request, so nothing slow sits between the permission and the
-// send. It returns the (bounded) body and status of any answer.
+// post sends one JSON request with the token, and returns the (bounded)
+// body and status of any answer.
 func (c *Client) post(ctx context.Context, endpoint string, payload any) ([]byte, int, error) {
 	if err := c.checkURL(endpoint); err != nil {
 		return nil, 0, err
@@ -210,11 +199,6 @@ func (c *Client) post(ctx context.Context, endpoint string, payload any) ([]byte
 	}
 	if tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-	if fn, _ := ctx.Value(beforeSendKey{}).(func(context.Context) error); fn != nil {
-		if err := fn(ctx); err != nil {
-			return nil, 0, fmt.Errorf("ai: before send: %w", err)
-		}
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

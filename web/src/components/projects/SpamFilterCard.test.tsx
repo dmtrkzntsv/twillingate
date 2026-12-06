@@ -1,14 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ApiError, type AIStatus, type Project } from '@/lib/api'
+import { ApiError, type AIStatus } from '@/lib/api'
 import { MemoryRouter } from 'react-router'
 import { renderWithProviders } from '@/test/render'
 import SpamFilterCard, { SENT } from './SpamFilterCard'
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }))
-
-const project = { project_id: 1, name: 'dev', allowed_origins: [], spam_filter: true } as Project
 
 const off: AIStatus = { configured: false, spam_filter: false, mode: null, connected: false, paused: false, account: '', models: { chat: '', decision: '' }, last_error: '' }
 const openrouter: AIStatus = { ...off, configured: true, spam_filter: true, mode: 'openrouter', connected: true, models: { chat: 'openai/gpt-5-mini', decision: 'google/gemini-2.5-flash-lite' } }
@@ -18,62 +16,35 @@ type CardProps = Partial<Parameters<typeof SpamFilterCard>[0]>
 
 /** The card in a router (the connect flow reads the navigation state), with `state` as that state. */
 function renderCard(props: CardProps = {}, state?: unknown) {
-  const onSave = props.onSave ?? vi.fn().mockResolvedValue(true)
-  return {
-    onSave,
-    ...renderWithProviders(
-      <MemoryRouter initialEntries={[{ pathname: '/projects/1/settings', state }]}>
-        <SpamFilterCard project={project} {...props} onSave={onSave} />
-      </MemoryRouter>
-    ),
-  }
+  return renderWithProviders(
+    <MemoryRouter initialEntries={[{ pathname: '/projects/1/settings', state }]}>
+      <SpamFilterCard {...props} />
+    </MemoryRouter>
+  )
 }
 
 describe('SpamFilterCard', () => {
-  it('names the switch by its heading, and turns it off by saving spam_filter', async () => {
-    const user = userEvent.setup()
-    const { onSave } = renderCard({ status: openrouter })
-    const sw = screen.getByRole('switch', { name: 'Spam filter' })
-    expect(sw).toHaveAccessibleDescription('New submissions are checked for spam.')
-    expect(sw).toBeChecked()
-    await user.click(sw)
-    expect(onSave).toHaveBeenCalledWith({ spam_filter: false })
-  })
-
-  it('reads an absent spam_filter as on, and turns an off one on', async () => {
-    const user = userEvent.setup()
-    const onSave = vi.fn().mockResolvedValue(true)
-    const { unmount } = renderCard({ project: { ...project, spam_filter: undefined }, onSave })
-    expect(screen.getByRole('switch')).toBeChecked()
-    unmount()
-    renderCard({ project: { ...project, spam_filter: false }, onSave })
-    expect(screen.getByRole('switch')).not.toBeChecked()
-    await user.click(screen.getByRole('switch'))
-    expect(onSave).toHaveBeenCalledWith({ spam_filter: true })
-  })
-
   it.each([
-    ['off', { project: { ...project, spam_filter: false }, status: openrouter }, "This project's submissions are not checked."],
-    ['cloud not connected', { status: cloud }, 'Spam checks start once the instance owner signs in to the console.'],
-    ['cloud broken', { status: { ...cloud, account: 'acct-1', last_error: 'x' } }, 'Spam checks are paused until the instance owner signs in to the console again.'],
-    ['cloud unreachable for now', { status: { ...cloud, connected: true, paused: true, account: 'acct-1' } },
+    ['SPAM_FILTER off', { ...openrouter, spam_filter: false }, 'The spam filter is off on this instance.'],
+    ['AI not configured', off, 'The spam filter is off on this instance.'],
+    ['cloud not connected', cloud, 'Spam checks start once the instance owner signs in to the console.'],
+    ['cloud broken', { ...cloud, account: 'acct-1', last_error: 'x' }, 'Spam checks are paused until the instance owner signs in to the console again.'],
+    ['cloud unreachable for now', { ...cloud, connected: true, paused: true, account: 'acct-1' },
       'Spam checks are paused while twillingate cloud is unreachable. New submissions go straight to the inbox.'],
-    ['on and available', { status: { ...cloud, connected: true, account: 'acct-1' } }, 'New submissions are checked for spam.'],
-  ] as [string, CardProps, string][])('says whether checks run: %s', (_, props, line) => {
-    renderCard(props)
-    expect(screen.getByRole('switch')).toHaveAccessibleDescription(line)
-    expect(screen.getByRole('switch')).toBeEnabled()
+    ['on, OpenRouter', openrouter, 'New submissions are checked for spam.'],
+    ['on, cloud connected', { ...cloud, connected: true, account: 'acct-1' }, 'New submissions are checked for spam.'],
+  ] as [string, AIStatus, string][])('says whether checks run, with no switch: %s', (_, status, line) => {
+    renderCard({ status })
+    const card = screen.getByRole('region', { name: 'Spam filter' })
+    expect(within(card).getByText(line)).toBeInTheDocument()
+    expect(within(card).getByText(/on or off for every project on this instance at once \(SPAM_FILTER\)/)).toBeInTheDocument()
+    expect(screen.queryByRole('switch')).toBeNull()
   })
 
-  it.each([
-    ['SPAM_FILTER off', { ...openrouter, spam_filter: false }, true],
-    ['AI not configured', off, true],
-    ['SPAM_FILTER off and the project off', { ...openrouter, spam_filter: false }, false],
-  ] as [string, AIStatus, boolean][])('disables the switch when the spam filter is off on the instance: %s', (_, status, projectOn) => {
-    renderCard({ status, project: { ...project, spam_filter: projectOn } })
-    const sw = screen.getByRole('switch', { name: 'Spam filter' })
-    expect(sw).toHaveAccessibleDescription('The spam filter is off on this instance.')
-    expect(sw).toBeDisabled()
+  it('says nothing about whether checks run while the status loads', () => {
+    renderCard()
+    const card = screen.getByRole('region', { name: 'Spam filter' })
+    expect(within(card).queryByText(/checked for spam\.|off on this instance|Spam checks/)).toBeNull()
   })
 
   it('names the route a check takes, and what it sends behind a disclosure', async () => {

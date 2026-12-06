@@ -1781,7 +1781,7 @@ func TestArchiveSpamRowDropsHeldEvent(t *testing.T) {
 	mustWrite(t, db, newSub("s0", nil))
 	approve(t, db, `[]`)
 	mustWrite(t, db, newSub("s1", nil)) // approved on arrival: its event is held in pending_event
-	execAll(t, db, `UPDATE submissions SET spam_at='2026-10-06T12:00:00Z', spam_by='ai', held_notice=3 WHERE id='s1'`)
+	execAll(t, db, `UPDATE submissions SET spam_at='2026-10-06T12:00:00Z', spam_by='ai', held_notice=1 WHERE id='s1'`)
 	if c := countRows(t, db, `SELECT COUNT(*) FROM submissions WHERE id='s1' AND pending_event IS NOT NULL`); c != 1 {
 		t.Fatal("setup: s1 holds no pending event")
 	}
@@ -1874,24 +1874,19 @@ func draftAnnounced(t *testing.T, db *DB, form string) int {
 }
 
 // A held write notifies nothing: it records what it owes (bit 1, a
-// submission notice under today's condition; bit 2, it created the draft)
-// and leaves a draft it created unannounced.
+// submission notice under today's condition) and leaves a draft it
+// created unannounced.
 func TestHeldWriteNotifiesNothing(t *testing.T) {
 	db := newFormsDB(t)
 	mustWrite(t, db, heldAt("s1", formsNow))
 	if c := countRows(t, db, `SELECT COUNT(*) FROM notifications`); c != 0 {
 		t.Fatalf("%d notifications after a held write that created its draft, want 0", c)
 	}
-	if bits, check := heldNotice(t, db, "s1"); bits != 2 || check != checkPending {
-		t.Fatalf("held_notice, spam_check = %d, %+v; want 2, pending", bits, check)
+	if bits, check := heldNotice(t, db, "s1"); bits != 0 || check != checkPending {
+		t.Fatalf("held_notice, spam_check = %d, %+v; want 0, pending", bits, check)
 	}
 	if a := draftAnnounced(t, db, "contact"); a != 0 {
 		t.Fatalf("draft_announced = %d, want 0", a)
-	}
-	// A second held write to the unannounced draft owes nothing new.
-	mustWrite(t, db, heldAt("s2", formsNow.Add(time.Minute)))
-	if bits, _ := heldNotice(t, db, "s2"); bits != 0 {
-		t.Fatalf("held_notice of a draft's later submission = %d, want 0", bits)
 	}
 
 	db = notifyingDB(t)

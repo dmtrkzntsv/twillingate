@@ -324,14 +324,6 @@ func TestTransportErrorsAreReturned(t *testing.T) {
 	if _, err := New(f.client(false, true)).Classify(context.Background(), sentinelInput()); !errors.As(err, &he) || he.Status != http.StatusBadGateway {
 		t.Fatalf("err = %v, want the 502 as an ai.HTTPError", err)
 	}
-
-	off := errors.New("spam filter off")
-	ctx := ai.WithBeforeSend(context.Background(), func(context.Context) error { return off })
-	f = newFake(t, chatReply(`{"spam_probability":0.9}`))
-	v, err := New(f.client(true, false)).Classify(ctx, sentinelInput())
-	if !errors.Is(err, off) || v.Answered || v.Spam {
-		t.Fatalf("verdict, err = %+v, %v; want the BeforeSend refusal", v, err)
-	}
 }
 
 func TestNewPrefersDecisions(t *testing.T) {

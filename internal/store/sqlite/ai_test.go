@@ -13,7 +13,7 @@ var aiNow = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 func aiConn(account, refresh string) store.AIConnection {
 	at := aiNow
 	return store.AIConnection{Issuer: "https://cloud.example", Instance: "acme", ClientID: "client-1",
-		Account: account, RefreshToken: refresh, ConnectedAt: &at, RefreshedAt: &at}
+		Account: account, RefreshToken: refresh, RefreshedAt: &at}
 }
 
 func readConn(t *testing.T, db *DB) store.AIConnection {
@@ -61,7 +61,7 @@ func TestInstallAIConnectionIsConditionalOnGeneration(t *testing.T) {
 	}
 	c := readConn(t, db)
 	if c.Generation != 1 || c.RefreshToken != "rt-1" || c.Account != "acct-1" || c.Issuer != "https://cloud.example" ||
-		c.Instance != "acme" || c.ClientID != "client-1" || c.ConnectedAt == nil || !c.ConnectedAt.Equal(aiNow) {
+		c.Instance != "acme" || c.ClientID != "client-1" || c.RefreshedAt == nil || !c.RefreshedAt.Equal(aiNow) {
 		t.Fatalf("after install: %+v", c)
 	}
 	// A second install from the same starting generation lost the race.

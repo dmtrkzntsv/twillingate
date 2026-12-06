@@ -27,7 +27,7 @@ func TestAIConnStoreCarriesTheRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn := ai.Connection{Issuer: "https://cloud.example", Instance: "acme", ClientID: "c", Account: "alice",
-		RefreshToken: "rt", GrantID: "g1", ConnectedAt: &now, RefreshedAt: &now}
+		RefreshToken: "rt", GrantID: "g1", RefreshedAt: &now}
 	if _, ok, err := a.InstallAIConnection(ctx, 0, conn); err != nil || !ok {
 		t.Fatalf("install: %v %v", ok, err)
 	}

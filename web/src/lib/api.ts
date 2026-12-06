@@ -291,8 +291,6 @@ export interface Project {
   /** When it was archived (RFC 3339); absent while live. */
   archived_at?: string
   allowed_origins: string[]
-  /** Whether the project's new form submissions are checked for spam; on unless it turned the check off. */
-  spam_filter?: boolean
 }
 
 /** One origin's availability monitor; empty strings mean unknown. */
@@ -468,8 +466,6 @@ interface UsageResponse {
 export interface CreateProjectBody {
   name: string
   allowed_origins?: string[]
-  /** update_project only: turns the spam check of the project's new form submissions on or off. */
-  spam_filter?: boolean
 }
 
 export interface CreatedProject {

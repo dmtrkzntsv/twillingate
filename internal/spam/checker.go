@@ -3,7 +3,6 @@ package spam
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -45,19 +44,13 @@ type Store interface {
 	ApplySpamVerdict(ctx context.Context, c store.ClaimedCheck, v store.SpamVerdict, now time.Time) (bool, error)
 	GiveUpSpamChecks(ctx context.Context, now time.Time, limit int) (int, error)
 	ReleaseUnchecked(ctx context.Context, c store.ClaimedCheck, now time.Time) error
-	ProjectSpamFilter(ctx context.Context, projectID int64) (bool, error)
 }
-
-// errNotPermitted aborts a call whose project turned its filter off, or
-// whose filter could not be read, right before the request.
-var errNotPermitted = errors.New("spam: the project's spam filter is off or unreadable")
 
 // Checker checks held submissions in the background and fails open: a
 // row nobody judged in time is released as genuine by the sweep, which
 // runs on its own ticker, never behind a model call, and whether or not AI
-// is configured. Workers claim rows (each once), ask the classifier with
-// the project's filter re-read right before every request, and write each
-// verdict in its own short transaction. Run it in one process only, the
+// is configured. Workers claim rows (each once), ask the classifier, and
+// write each verdict in its own short transaction. Run it in one process only, the
 // one that writes the event files.
 type Checker struct {
 	st     Store
@@ -228,7 +221,7 @@ func (c *Checker) check(ctx context.Context, cc store.ClaimedCheck) {
 	}
 	call, cancel := context.WithTimeout(ctx, min(c.callTimeout, left-callMargin))
 	defer cancel()
-	v, err := c.cls.Classify(ai.WithBeforeSend(call, c.permit(cc.ProjectID)), inputOf(cc))
+	v, err := c.cls.Classify(call, inputOf(cc))
 	switch {
 	case err == nil:
 		var score *float64
@@ -248,32 +241,10 @@ func (c *Checker) check(ctx context.Context, cc store.ClaimedCheck) {
 		}
 	case ctx.Err() != nil:
 		// Shutting down: the sweep releases the row at its deadline.
-	case call.Err() != nil:
-		// The call's own time ran out (the filter read included): a failed
-		// call, left pending for the sweep, never released as unchecked.
-		c.failed(cc, err)
-	case errors.Is(err, errNotPermitted):
-		c.releaseUnchecked(ctx, cc)
 	default:
+		// A failed call, its own time running out included: left pending
+		// for the sweep, never released as unchecked.
 		c.failed(cc, err)
-	}
-}
-
-// permit is the hook the AI client calls right before each request: the
-// project's spam_filter as the database has it now, not as ingest saw it.
-func (c *Checker) permit(projectID int64) func(context.Context) error {
-	return func(ctx context.Context) error {
-		on, err := c.st.ProjectSpamFilter(ctx, projectID)
-		if err := ctx.Err(); err != nil {
-			return err // out of time, not a refusal: the row stays pending
-		}
-		if err != nil {
-			return fmt.Errorf("%w: %w", errNotPermitted, err)
-		}
-		if !on {
-			return errNotPermitted
-		}
-		return nil
 	}
 }
 

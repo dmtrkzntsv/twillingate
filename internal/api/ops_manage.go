@@ -26,7 +26,6 @@ type updateProjectIn struct {
 	ProjectID      int64    `json:"project_id" jsonschema:"project id; call list_projects first"`
 	Name           string   `json:"name,omitempty" jsonschema:"new display name; omit to keep"`
 	AllowedOrigins []string `json:"allowed_origins,omitempty" jsonschema:"replaces the whole list; an explicit [] clears it; omit to keep"`
-	SpamFilter     *bool    `json:"spam_filter,omitempty" jsonschema:"true or false: check this project's new form submissions for spam (when the instance has AI configured); on by default; omit to keep"`
 }
 
 type projectToolOut struct {
@@ -78,7 +77,7 @@ func (h *host) createProject(ctx context.Context, in createProjectIn) (projectTo
 func (h *host) updateProject(ctx context.Context, in updateProjectIn) (projectToolOut, error) {
 	p, err := h.ops.UpdateProject(ctx, actorFrom(ctx), manage.ProjectSpec{
 		ID: in.ProjectID, Name: in.Name,
-		AllowedOrigins: in.AllowedOrigins, SpamFilter: in.SpamFilter})
+		AllowedOrigins: in.AllowedOrigins})
 	if err != nil {
 		return projectToolOut{}, h.projectErr(ctx, in.ProjectID, err)
 	}

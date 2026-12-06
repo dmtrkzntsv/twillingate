@@ -137,10 +137,6 @@ type RegistryProject struct {
 	Archived       bool
 	ArchivedAt     string // RFC 3339 UTC, "" = live
 	SortKey        string // its place in the order (migration 034)
-	// SpamFilter (migration 053): loaded always non-nil. On a write, nil
-	// keeps the stored value (a new project gets the default, on) and a
-	// value sets it.
-	SpamFilter *bool
 	// MonitorOrigins, on UpdateProject only, is nil when the origins did not
 	// change, else the origins a monitor may now use (none: empty, not nil).
 	// A monitor on any other is deleted in the same transaction (audited
@@ -515,12 +511,9 @@ type Store interface {
 	GiveUpSpamChecks(ctx context.Context, now time.Time, limit int) (int, error)
 	// ReleaseUnchecked releases c without a check (spam_check NULL: never
 	// subject to one), only while it is pending under the same claim and
-	// within the deadline: the project turned its filter off, or AI is
+	// within the deadline: the submission does not read, or AI is
 	// unavailable.
 	ReleaseUnchecked(ctx context.Context, c ClaimedCheck, now time.Time) error
-	// ProjectSpamFilter reads a live project's spam_filter from the
-	// database; ErrNotFound for an unknown or archived project.
-	ProjectSpamFilter(ctx context.Context, projectID int64) (bool, error)
 
 	// The cloud AI connection (spec §6.1, ai.go). AIConnection reads the
 	// one row, the zero value when there is none.

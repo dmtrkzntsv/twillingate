@@ -1,6 +1,6 @@
 # Form spam filter, AI through the cloud
 
-Status: revised after review (Codex, rounds 1–3); authentication revised (revision 4: AI handoff code in the console's sign-in response; owner asked for no Connect button, 2026-12-05). Two repositories: twillingate
+Status: revised after review (Codex, rounds 1–3); authentication revised (revision 4: AI handoff code in the console's sign-in response; owner asked for no Connect button, 2026-12-05); one switch per instance (revision 5: the owner's decision, 2026-12-06: `SPAM_FILTER` is the only switch, with no per-project `spam_filter`; with it on and AI available, every project's new submissions are checked). Two repositories: twillingate
 (this one) and twillingate-cloud
 (`/home/dmitry/dev/twillingate/twillingate-cloud`, current code on
 `origin/main`).
@@ -123,12 +123,13 @@ Migration (next number) on `submissions`:
 | `spam_score REAL NULL` | the AI's probability (0–1), when the AI answered |
 | `spam_check TEXT NULL` | `pending` (waiting for the AI), `done`, `failed` (gave up); NULL = never subject to a check (all existing rows) |
 | `spam_claimed_at TEXT NULL` | when a worker started its AI call for the row (the claim; §5.4) |
-| `held_notice INTEGER NOT NULL DEFAULT 0` | bit 1: a submission notification is owed and not yet delivered; bit 2: this write created its draft form |
+| `held_notice INTEGER NOT NULL DEFAULT 0` | bit 1, its only bit: a submission notification is owed and not yet delivered (whether a draft is announced is the form's `draft_announced`) |
 
 On `forms`: `draft_announced INTEGER NOT NULL DEFAULT 1` (existing forms
 count as announced; a draft created by a held submission starts at 0).
 
-On `projects`: `spam_filter INTEGER NOT NULL DEFAULT 1`.
+No column on `projects`: there is no per-project switch (owner's decision,
+2026-12-06); `SPAM_FILTER` (§5.1) decides for every project.
 
 Indexes: partial `(project_id, form, spam_at) WHERE spam_at IS NOT NULL`;
 partial `(received_at) WHERE spam_check = 'pending'`.
@@ -179,11 +180,11 @@ value next to `purge_after_days` (`internal/reporting/read.go`).
 `WriteSubmission` does more than insert the row; each piece gets a rule.
 
 **When is a submission held?** At write, when AI is available (§5.1, and for
-`twillingate://` a live connection, §6) and the project's `spam_filter` is
-on. Then `spam_check='pending'` and nothing is notified at write; instead
+`twillingate://` a live connection, §6), for every project. Then
+`spam_check='pending'` and nothing is notified at write; instead
 `held_notice` records what would have been sent: bit 1 when the form is
-approved, active and `notify=1` (the existing condition), bit 2 when this
-write created the draft form (and the form gets `draft_announced=0`).
+approved, active and `notify=1` (the existing condition). A draft form the
+write created gets `draft_announced=0`.
 
 **Release** delivers what a row still owes, exactly once, in the same
 transaction as the transition that causes it:
@@ -253,7 +254,8 @@ lost). The deadline is short (§5.4).
 - `get_submission`, `find_submissions`: the `spam` object.
 - `list_forms`: `spam_submissions`.
 - `export_submissions` (CSV): `view` like `list_submissions`.
-- `update_project`: `spam_filter` boolean; `list_projects` shows it.
+- No per-project field: `update_project` and `list_projects` do not carry
+  one (owner's decision, 2026-12-06).
 - `ai_status` (MCP) / `GET /api/ai`: `{configured, mode:
   "openrouter"|"cloud"|null, connected, account, models: {chat, decision},
   last_error, paused}` (`paused`: connected, but the cloud is briefly unreachable and new submissions go straight to the inbox).
@@ -279,9 +281,9 @@ the migration needs a note.
   as spam manually", then "Eligible for permanent deletion on <date>".
 - Pending rows: "Checking…" in the list and the drawer.
 - Project settings, Overview tab (`/projects/:id/settings`): a **Spam
-  filter** card. The switch is always editable (so a project can be
-  excluded before AI is connected). A line gives the effective state (on
-  and working, on but AI not connected, off). The card states exactly what is sent
+  filter** card with no switch (`SPAM_FILTER` decides for the instance,
+  owner's decision 2026-12-06). A line gives the effective state (on and
+  working, on but AI not connected or paused, off on this instance). The card states exactly what is sent
   (site, form name and description, page path, referrer host, country,
   field names and values; "What gets sent") and to whom (OpenRouter and the model provider it routes to,
   through twillingate cloud when hosted; twillingate keeps none of it
@@ -328,11 +330,12 @@ twillingate://?model=<m>&decision_model=<d>
 instance, on top of `AI_DSN` (owner's request, 2026-12-05): `AI_DSN` says
 where AI calls go, `SPAM_FILTER=on` says this instance sends its form
 submissions there. `on` without `AI_DSN` refuses to boot. With it off no
-submission is held or sent, manual spam works, the project switch is shown
-disabled with "The spam filter is off on this instance", and the handoff
+submission is held or sent, manual spam works, the project's card says
+"The spam filter is off on this instance", and the handoff
 route answers 204 and redeems nothing (§6.1). Hosted instances get it as a plain winterflow value
 from the portal's `INSTANCE_SPAM_FILTER` (§7.5), the same for every
-instance for now.
+instance for now. It is the only switch: there is no per-project one
+(owner's decision, 2026-12-06).
 
 "AI available" means: `SPAM_FILTER=on`, `AI_DSN` set, and for
 `twillingate://` a connection that is not broken.
@@ -418,12 +421,9 @@ dispatcher and jobs, `internal/app/app.go`), so there is exactly one.
   than 3 s left is left to the sweep. Network I/O is never inside a SQLite
   transaction. Each sweep drains successive bounded batches until none is
   overdue.
-- **Permission right before every send**: the AI client calls a
-  `BeforeSend(ctx) error` hook immediately before each HTTP request it
-  makes, the schema-fallback retry included; the checker's hook reads the
-  project's `spam_filter` from the database (not the registry snapshot).
-  Off, or unreadable: the call is abandoned, the row released locally with
-  `spam_check=NULL`, nothing (more) is sent.
+- No permission re-read before a send: with one instance switch, which
+  changes only with a restart, there is no per-project setting to read
+  again (revision 5 removed the `BeforeSend` hook with it).
 - Apply each verdict in its own short transaction, conditional on
   `spam_check='pending'`, the same `spam_claimed_at`, and `received_at`
   within the deadline (so a verdict that waited on SQLite past the deadline
@@ -480,13 +480,12 @@ Only with `AI_DSN=twillingate://…` and `SPAM_FILTER=on` (§5.1).
    200. A lost install race answers 409; its grant needs no cleanup (the
    next redemption replaces it at the cloud, §7.1).
 5. **No Connect, no Disconnect.** The console shows status only. To stop
-   AI on an instance, set `SPAM_FILTER=off` (or turn projects' switches
-   off). Revoking the grant in the cloud's Connected apps stops it until
+   AI on an instance, set `SPAM_FILTER=off`. Revoking the grant in the cloud's Connected apps stops it until
    the owner's next completed console sign-in, which offers a new handoff.
 
 Table `ai_connection` (one row once AI was ever used: `generation`,
 `issuer`, `instance`, `client_id`, `account`, `refresh_token`,
-`connected_at`, `refreshed_at`, `broken_at`, `last_error`). The access
+`grant_id`, `redeeming_until`, `refreshed_at`, `broken_at`, `last_error`). The access
 token lives only in the checker process's memory. Before any use, the
 stored `issuer` and `instance` must match the current configuration;
 otherwise the connection is treated as absent. Revision 1's

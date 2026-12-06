@@ -152,12 +152,11 @@ func cmdProject(args []string, stdout io.Writer) int {
 		var origins multiFlag
 		sf.Var(&origins, "origin", "allowed origin, replaces the whole list (repeatable)")
 		clearOrigins := sf.Bool("clear-origins", false, "remove every allowed origin")
-		spamFilter := sf.Bool("spam-filter", true, "check new form submissions for spam: -spam-filter=false turns it off; left out keeps the current value")
 		if err := sf.Parse(subArgs); err != nil {
 			return 2
 		}
 		if *id == 0 {
-			fmt.Fprintln(stdout, "usage: twillingate project update -id <id> [-name ...] [-origin ... | -clear-origins] [-spam-filter[=false]]")
+			fmt.Fprintln(stdout, "usage: twillingate project update -id <id> [-name ...] [-origin ... | -clear-origins]")
 			return 2
 		}
 		if *clearOrigins && len(origins) > 0 {
@@ -171,11 +170,6 @@ func cmdProject(args []string, stdout io.Writer) int {
 		if *clearOrigins {
 			spec.AllowedOrigins = []string{}
 		}
-		sf.Visit(func(f *flag.Flag) {
-			if f.Name == "spam-filter" {
-				spec.SpamFilter = spamFilter
-			}
-		})
 		p, err := ops.UpdateProject(ctx, "cli", spec)
 		if err != nil {
 			fmt.Fprintln(stdout, err)

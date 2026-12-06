@@ -21,7 +21,6 @@ CREATE TABLE ai_connection (
   refresh_token   TEXT,
   grant_id        TEXT NOT NULL DEFAULT '',
   redeeming_until TEXT,
-  connected_at    TEXT,
   refreshed_at    TEXT,
   broken_at       TEXT,
   last_error      TEXT NOT NULL DEFAULT ''

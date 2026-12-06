@@ -399,7 +399,7 @@ func (s *Server) handleForm(w http.ResponseWriter, r *http.Request) {
 	ev.Attributes = map[string]string{"form": name}
 	// Held for a spam check: notified, and its event written, once a
 	// verdict, a person or the deadline clears it.
-	hold := s.aiAvailable != nil && p.SpamFilter && s.aiAvailable()
+	hold := s.aiAvailable != nil && s.aiAvailable()
 	form, inserted, err := s.forms.WriteSubmission(ctx, store.NewSubmission{
 		Submission: store.Submission{
 			ProjectID: p.ID, ID: id, Form: name, ReceivedAt: received, Fields: body.fields,

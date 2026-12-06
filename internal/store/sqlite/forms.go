@@ -110,7 +110,6 @@ func (d *DB) WriteSubmission(ctx context.Context, n store.NewSubmission) (store.
 		// An existing form never reads the order: a bad key elsewhere in the
 		// project must not refuse its submissions. A new draft comes last.
 		var err error
-		var newDraft int64
 		form, err = scanForm(tx.QueryRowContext(ctx, `SELECT `+formColumns+` FROM forms WHERE project_id=? AND name=?`,
 			sub.ProjectID, sub.Form))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -120,13 +119,10 @@ func (d *DB) WriteSubmission(ctx context.Context, n store.NewSubmission) (store.
 			}
 			// Unannounced until a genuine submission (this one, unless
 			// held) announces it.
-			created, ierr := tx.ExecContext(ctx, `INSERT INTO forms (project_id, name, created_at, draft_until, sort_key, draft_announced)
+			_, ierr := tx.ExecContext(ctx, `INSERT INTO forms (project_id, name, created_at, draft_until, sort_key, draft_announced)
 				VALUES (?,?,?,?,?,0) ON CONFLICT DO NOTHING`,
 				sub.ProjectID, sub.Form, fmtTime(sub.ReceivedAt), fmtTime(n.DraftUntil), key)
 			if ierr != nil {
-				return ierr
-			}
-			if newDraft, ierr = created.RowsAffected(); ierr != nil {
 				return ierr
 			}
 			form, err = scanForm(tx.QueryRowContext(ctx, `SELECT `+formColumns+` FROM forms WHERE project_id=? AND name=?`,
@@ -169,10 +165,7 @@ func (d *DB) WriteSubmission(ctx context.Context, n store.NewSubmission) (store.
 		if n.Hold {
 			check = spamCheckPending
 			if notifies {
-				held |= heldSubmissionNotice
-			}
-			if newDraft == 1 {
-				held |= heldDraftCreated
+				held = heldSubmissionNotice
 			}
 		}
 		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO submissions
@@ -1087,15 +1080,11 @@ func (d *DB) SubmissionIDsMatching(ctx context.Context, projectID int64, search 
 		projectID, pattern)
 }
 
-// held_notice bits: what a held submission owes, delivered by releaseHeld.
-const (
-	// heldSubmissionNotice: a form_submission notification, as an unheld
-	// write would have sent (approved, active form with notify on).
-	heldSubmissionNotice = 1
-	// heldDraftCreated: the write created its draft form. Informational:
-	// release announces a draft by the form's draft_announced.
-	heldDraftCreated = 2
-)
+// heldSubmissionNotice is held_notice's one bit, delivered by releaseHeld:
+// a form_submission notification is owed, as an unheld write would have
+// sent (approved, active form with notify on). Whether a draft is
+// announced is the form's draft_announced, not the submission's.
+const heldSubmissionNotice = 1
 
 // spamCheckPending is spam_check while a submission waits for its check.
 const spamCheckPending = "pending"

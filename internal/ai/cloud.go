@@ -34,7 +34,6 @@ type Connection struct {
 	Account      string
 	RefreshToken string
 	GrantID      string
-	ConnectedAt  *time.Time
 	RefreshedAt  *time.Time
 	BrokenAt     *time.Time
 	LastError    string
@@ -661,7 +660,7 @@ func (s *CloudSource) handoff(base context.Context, sub, code, liveGrant string)
 		return false, refuse(ErrInvalid, "%v", err)
 	}
 	gen, ok, err := s.st.InstallAIConnection(ctx, conn.Generation, Connection{Issuer: s.cfg.Issuer, Instance: s.cfg.Instance,
-		ClientID: tr.ClientID, Account: sub, RefreshToken: tr.RefreshToken, GrantID: grant, ConnectedAt: &received, RefreshedAt: &received})
+		ClientID: tr.ClientID, Account: sub, RefreshToken: tr.RefreshToken, GrantID: grant, RefreshedAt: &received})
 	if err != nil {
 		s.cleanup(func(ctx context.Context) { s.revoke(ctx, tr.ClientID, tr.RefreshToken) })
 		return false, fmt.Errorf("ai: installing the connection: %w", err)
