@@ -27,6 +27,7 @@ export default function ConnectAgentGuide({ consoleURL }: { consoleURL?: string 
             <ul className="flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
               <li><strong className="font-medium text-foreground">claude.ai, Claude Desktop:</strong> Settings → Connectors → Add custom connector. Leave the client ID and secret empty.</li>
               <li><strong className="font-medium text-foreground">ChatGPT:</strong> add it as a connector, with OAuth authentication.</li>
+              <li><strong className="font-medium text-foreground">Gemini:</strong> Connect to an MCP server → Cloud MCP. Leave the client ID and secret empty.</li>
               <li><strong className="font-medium text-foreground">Claude Code:</strong> run this, then <code className="font-mono text-xs">/mcp</code> → Authenticate.</li>
             </ul>
             <CodeBlock value={`claude mcp add --transport http twillingate ${url}`} label="Copy Claude Code command" />

@@ -293,7 +293,8 @@ with the server's own `/mcp` address (`CONSOLE_URL`, else the page's address).
 
 - **claude.ai, Claude Desktop:** Settings → Connectors → **Add custom
   connector**, URL `https://twillingate.example.com/mcp`, client id and
-  secret empty. **ChatGPT:** same URL, OAuth authentication.
+  secret empty. **ChatGPT:** same URL, OAuth authentication. **Gemini:**
+  connect an MCP server → **Cloud MCP**, same URL, client id and secret empty.
 - **Claude Code:** `claude mcp add --transport http twillingate https://twillingate.example.com/mcp`,
   then `/mcp` → *Authenticate*; **Codex:** add the URL as an MCP server and
   authenticate. **Any other MCP client** uses the same URL: if its login
