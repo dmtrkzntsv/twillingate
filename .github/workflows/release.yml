@@ -34,7 +34,7 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       # Full history for the tag lookup below.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
       - id: tag
         # Blank input takes the next patch; a minor or a major is typed out at
@@ -69,10 +69,10 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with: { go-version-file: go.mod, cache: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
       # VERSION explicitly: the Makefile default is `git describe`, and the
       # tag does not exist yet, so the binaries would report the previous
@@ -96,7 +96,7 @@ jobs:
           "$RUNNER_TEMP/amd64/twillingate" version | tee -a "$GITHUB_STEP_SUMMARY" | grep -qF "$TAG"
           SMOKE_BIN="$RUNNER_TEMP/amd64/twillingate" ./scripts/smoke.sh
       # The release job publishes these exact files.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/*.tar.gz
@@ -105,7 +105,7 @@ jobs:
       # The r2 job publishes this folder, which make dist staged with
       # make ship-dist: the same binaries, flat, with ship's unit template
       # and env example (deploy/ship/).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ship
           path: dist/ship/
@@ -120,8 +120,8 @@ jobs:
       contents: read
       actions: write # prune superseded Go caches
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with: { go-version-file: go.mod, cache: false }
       # Same cache as ci.yml. Not setup-go's built-in cache: that keys on
       # go.sum alone, so it is a snapshot from the last dependency change and
@@ -129,7 +129,7 @@ jobs:
       # prefix starts each run from the newest entry. Pull requests only
       # restore; this job, on main, is the one that saves, so its entry is
       # visible to every pull request.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cache/go-build
@@ -138,7 +138,7 @@ jobs:
           restore-keys: |
             go-${{ hashFiles('go.sum') }}-
             go-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
       # The fast gate first (vet, coverage), then the full
       # suite under the race detector. -race slows the SQLite-backed packages
@@ -148,7 +148,7 @@ jobs:
       - run: make test
       # Saved here: this cache holds what make check compiles, which is what
       # the pull request jobs run. The build jobs keep none.
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         with:
           path: |
             ~/.cache/go-build
@@ -180,9 +180,9 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
       # The gha layer cache below skips everything up to `COPY . .`, but the
       # go build after it reruns on every commit, and from a cold compiler
       # cache it cost ~60s. The Dockerfile mounts /root/.cache/go-build; this
@@ -194,7 +194,7 @@ jobs:
       # the Go caches, so every release saves and restores the newest; one
       # cache holds both architectures' objects.
       - id: go-build-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: docker-go-build
           key: docker-go-build-${{ github.sha }}
@@ -204,7 +204,7 @@ jobs:
           builder: ${{ steps.buildx.outputs.name }}
           cache-map: '{"docker-go-build": "/root/.cache/go-build"}'
           skip-extraction: ${{ steps.go-build-cache.outputs.cache-hit }}
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -213,7 +213,7 @@ jobs:
       # whose release then failed. The digest goes to the release job.
       - id: push
         name: twillingate
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: runtime
@@ -240,9 +240,9 @@ jobs:
       # Full history: changelogithub derives the previous tag from the log to
       # decide which commits the notes cover. A shallow clone sees no earlier
       # tag and would restate the whole history in every release.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: dist, path: dist }
       - name: checksums
         run: cd dist && sha256sum twillingate-linux-*.tar.gz > SHA256SUMS
@@ -263,7 +263,7 @@ jobs:
       # After the release, so the binaries never wait on the registry. Names
       # the multi-arch index the image job pushed by digest; nothing is
       # rebuilt.
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -296,8 +296,8 @@ jobs:
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { name: ship, path: dist/ship }
       - uses: dmtrkzntsv/ship@v0
       - run: make ship-publish VERSION="$TAG" CHANNELS=latest

@@ -113,8 +113,9 @@ var retired = []struct{ key, why string }{
 //	oauth://<issuer-host>[/path][?resource=<url>][&audience=<aud>]
 //
 // password= on token:// turns on the browser login server, which needs a
-// resource URL. Callbacks are allowed by host: loopback, claude.ai and
-// chatgpt.com always, and each redirect= adds one more. In token and oauth
+// resource URL. Callbacks are allowed by host: loopback, claude.ai,
+// chatgpt.com and Gemini's Google relay hosts always, and each redirect=
+// adds one more. In token and oauth
 // modes resource defaults to CONSOLE_URL (itself defaulting to INGEST_URL)
 // and must be an origin (scheme://host[:port], no path): one identifier covers /mcp and /api/.
 // The oauth issuer is https://<host>[/path] and audience defaults to the
@@ -131,7 +132,7 @@ type ConsoleConfig struct {
 	Issuer        string
 	Audience      string
 	Token         string
-	RedirectHosts []string      // token:// redirect=, callback hosts beyond loopback, claude.ai and chatgpt.com
+	RedirectHosts []string      // token:// redirect=, callback hosts beyond loopback and the built-in web connectors
 	Password      string        // token:// password=; set, it turns on the login server
 	QueryTimeout  time.Duration // CONSOLE_QUERY_TIMEOUT, default 30s
 	QueryMaxRows  int           // CONSOLE_QUERY_ROWS_MAX, default 1000

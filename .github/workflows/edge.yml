@@ -45,11 +45,11 @@ jobs:
       # binaries report `git describe`, the last release plus the commits
       # since (v0.27.1-3-g20c3b2f), which tells one edge build from another
       # and from the release.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: main, fetch-depth: 0 }
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with: { go-version-file: go.mod, cache: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
       # VERSION explicitly, without the Makefile default's --dirty: a file
       # the build leaves behind must not mark the binaries.
@@ -71,7 +71,7 @@ jobs:
           done
           dist/ship/twillingate-linux-amd64 version | tee -a "$GITHUB_STEP_SUMMARY" | grep -qF "$EDGE_VERSION"
           SMOKE_BIN="$PWD/dist/ship/twillingate-linux-amd64" ./scripts/smoke.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ship
           path: dist/ship/
@@ -84,7 +84,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # For the Makefile only; nothing here is built or run from the tree.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: main }
       # A re-run of this job alone would publish the folder an earlier
       # attempt built. Once main has moved past it, a newer run owns edge.
@@ -98,7 +98,7 @@ jobs:
             echo "::notice::main has moved past $BUILT, which this run built; leaving edge to the newer run."
           fi
       - if: steps.head.outputs.current == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with: { name: ship, path: dist/ship }
       - if: steps.head.outputs.current == 'true'
         uses: dmtrkzntsv/ship@v0
