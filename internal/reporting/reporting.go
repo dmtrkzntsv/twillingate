@@ -72,6 +72,9 @@ type Options struct {
 	// as purge_after_days so a client can show when an archived user
 	// dashboard will be deleted. 0 means kept forever.
 	ArchivedDays int
+	// SpamDays is RETENTION_SPAM_DAYS, echoed as spam_purge_after_days
+	// beside purge_after_days. 0 means kept forever.
+	SpamDays int
 	// ConsoleURL is CONSOLE_URL as set, without falling back to INGEST_URL;
 	// the dashboards list hands it to the page, which falls back to its own
 	// address.
@@ -117,6 +120,7 @@ type Service struct {
 	now          func() time.Time
 	cache        *cache
 	archivedDays int
+	spamDays     int
 	shareBase    string
 	consoleURL   string
 	shares       *shareCache // the public /share/ routes' reads (share_cache.go)
@@ -143,6 +147,7 @@ func New(st Store, sql SQL, opt Options) *Service {
 	s := newService(st, sql, true, opt)
 	s.cache = newCache(opt.CacheAge, opt.RefreshAge, s.now)
 	s.archivedDays = opt.ArchivedDays
+	s.spamDays = opt.SpamDays
 	s.shareBase = strings.TrimRight(opt.ShareBaseURL, "/")
 	s.consoleURL = strings.TrimRight(opt.ConsoleURL, "/")
 	s.shares = newShareCache(s.now, shareImageBytes)

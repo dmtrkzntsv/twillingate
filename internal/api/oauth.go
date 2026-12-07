@@ -92,7 +92,7 @@ func (s *loginServer) verify(ctx context.Context, token string, req *http.Reques
 		jwt.WithAudience(s.resource), jwt.WithExpirationRequired()); err != nil {
 		return nil, auth.ErrInvalidToken
 	}
-	return &auth.TokenInfo{UserID: "mcp", Expiration: c.ExpiresAt.Time}, nil
+	return &auth.TokenInfo{UserID: staticUser, Expiration: c.ExpiresAt.Time}, nil
 }
 
 // authServerMetadata is RFC 8414's document. A local type rather than

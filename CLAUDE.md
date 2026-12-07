@@ -13,6 +13,8 @@ internal/api/        private API: MCP endpoint and REST routes, one auth
 internal/jobs/       daily pass: salt rotation, aggregation, prune, view rebuild
 internal/monitor/    availability checks, certificate and domain expiry, written as checks rows
 internal/pipeline/   write buffer between ingest and the store
+internal/ai/         model calls for the form spam filter: chat completions and decisions, at OpenRouter or through the cloud (AI_DSN)
+internal/spam/       the form spam classifier: prompt, verdict parsing and the checker that holds, scores and releases submissions
 internal/inbox/      notifications: the type vocabulary's rendering, failing-state tracking for the monitor, delivery to NOTIFY_URL
 internal/manage/     project registry snapshot and its audited operations
 internal/alerts/     metric alerts: definitions and templates, audited operations, evaluation, backtest and the loop
@@ -84,7 +86,7 @@ appear in the notes, so anything a user should read about needs one of the
 three published types. `!` before the colon (or a `BREAKING CHANGE:` footer)
 marks a breaking change. Scopes match the tree: `store`, `server`, `jobs`,
 `config`, `api`, `manage`, `pipeline`, `archive`, `geo`, `reporting`,
-`shared`, `sdk`, `web`, `cmd`, `deploy`, `ci`; omit for repo-wide changes.
+`shared`, `ai`, `spam`, `sdk`, `web`, `cmd`, `deploy`, `ci`; omit for repo-wide changes.
 
 Releases are cut by hand with `gh workflow run release.yml` (optional `version`
 input; blank means next patch). Pushing to `main` publishes no release, only the `edge` channel (below). Pre-1.0:
@@ -136,6 +138,13 @@ committed, since the Go server validates widgets against it: after changing a
 widget contract, commit the regenerated file, or CI's `web` job (typecheck,
 tests, build, then the drift check on that file) fails. Its `e2e` job runs
 the Playwright suite against a built binary (`cd web && npm run e2e`).
+
+`.github/workflows/ai-evals.yml` measures the form spam check against a real
+model (`go test -tags evals ./internal/spam`, decisions and chat) weekly, on
+demand and on pull requests touching `internal/spam/` or `internal/ai/`; it
+reads the provider from the repository secret `AI_DSN`
+(`openrouter://<key>@openrouter.ai`, the workflow adds the models) and skips
+without it. Never in `make check`.
 
 `make vuln` checks for known vulnerabilities, as `.github/workflows/vuln.yml`
 does on every pull request and weekly: `govulncheck` over the Go code (what

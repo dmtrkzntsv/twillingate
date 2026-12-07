@@ -1,0 +1,290 @@
+package sqlite
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/dmtrkzntsv/twillingate/internal/store"
+)
+
+var aiNow = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+
+func aiConn(account, refresh string) store.AIConnection {
+	at := aiNow
+	return store.AIConnection{Issuer: "https://cloud.example", Instance: "acme", ClientID: "client-1",
+		Account: account, RefreshToken: refresh, RefreshedAt: &at}
+}
+
+func readConn(t *testing.T, db *DB) store.AIConnection {
+	t.Helper()
+	c, err := db.AIConnection(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func install(t *testing.T, db *DB, gen int64, c store.AIConnection) (int64, bool) {
+	t.Helper()
+	installed, ok, err := db.InstallAIConnection(context.Background(), gen, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return installed, ok
+}
+
+func aiNotifications(t *testing.T, db *DB) []store.Notification {
+	t.Helper()
+	var out []store.Notification
+	for _, n := range listNotifications(t, db, store.NotificationFilter{}) {
+		if n.Type == store.NotifyAIDisconnected {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func TestAIConnectionAbsentIsZero(t *testing.T) {
+	db := newTestDB(t)
+	if c := readConn(t, db); c.Generation != 0 || c.RefreshToken != "" || c.Issuer != "" {
+		t.Errorf("no row: %+v, want the zero value", c)
+	}
+}
+
+func TestInstallAIConnectionIsConditionalOnGeneration(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	installed, ok := install(t, db, 0, aiConn("acct-1", "rt-1"))
+	if !ok || installed != 1 {
+		t.Fatalf("first install: ok=%v generation=%d", ok, installed)
+	}
+	c := readConn(t, db)
+	if c.Generation != 1 || c.RefreshToken != "rt-1" || c.Account != "acct-1" || c.Issuer != "https://cloud.example" ||
+		c.Instance != "acme" || c.ClientID != "client-1" || c.RefreshedAt == nil || !c.RefreshedAt.Equal(aiNow) {
+		t.Fatalf("after install: %+v", c)
+	}
+	// A second install from the same starting generation lost the race.
+	if _, ok := install(t, db, 0, aiConn("acct-2", "rt-2")); ok {
+		t.Fatal("install at a moved generation went through")
+	}
+	if c := readConn(t, db); c.RefreshToken != "rt-1" || c.Generation != 1 {
+		t.Fatalf("a lost install changed the row: %+v", c)
+	}
+	// Broken, then replaced: the new one is not broken, at the next generation.
+	if _, err := db.BreakAIConnection(ctx, 1, "refused", aiNow); err != nil {
+		t.Fatal(err)
+	}
+	installed, ok = install(t, db, 1, aiConn("acct-2", "rt-2"))
+	if !ok || installed != 2 {
+		t.Fatalf("replace: ok=%v generation=%d", ok, installed)
+	}
+	if c := readConn(t, db); c.Generation != 2 || c.BrokenAt != nil || c.LastError != "" || c.RefreshToken != "rt-2" {
+		t.Fatalf("after replace: %+v", c)
+	}
+}
+
+func TestRotateAIRefreshIsConditional(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	install(t, db, 0, aiConn("acct", "rt-1"))
+	if err := db.SetAIError(ctx, 1, "temporarily unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	later := aiNow.Add(time.Hour)
+	if ok, err := db.RotateAIRefresh(ctx, 1, "rt-2", "", later); err != nil || !ok {
+		t.Fatalf("rotate: ok=%v err=%v", ok, err)
+	}
+	c := readConn(t, db)
+	if c.RefreshToken != "rt-2" || c.RefreshedAt == nil || !c.RefreshedAt.Equal(later) || c.LastError != "" {
+		t.Fatalf("after rotate: %+v", c)
+	}
+	// A stale generation lands nowhere.
+	if ok, _ := db.RotateAIRefresh(ctx, 0, "rt-stale", "", later); ok {
+		t.Error("rotate at a stale generation went through")
+	}
+	// Nor on a broken connection, or on a row that holds only a lease.
+	db.BreakAIConnection(ctx, 1, "refused", later)
+	if ok, _ := db.RotateAIRefresh(ctx, 1, "rt-3", "", later); ok {
+		t.Error("rotate on a broken connection went through")
+	}
+	if c := readConn(t, db); c.RefreshToken != "rt-2" {
+		t.Errorf("refresh token after the refused rotations: %q", c.RefreshToken)
+	}
+	leased := newTestDB(t)
+	if ok, err := leased.LeaseAIRedeem(ctx, aiNow, aiNow.Add(time.Minute)); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if ok, _ := leased.RotateAIRefresh(ctx, 0, "rt-x", "", later); ok {
+		t.Error("rotate on a lease-only row went through")
+	}
+}
+
+func TestBreakAIConnectionNotifiesOnceAndOnlyAtItsGeneration(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	install(t, db, 0, aiConn("acct", "rt-1"))
+	// A stale generation changes nothing.
+	if ok, err := db.BreakAIConnection(ctx, 0, "stale", aiNow); err != nil || ok {
+		t.Fatalf("stale break: ok=%v err=%v", ok, err)
+	}
+	if c := readConn(t, db); c.BrokenAt != nil || c.LastError != "" {
+		t.Fatalf("a stale break marked the row: %+v", c)
+	}
+	if ns := aiNotifications(t, db); len(ns) != 0 {
+		t.Fatalf("stale break notified: %v", ns)
+	}
+	if ok, err := db.BreakAIConnection(ctx, 1, "the grant was revoked", aiNow); err != nil || !ok {
+		t.Fatalf("break: ok=%v err=%v", ok, err)
+	}
+	if ok, err := db.BreakAIConnection(ctx, 1, "again", aiNow.Add(time.Minute)); err != nil || ok {
+		t.Fatalf("second break: ok=%v err=%v", ok, err)
+	}
+	c := readConn(t, db)
+	if c.BrokenAt == nil || !c.BrokenAt.Equal(aiNow) || c.LastError != "the grant was revoked" {
+		t.Fatalf("after break: %+v", c)
+	}
+	ns := aiNotifications(t, db)
+	if len(ns) != 1 || ns[0].ProjectID != 0 || ns[0].Fields["reason"] != "the grant was revoked" || !ns[0].CreatedAt.Equal(aiNow) {
+		t.Fatalf("notifications: %+v, want one with the reason", ns)
+	}
+	// A reconnect then a break again notifies again.
+	install(t, db, 1, aiConn("acct", "rt-2"))
+	if ok, _ := db.BreakAIConnection(ctx, 2, "expired", aiNow); !ok {
+		t.Fatal("break after a reconnect did not transition")
+	}
+	if ns := aiNotifications(t, db); len(ns) != 2 {
+		t.Fatalf("notifications after a second break: %d, want 2", len(ns))
+	}
+	// Nothing to break when never connected.
+	db2 := newTestDB(t)
+	if ok, err := db2.BreakAIConnection(ctx, 0, "x", aiNow); err != nil || ok {
+		t.Fatalf("break with no row: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestSetAIErrorOnlyAtItsGeneration(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	install(t, db, 0, aiConn("acct", "rt-1"))
+	if err := db.SetAIError(ctx, 0, "stale"); err != nil {
+		t.Fatal(err)
+	}
+	if c := readConn(t, db); c.LastError != "" {
+		t.Fatalf("stale error recorded: %q", c.LastError)
+	}
+	if err := db.SetAIError(ctx, 1, "HTTP 503"); err != nil {
+		t.Fatal(err)
+	}
+	if c := readConn(t, db); c.LastError != "HTTP 503" || c.BrokenAt != nil {
+		t.Fatalf("error: %+v", c)
+	}
+	// A broken connection keeps the reason it broke.
+	db.BreakAIConnection(ctx, 1, "revoked", aiNow)
+	if err := db.SetAIError(ctx, 1, "HTTP 502"); err != nil {
+		t.Fatal(err)
+	}
+	if c := readConn(t, db); c.LastError != "revoked" {
+		t.Fatalf("a broken connection's reason was overwritten: %q", c.LastError)
+	}
+}
+
+// Every write reports a failing database rather than claiming success.
+func TestAIConnectionErrors(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	install(t, db, 0, aiConn("acct", "rt"))
+	// A time that does not read.
+	if _, err := db.db.Exec(`UPDATE ai_connection SET broken_at='yesterday'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AIConnection(ctx); err == nil {
+		t.Error("an unreadable time read")
+	}
+	if _, _, err := db.InstallAIConnection(ctx, 1, aiConn("a", "b")); err == nil {
+		t.Error("install over an unreadable row succeeded")
+	}
+	db.db.Close()
+	if _, err := db.RotateAIRefresh(ctx, 1, "r", "", aiNow); err == nil {
+		t.Error("rotate on a closed database")
+	}
+	if _, err := db.BreakAIConnection(ctx, 1, "r", aiNow); err == nil {
+		t.Error("break on a closed database")
+	}
+}
+
+// The grant id (the access token's grant claim) is stored by an install
+// and kept or replaced by a rotation: an empty one keeps it.
+func TestAIGrantIDIsStored(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	c := aiConn("acct", "rt-1")
+	c.GrantID = "grant-1"
+	install(t, db, 0, c)
+	if got := readConn(t, db); got.GrantID != "grant-1" {
+		t.Fatalf("after install: %+v", got)
+	}
+	if ok, err := db.RotateAIRefresh(ctx, 1, "rt-2", "", aiNow); err != nil || !ok {
+		t.Fatalf("rotate: %v %v", ok, err)
+	}
+	if got := readConn(t, db); got.GrantID != "grant-1" || got.RefreshToken != "rt-2" {
+		t.Fatalf("a rotation with no grant: %+v", got)
+	}
+	if ok, err := db.RotateAIRefresh(ctx, 1, "rt-3", "grant-2", aiNow); err != nil || !ok {
+		t.Fatalf("rotate: %v %v", ok, err)
+	}
+	if got := readConn(t, db); got.GrantID != "grant-2" {
+		t.Fatalf("a rotation with a grant: %+v", got)
+	}
+}
+
+// The redeem lease: one holder at a time until it expires, written even
+// when there is no row yet (which still reads as not connected, at
+// generation 0), released only by its own holder.
+func TestLeaseAIRedeem(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	until := aiNow.Add(30 * time.Second)
+	if ok, err := db.LeaseAIRedeem(ctx, aiNow, until); err != nil || !ok {
+		t.Fatalf("first lease: %v %v", ok, err)
+	}
+	if c := readConn(t, db); c.Generation != 0 || c.RefreshToken != "" || c.Account != "" {
+		t.Fatalf("a lease alone: %+v, want not connected at generation 0", c)
+	}
+	if ok, err := db.LeaseAIRedeem(ctx, aiNow.Add(time.Second), aiNow.Add(31*time.Second)); err != nil || ok {
+		t.Fatalf("a lease while held: %v %v", ok, err)
+	}
+	// Another holder's release leaves it held.
+	if err := db.ReleaseAIRedeem(ctx, aiNow.Add(31*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := db.LeaseAIRedeem(ctx, aiNow.Add(2*time.Second), aiNow.Add(32*time.Second)); ok {
+		t.Fatal("another holder's release freed the lease")
+	}
+	// The first install at generation 0 still lands on the lease's row.
+	c := aiConn("acct", "rt-1")
+	c.GrantID = "grant-1"
+	if _, ok := install(t, db, 0, c); !ok {
+		t.Fatal("install over a lease-only row lost")
+	}
+	if err := db.ReleaseAIRedeem(ctx, until); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := db.LeaseAIRedeem(ctx, aiNow.Add(3*time.Second), aiNow.Add(33*time.Second)); err != nil || !ok {
+		t.Fatalf("a lease after its release: %v %v", ok, err)
+	}
+	// An expired lease is taken over; the connection is untouched by leases.
+	if ok, err := db.LeaseAIRedeem(ctx, aiNow.Add(34*time.Second), aiNow.Add(64*time.Second)); err != nil || !ok {
+		t.Fatalf("a lease after the last expired: %v %v", ok, err)
+	}
+	if got := readConn(t, db); got.Generation != 1 || got.RefreshToken != "rt-1" || got.GrantID != "grant-1" {
+		t.Fatalf("the connection after leases: %+v", got)
+	}
+	db.db.Close()
+	if _, err := db.LeaseAIRedeem(ctx, aiNow, until); err == nil {
+		t.Error("lease on a closed database")
+	}
+	if err := db.ReleaseAIRedeem(ctx, until); err == nil {
+		t.Error("release on a closed database")
+	}
+}

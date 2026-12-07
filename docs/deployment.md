@@ -157,6 +157,7 @@ The stream sends a keepalive every 15 seconds, well inside Cloudflare's
 | `RETENTION_FORMS_DRAFT_DAYS` | Days a form created by its first submission accepts submissions as a draft; unless approved by then, it refuses them and the daily pass archives it. Read when a draft is created or restored, so a change moves no existing draft's window. At least 1. Default 7. |
 | `ATTRIBUTION_DAYS` | How far before a form submission its source is looked for: the submitter's last visit with a referrer or a UTM that started within that many days (`docs/twillingate.md`, "Form submissions"). Read when a submission is attributed, about a minute after it arrives. From 1 to `RETENTION_DAYS`. Default 7, or `RETENTION_DAYS` when that is smaller. |
 | `RETENTION_ARCHIVED_DAYS` | Days after archiving that a project (with all its data and its widget shares), a dashboard, a widget, a widget share, a form (with its submissions), a form submission or an alert (with its evaluations) is deleted by the daily pass. 0 keeps archived items forever. Default 30. |
+| `RETENTION_SPAM_DAYS` | Days after a form submission was marked as spam that the daily pass deletes it, whether or not `RETENTION_ARCHIVED_DAYS` is 0. A spam row that was also archived goes at the earlier of its two deadlines. 0 keeps spam forever. Default 30. |
 | `CONSOLE_AUTH_DSN` | Authentication for the console (MCP, REST and the dashboards' data): `token://<token>?password=…` for the built-in browser login (see [The console](#the-console)), or `oauth://<issuer-host>` for your own identity provider. Unset, bare `serve` skips the console with a warning. |
 | `CONSOLE_ADDR` | Give the console its own listener. Defaults to `INGEST_ADDR` (shared). |
 | `CONSOLE_URL` | The console's public origin when it has a hostname of its own (`https://console.example.com`), no path. The login's resource, issuer and the dashboards' callback follow it, so that host needs no `redirect=` entry, and share links and the MCP address on the console's empty Projects page are built on it. Defaults to `INGEST_URL`. |
@@ -169,6 +170,8 @@ The stream sends a keepalive every 15 seconds, well inside Cloudflare's
 | `MONITOR_INTERVAL` | Seconds between a project's availability checks; fixed, 10 to 3600, default 120. A project gets one check per interval however many monitors it has: its enabled monitors take turns, so five of them are each checked every five intervals. At most 16 checks run at once, and a check that finds no free worker is skipped until its next slot. |
 | `MONITOR_TIMEOUT` | Seconds a site has to answer before the check counts as down; default 5, 1 to 60, below `MONITOR_INTERVAL`. Also the limit of the daily certificate read; the domain lookup keeps its own. |
 | `MONITOR_DISABLED` | `true` stops all monitoring: no check runs, no row is written, and a check on demand is refused (`list_monitors` says `paused`). Monitors can still be edited, and a manual check left pending is ended as one that did not run. Default `false`. |
+| `AI_DSN` | The model behind the form spam filter. `openrouter://<key>@openrouter.ai?model=<model>&decision_model=<model>` calls OpenRouter with your key (chat completions at `/api/v1/chat/completions`, decisions at `/api/alpha/decisions`); `twillingate://?model=<model>&decision_model=<model>` calls the twillingate cloud with the grant the owner's console sign-in hands over, with no host and no key in the DSN: it needs `CONSOLE_AUTH_DSN=oauth://<cloud host>` and calls that issuer's `/ai/v1/chat/completions` and `/ai/v1/decisions`. At least one of `model` and `decision_model`; an empty one turns that kind off. `json=0` stops sending the reply's JSON schema to chat models that refuse one (on by default; a model that answers that it does not support it gets the prompt alone from then on). What is sent, per held submission: the site's host, the form's name, description and expected field names, the page path, the referrer's host, the country and the submitted fields, each value cut to 1,000 characters and the whole to 4 KB; never the submission's id, IP address, visitor hash, user id or install id. Prompts and replies are never logged. No redirect is followed, and plain http goes only to `localhost`, `127.0.0.1` or `[::1]` (or to an `oauth+insecure://` issuer). Unset, AI is off and marking spam by hand still works; set, nothing is checked until `SPAM_FILTER=on`. A parameter other than these three, or an unparseable value, refuses the boot; the error never repeats the DSN. For `openrouter://`, use a dedicated OpenRouter key with a spending limit set at OpenRouter, so a flood of submissions cannot run up more than you allow; keep it in `twillingate.env`. Default empty. |
+| `SPAM_FILTER` | `on` turns the form spam check on for this instance, the only switch there is: every project's new submissions are sent to the model `AI_DSN` names. `off` (the default) sends nothing and holds nothing: marking spam by hand still works, each project's Spam filter card says the filter is off on this instance, and with `AI_DSN=twillingate://` the console's sign-in hands over no AI grant. `on` without `AI_DSN` refuses the boot; any value but `on` or `off` (any case) does too. Hosted instances get it from the portal. |
 | `NOTIFY_URL` | The one channel [notifications](#notifications) are sent to, as a URL in one of the formats below. Unset, they stay in the console's inbox only. A URL that does not parse refuses the boot; the error names the problem, never the URL. It holds secrets: keep it in `twillingate.env`, not in a unit file or a shell history. Default empty. |
 | `NOTIFY_REMIND_HOURS` | Hours between the reminders of a site still down, a certificate or domain still failing, or a silence alert still breached; whole hours, 1 to 168, default 4. |
 | `NOTIFY_BRIEF_OUTAGE_SECONDS` | An outage shorter than this, from the first failed check to the good one, is one `uptime_blip` notification ("was down for 45s") instead of a down and an up; the down waits until this long after the first failed check (or up to a minute more, when no check comes sooner). Whole seconds, 0 to 3600, default 60; 0 sends down and up for every outage. It only matters when checks of an origin come closer together than this (a short `MONITOR_INTERVAL`, a check on demand): with the default interval the second failed check already comes after it. |
@@ -183,6 +186,64 @@ The old names refuse the boot, naming their replacement: `LISTEN_ADDR`
 `REPORTING_CACHE_SECONDS` and `REPORTING_REFRESH_SECONDS` (see
 `deploy/UPGRADES.md`). The older `MCP_*` names are no longer checked; a
 leftover one is ignored, so rename any still in `twillingate.env`.
+
+### AI through twillingate cloud
+
+With `AI_DSN=twillingate://?model=…&decision_model=…` and `SPAM_FILTER=on`
+the spam filter's calls go to the cloud named by
+`CONSOLE_AUTH_DSN=oauth://<cloud host>`, and their use is attributed to the
+instance owner's account. There is no Connect or Disconnect: the instance
+gets its grant from the owner's console sign-in, for the whole instance,
+every project on it.
+
+1. When the owner signs in to the console, the cloud adds `ai_handoff` (a
+   one-time code, 10 minutes) and `ai_grant` (the id of the instance's live
+   AI grant, empty when none) to the sign-in's token response. The console
+   posts both to `POST /api/ai/handoff` with its fresh access token, in the
+   background: sign-in never waits for it, a network error or a 5xx is tried
+   again a few times, and the code is never kept in browser storage. Only a
+   person signed in through the cloud can post it: a static or API token
+   cannot.
+2. The instance declines (`204`) when its connection is usable and holds
+   the grant the cloud says is live, and when `SPAM_FILTER` is off.
+   Otherwise it takes a 30-second lease in the database (one redemption at
+   a time across processes; a second while it is held answers `409`) and
+   redeems the code at the cloud's `/oauth/token` (grant type
+   `urn:twillingate:params:oauth:grant-type:ai-handoff`, the console's
+   origin as `resource`). The cloud revokes any other AI grant of the
+   instance in the same step.
+3. It checks the access token (signed with a key from the cloud's
+   `/.well-known/jwks.json`, issued by the cloud, for its `/ai` audience,
+   for this instance, with the `ai` scope, for the account that signed in)
+   and stores the grant, with the cloud's AI client the answer names. A
+   code it already redeemed answers as it did the first time.
+
+The process that ingests refreshes the access token (an hour long) when it
+needs one and once a day in the daily pass, so a quiet instance stays inside
+the cloud's idle limit; the access token is only ever in that process's
+memory (and, for the first hour, in the one that redeemed it). A refusal for
+good (revoked from the cloud's Connected apps, expired, replayed, the
+account no longer the owner, or the client or instance gone at the cloud)
+marks the connection broken: AI stays off, one `ai_disconnected`
+notification is raised, and the owner's next sign-in to the console hands a
+new grant over. A cloud that cannot be reached, or an instance that is
+paused at the cloud, only pauses the checks until it is back; submissions
+held meanwhile are released as genuine at their 2 minutes. A connection
+stored for another issuer or instance name (the first label of the
+console's host) is ignored and never sent anywhere: after changing
+`CONSOLE_AUTH_DSN` or `CONSOLE_URL`, the owner's next sign-in sets it up
+again. To stop AI on an instance, set `SPAM_FILTER=off`.
+
+The stored refresh token sits in the SQLite file (`ai_connection`), so it is
+in every backup and Litestream copy and readable by anyone who can read the
+database, the SQL engine's volume mount included. It is not encrypted: there
+is no key outside that volume to encrypt it with. It can only spend AI
+credit on the cloud's proxy, within the account's weekly cap, for this
+instance; anyone holding the database already holds every submission; and
+it can be revoked from the cloud at any time. Each refresh rotates it, so
+restoring a backup older than the latest refresh shows as disconnected (the
+cloud refuses the replayed token) until the owner's next sign-in to the
+console.
 
 ### Notifications
 
@@ -751,6 +812,11 @@ litestream's restore drill) must be SQLite 3.35+ built with math functions:
 `events` calls `log()` and `ceil()`, and without them even
 `PRAGMA quick_check` fails with `unknown function: ceil()`. Debian 12's and
 Alpine's packages have them, as does the `litestream/litestream:0.5` image.
+
+A restored database's cloud AI connection (`AI_DSN=twillingate://`) is
+usually older than its latest refresh, so it shows as disconnected until the
+owner's next sign-in to the console hands a new grant over ([AI through
+twillingate cloud](#ai-through-twillingate-cloud)).
 
 Two things do not survive: the visitor salt (rotated daily anyway, so at
 most a day of continuity) and whatever arrived after the copy was taken,

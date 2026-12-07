@@ -317,7 +317,10 @@ type Store interface {
 	// stored: nothing changes, no second event). A form that is archived,
 	// a draft past draft_until or past closes_at at the submission's
 	// ReceivedAt refuses with ErrFormClosed, returned beside the form as
-	// it stands, and writes nothing.
+	// it stands, and writes nothing. With n.Hold the submission waits for
+	// a spam check (spam_check 'pending') and notifies nothing: what it
+	// owes (held_notice) is delivered when a verdict or a person clears
+	// it. An unheld write announces a draft no earlier write announced.
 	WriteSubmission(ctx context.Context, n NewSubmission) (Form, bool, error)
 	// ListForms lists a project's active forms (archived false) or its
 	// archived ones (true) by sort key (see MoveForm), each
@@ -364,7 +367,8 @@ type Store interface {
 	// ExpireDrafts archives every active draft whose draft_until is at or
 	// before now, one audit row each (actor "retention", action
 	// "form.expire", subject "form/<project_id>/<name>"), and returns how
-	// many.
+	// many. A draft never announced (all its submissions held) expires
+	// without a form_draft_discarded notification.
 	ExpireDrafts(ctx context.Context, now time.Time) (int, error)
 	// Availability monitors (migration 044), one per project and origin.
 	// ListMonitors reads a project's rows by origin. SetMonitor upserts one's
@@ -441,7 +445,29 @@ type Store interface {
 	// files. The audit row's detail is a.Detail (how the ids were chosen)
 	// followed by " (<n> archived)" or " (<n> restored)", written even
 	// when n is 0.
+	//
+	// Archiving a row in the spam view takes it out of it: it moves to
+	// archived, its held $form_submit event is discarded and its held
+	// notices cleared; archiving any row drops the notices it owes.
+	// Restoring delivers what a row still owes. Any user action on a row
+	// whose spam_check is pending sets it to done.
 	SetSubmissionsArchived(ctx context.Context, projectID int64, ids []string, archived bool, a AuditEntry) (int, error)
+	// SetSubmissionsSpam marks (spam true) or un-marks the project's
+	// submissions with these ids as spam and returns how many changed;
+	// ids that match nothing, a spam one being marked and a non-spam one
+	// being un-marked are skipped. Marking sets spam_at and spam_by 'user'
+	// and keeps archived_at (the purge clock keeps running); un-marking
+	// clears spam_at and archived_at (back to the inbox) and delivers the
+	// notices the row still owes, stamped now. Both settle a pending
+	// check. The audit action is submission.spam or
+	// submission.not_spam, the detail a.Detail followed by " (<n> spam)"
+	// or " (<n> not spam)", written even when n is 0.
+	SetSubmissionsSpam(ctx context.Context, projectID int64, ids []string, spam bool, a AuditEntry) (int, error)
+	// PurgeSpam deletes the submissions marked as spam more than days ago,
+	// one transaction and one audit row (retention, submission.purge) per
+	// project, and returns how many went. days <= 0 purges nothing. A
+	// row whose $form_submit event still waits is kept for a later pass.
+	PurgeSpam(ctx context.Context, days int) (int, error)
 	// FindSubmissions returns, newest first, the project's submissions with
 	// a field value containing search, archived ones and archived forms'
 	// included, with ArchivedAt and FormArchived (an erasure request must
@@ -459,14 +485,66 @@ type Store interface {
 	// first, for archive-by-search.
 	SubmissionIDsMatching(ctx context.Context, projectID int64, search string) ([]string, error)
 	// PendingSubmissions lists up to limit submissions received at or
-	// before `before` and not yet attributed, oldest first. A row whose
-	// stored event does not read is listed with Err set and a zero Event,
-	// and counts toward limit; only a failed read is an error.
+	// before `before` and not yet attributed, oldest first, leaving out
+	// spam rows and rows whose spam check is pending (before the limit).
+	// A row whose stored event does not read is listed with Err set and a
+	// zero Event, and counts toward limit; only a failed read is an error.
 	PendingSubmissions(ctx context.Context, before time.Time, limit int) ([]PendingSubmission, error)
+	// ClaimSpamCheck claims up to limit held submissions, oldest first,
+	// for a spam check: those pending, unclaimed and with at least
+	// SpamClaimMinLeft to their deadline (SpamCheckDeadline after receipt).
+	// A row that does not read is claimed with Err set (it never fails the
+	// batch). A claim sets spam_claimed_at to now and is
+	// never taken again, so a second claimant never pays for the same row;
+	// a claim left by a crash is given up at the deadline.
+	ClaimSpamCheck(ctx context.Context, now time.Time, limit int) ([]ClaimedCheck, error)
+	// ApplySpamVerdict writes v for c in one transaction, only while c is
+	// still pending under the same claim and within the deadline at now
+	// (false, and nothing written, otherwise: a person's call, a give-up
+	// or a late verdict stands). Spam sets spam_at (now) and spam_by 'ai'
+	// and notifies nothing; not spam releases what the row owes. Both
+	// record the score and settle the check (done).
+	ApplySpamVerdict(ctx context.Context, c ClaimedCheck, v SpamVerdict, now time.Time) (bool, error)
+	// GiveUpSpamChecks settles up to limit held submissions whose deadline
+	// has passed at now as failed and releases what they owe, in one
+	// transaction, and returns how many.
+	GiveUpSpamChecks(ctx context.Context, now time.Time, limit int) (int, error)
+	// ReleaseUnchecked releases c without a check (spam_check NULL: never
+	// subject to one), only while it is pending under the same claim and
+	// within the deadline: the submission does not read, or AI is
+	// unavailable.
+	ReleaseUnchecked(ctx context.Context, c ClaimedCheck, now time.Time) error
+
+	// The cloud AI connection (spec §6.1, ai.go). AIConnection reads the
+	// one row, the zero value when there is none.
+	AIConnection(ctx context.Context) (AIConnection, error)
+	// InstallAIConnection writes c as the connection at the next
+	// generation, only while the generation is gen (false, nothing
+	// written, otherwise), and returns the generation it installed.
+	InstallAIConnection(ctx context.Context, gen int64, c AIConnection) (int64, bool, error)
+	// RotateAIRefresh stores a rotated refresh token, and grant as the
+	// grant id unless it is empty, only while the connection is at gen,
+	// holds a token and is not broken.
+	RotateAIRefresh(ctx context.Context, gen int64, refresh, grant string, now time.Time) (bool, error)
+	// LeaseAIRedeem takes the lease on redeeming a handoff until until,
+	// when nobody holds one at now (making the row, at generation 0 and
+	// not connected, when there is none); false when it is held.
+	LeaseAIRedeem(ctx context.Context, now, until time.Time) (bool, error)
+	// ReleaseAIRedeem gives up the lease taken until until; another
+	// holder's is left alone.
+	ReleaseAIRedeem(ctx context.Context, until time.Time) error
+	// BreakAIConnection marks the connection at gen broken with reason,
+	// and on the transition from not broken writes one ai_disconnected
+	// notification in the same transaction; true on that transition.
+	BreakAIConnection(ctx context.Context, gen int64, reason string, now time.Time) (bool, error)
+	// SetAIError records msg as the connection's last error, only at gen
+	// and while not broken.
+	SetAIError(ctx context.Context, gen int64, msg string) error
 	// AttributeSubmission stores ev's referrer and UTMs as p's attribution
 	// and, when p.WriteEvent, leaves ev in the outbox (UnloggedEvents),
 	// all in one write. A submission no longer pending (deleted, or
-	// attributed already) changes nothing.
+	// attributed already), marked spam or held for a check changes
+	// nothing.
 	AttributeSubmission(ctx context.Context, p PendingSubmission, ev Event) error
 	// UnloggedEvents lists up to limit events AttributeSubmission wrote
 	// and MarkLogged has not cleared yet, oldest first. A row that does

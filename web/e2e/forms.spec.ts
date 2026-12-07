@@ -102,12 +102,12 @@ test('a form arrives as a draft, is approved, filtered, closed, exported, and a 
 
   // A checked row exports alone, from the page.
   await table.getByRole('checkbox', { name: 'Select row 1' }).click()
-  const bar = table.getByRole('toolbar', { name: 'Selected submissions' })
+  const bar = table.getByRole('group', { name: 'Selected submissions' })
   await expect(bar.getByText('1 selected')).toBeVisible()
   const picked = page.waitForEvent('download')
   await bar.getByRole('button', { name: 'Export', exact: true }).click()
   expect((await picked).suggestedFilename()).toBe('contact-selected-submissions.csv')
-  await bar.getByRole('button', { name: 'Clear', exact: true }).click()
+  await bar.getByRole('button', { name: 'Clear selection', exact: true }).click()
   await expect(bar).toHaveCount(0)
 
   // Stop accepting, now: the form closes and refuses the next submission.
@@ -145,16 +145,58 @@ test('a form arrives as a draft, is approved, filtered, closed, exported, and a 
   await expect(finder.getByRole('searchbox', { name: 'Find a person' })).toHaveValue('')
   await page.keyboard.press('Escape')
   await expect(finder).toHaveCount(0)
-  await expect(page.getByRole('heading', { name: 'Submissions 1' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Inbox 1' })).toBeVisible()
 
-  // The archived submission waits behind the form's archived link, and comes back.
-  await page.getByRole('button', { name: '1 archived', exact: true }).click()
+  // The archived submission waits in the Archived view, and comes back.
+  await page.getByRole('tab', { name: 'Archived 1', exact: true }).click()
   await page.getByRole('button', { name: /bob@example\.com/ }).click()
   await page.getByRole('dialog', { name: 'Submission' }).getByRole('button', { name: 'Restore' }).click()
   await expect(page.getByText('Restored 1 submission')).toBeVisible()
   await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Submissions', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Submissions 2' })).toBeVisible()
+  await page.getByRole('tab', { name: /^Inbox/ }).click()
+  await expect(page.getByRole('tab', { name: 'Inbox 2', selected: true })).toBeVisible()
+})
+
+test('a submission marked as spam moves to the Spam view, says so, and comes back with Not spam', async ({ page, request }) => {
+  test.setTimeout(90_000)
+  const { id, key } = await createProject(request, `spam-${Date.now()}`, [SITE])
+  await postForm(request, key, { email: 'bob@example.com', message: 'Buy now' })
+  await login(page)
+  await page.goto(`/app/projects/${id}/forms/contact`)
+  const table = page.getByRole('region', { name: 'Submissions' })
+  await expect(table.getByRole('button', { name: /bob@example\.com/ })).toBeVisible()
+  await expect(table.getByRole('tab', { name: 'Spam 0' })).toBeVisible()
+
+  // Mark the row as spam from the toolbar: it leaves the inbox for the Spam view.
+  await table.getByRole('checkbox', { name: 'Select row 1' }).click()
+  await table.getByRole('group', { name: 'Selected submissions' }).getByRole('button', { name: 'Mark as spam' }).click()
+  await expect(page.getByText('Marked 1 submission as spam')).toBeVisible()
+  await expect(page.getByText('No submissions in the inbox.')).toBeVisible()
+  await table.getByRole('tab', { name: 'Spam 1', exact: true }).click()
+  await expect(table.getByRole('tab', { name: 'Spam 1', selected: true })).toBeVisible()
+  await expect(page).toHaveURL(/[?&]view=spam/)
+  await expect(table.getByText(/^Spam is deleted for good/)).toBeVisible()
+  // A refresh keeps the view.
+  await page.reload()
+  await expect(table.getByRole('tab', { name: 'Spam 1', selected: true })).toBeVisible()
+
+  // Its drawer says who marked it, and offers the way back.
+  await table.getByRole('button', { name: /bob@example\.com/ }).click()
+  const drawer = page.getByRole('dialog', { name: 'Submission' })
+  await expect(drawer.getByText('Marked as spam manually')).toBeVisible()
+  await expect(drawer.getByText(/^Eligible for permanent deletion on /)).toBeVisible()
+  await expect(drawer.getByRole('button', { name: 'Mark as spam' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  // Focus goes back to the row it was opened from.
+  await expect(table.getByRole('button', { name: /bob@example\.com/ })).toBeFocused()
+
+  // Not spam returns it to the inbox.
+  await table.getByRole('checkbox', { name: 'Select row 1' }).click()
+  await table.getByRole('group', { name: 'Selected submissions' }).getByRole('button', { name: 'Not spam' }).click()
+  await expect(page.getByText('Moved to the form inbox.')).toBeVisible()
+  await expect(table.getByText('No submissions in Spam.')).toBeVisible()
+  await table.getByRole('tab', { name: /^Inbox/ }).click()
+  await expect(table.getByRole('tab', { name: 'Inbox 1', selected: true })).toBeVisible()
 })
 
 test('the Forms button counts new submissions until a form is opened, then dots the draft', async ({ page, request }) => {

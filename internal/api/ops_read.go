@@ -69,6 +69,10 @@ type host struct {
 	// alerts are the operations on metric alerts; nil in a process built
 	// without them, where every alert tool refuses.
 	alerts *alerts.Ops
+	// aiStatus answers ai_status; nil reports AI as not configured.
+	aiStatus func(context.Context) (AIStatus, error)
+	// aiHandoff takes the cloud's AI handoff; nil answers 204.
+	aiHandoff AIHandoffer
 }
 
 var dayRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
@@ -505,6 +509,7 @@ func (h *host) register(r *registrar) {
 		h.integrationGuide)
 
 	h.registerForms(r)
+	h.registerAI(r)
 	h.registerNotifications(r)
 	h.registerAlerts(r)
 	h.registerReporting(r)

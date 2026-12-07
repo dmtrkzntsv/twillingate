@@ -397,6 +397,9 @@ func (s *Server) handleForm(w http.ResponseWriter, r *http.Request) {
 	ev.ActorID, ev.ActorKind, ev.UserID, ev.InstallID = actor, actorKind, user, fc.InstallID
 	ev.Host, ev.Path, ev.Country = host, path, s.country(r, ip)
 	ev.Attributes = map[string]string{"form": name}
+	// Held for a spam check: notified, and its event written, once a
+	// verdict, a person or the deadline clears it.
+	hold := s.aiAvailable != nil && s.aiAvailable()
 	form, inserted, err := s.forms.WriteSubmission(ctx, store.NewSubmission{
 		Submission: store.Submission{
 			ProjectID: p.ID, ID: id, Form: name, ReceivedAt: received, Fields: body.fields,
@@ -404,6 +407,7 @@ func (s *Server) handleForm(w http.ResponseWriter, r *http.Request) {
 		DraftUntil:   received.AddDate(0, 0, s.cfg.Forms.DraftDays),
 		Event:        ev, // pending until the jobs runner attributes it (store.PendingSubmission)
 		ConnectionID: connection,
+		Hold:         hold,
 	})
 	switch {
 	case errors.Is(err, store.ErrFormClosed):
@@ -416,6 +420,9 @@ func (s *Server) handleForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if inserted {
+		if hold {
+			s.spamCheck.Wake()
+		}
 		s.counters.record(label, 1, 0)
 		if actorKind != store.ActorConnection {
 			s.noteIDs(p.ID, actorKind)

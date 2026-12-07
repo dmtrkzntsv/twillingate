@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -271,5 +272,144 @@ func TestDeleteProjectDataNotifications(t *testing.T) {
 	}
 	if c := countRows(t, db, `SELECT COUNT(*) FROM notify_states WHERE project_id=1002`); c != 1 {
 		t.Errorf("another project's state: %d rows, want 1", c)
+	}
+}
+
+// releaseIn runs releaseHeld for ids in its own transaction.
+func releaseIn(t *testing.T, db *DB, ids []string, now time.Time) {
+	t.Helper()
+	if err := db.tx(context.Background(), func(tx *sql.Tx) error {
+		return db.releaseHeld(context.Background(), tx, 1, ids, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Release delivers what a held row owes once, stamped at the release, and
+// clears it; a second release sends nothing.
+func TestReleaseDeliversOnce(t *testing.T) {
+	db := notifyingDB(t)
+	mustWrite(t, db, heldAt("s1", formsNow))
+	released := formsNow.Add(5 * time.Minute)
+	releaseIn(t, db, []string{"s1", "missing"}, released)
+	releaseIn(t, db, []string{"s1"}, released.Add(time.Hour))
+	ns := notificationsOf(t, db, store.NotifyFormSubmission)
+	if len(ns) != 1 || ns[0].Fields["count"] != "1" || !ns[0].CreatedAt.Equal(released) {
+		t.Fatalf("submission notices = %+v, want one at the release", ns)
+	}
+	if c := countRows(t, db, `SELECT COUNT(*) FROM form_bursts WHERE pending=0`); c != 1 {
+		t.Fatal("release did not go through the burst window")
+	}
+	if bits, _ := heldNotice(t, db, "s1"); bits != 0 {
+		t.Fatalf("held_notice after release = %d", bits)
+	}
+
+	// A held write that created its draft announces it on release.
+	db = newFormsDB(t)
+	mustWrite(t, db, heldAt("d1", formsNow))
+	releaseIn(t, db, []string{"d1"}, released)
+	releaseIn(t, db, []string{"d1"}, released)
+	ns = notificationsOf(t, db, store.NotifyFormDraftCreated)
+	if len(ns) != 1 || !ns[0].CreatedAt.Equal(released) || ns[0].Fields["form"] != "contact" {
+		t.Fatalf("draft created = %+v, want one at the release", ns)
+	}
+	if a := draftAnnounced(t, db, "contact"); a != 1 {
+		t.Fatalf("draft_announced = %d after release", a)
+	}
+}
+
+// AI spam (simulated with Mark as spam) keeps what the row owes; Not spam
+// delivers it once, stamped at the release. Not spam on a row that is not
+// spam (still pending) releases nothing.
+func TestSpamThenNotSpamDeliversHeldNotice(t *testing.T) {
+	db := notifyingDB(t)
+	ctx := context.Background()
+	mustWrite(t, db, heldAt("s1", formsNow.Add(-2*time.Hour)))
+	mustWrite(t, db, heldAt("s2", formsNow.Add(-2*time.Hour)))
+	if _, err := db.SetSubmissionsSpam(ctx, 1, []string{"s1"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if bits, _ := heldNotice(t, db, "s1"); bits != 1 {
+		t.Fatalf("held_notice after spam = %d, want 1 kept", bits)
+	}
+	if ns := notificationsOf(t, db, store.NotifyFormSubmission); len(ns) != 0 {
+		t.Fatalf("spam notified: %+v", ns)
+	}
+	before := time.Now().UTC().Truncate(time.Second)
+	if n, err := db.SetSubmissionsSpam(ctx, 1, []string{"s1", "s2"}, false, spamAudit); err != nil || n != 1 {
+		t.Fatalf("not spam = %d, %v; want 1", n, err)
+	}
+	after := time.Now().UTC()
+	ns := notificationsOf(t, db, store.NotifyFormSubmission)
+	if len(ns) != 1 || ns[0].CreatedAt.Before(before) || ns[0].CreatedAt.After(after) {
+		t.Fatalf("submission notices = %+v, want one stamped in [%v, %v]", ns, before, after)
+	}
+	if bits, check := heldNotice(t, db, "s2"); bits != 1 || check != checkPending {
+		t.Fatalf("s2 (never spam) = %d, %+v; want its notice still held and pending", bits, check)
+	}
+	if c := countRows(t, db, `SELECT COUNT(*) FROM form_bursts WHERE pending=0`); c != 1 {
+		t.Fatal("s2 joined the burst: it was released")
+	}
+	// Spam and not spam again send nothing more.
+	if _, err := db.SetSubmissionsSpam(ctx, 1, []string{"s1"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetSubmissionsSpam(ctx, 1, []string{"s1"}, false, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if ns := notificationsOf(t, db, store.NotifyFormSubmission); len(ns) != 1 {
+		t.Fatalf("%d submission notices after a second round, want 1", len(ns))
+	}
+	if c := countRows(t, db, `SELECT COUNT(*) FROM form_bursts WHERE pending=0`); c != 1 {
+		t.Fatal("a second round joined the burst")
+	}
+}
+
+// A form that stopped notifying (notify off, or archived) between the
+// held write and its release sends no submission notice; what the row
+// owed is cleared all the same.
+func TestReleaseToAFormNoLongerNotifying(t *testing.T) {
+	for name, stop := range map[string]string{
+		"notify off": `UPDATE forms SET notify=0 WHERE project_id=1 AND name='contact'`,
+		"archived":   `UPDATE forms SET archived_at='2026-10-06T12:01:00Z' WHERE project_id=1 AND name='contact'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := notifyingDB(t)
+			mustWrite(t, db, heldAt("s1", formsNow))
+			execAll(t, db, stop)
+			releaseIn(t, db, []string{"s1"}, formsNow.Add(5*time.Minute))
+			if ns := notificationsOf(t, db, store.NotifyFormSubmission); len(ns) != 0 {
+				t.Fatalf("released to a form no longer notifying: %+v", ns)
+			}
+			if c := countRows(t, db, `SELECT COUNT(*) FROM form_bursts`); c != 0 {
+				t.Fatalf("release opened a burst window (%d rows)", c)
+			}
+			if bits, _ := heldNotice(t, db, "s1"); bits != 0 {
+				t.Fatalf("held_notice after release = %d, want 0", bits)
+			}
+		})
+	}
+}
+
+// A draft approved (or archived) before its held first submission's
+// verdict is not announced on release: a person has already seen it.
+func TestReleaseDoesNotAnnounceADraftNoLongerDraft(t *testing.T) {
+	for name, change := range map[string]string{
+		"approved": `UPDATE forms SET status='approved', draft_until=NULL, approved_at='2026-10-06T12:01:00Z'
+			WHERE project_id=1 AND name='contact'`,
+		"archived": `UPDATE forms SET archived_at='2026-10-06T12:01:00Z' WHERE project_id=1 AND name='contact'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := newFormsDB(t)
+			mustWrite(t, db, heldAt("d1", formsNow))
+			execAll(t, db, change)
+			releaseIn(t, db, []string{"d1"}, formsNow.Add(5*time.Minute))
+			if ns := notificationsOf(t, db, store.NotifyFormDraftCreated); len(ns) != 0 {
+				t.Fatalf("released draft no longer a draft announced: %+v", ns)
+			}
+			if bits, _ := heldNotice(t, db, "d1"); bits != 0 {
+				t.Fatalf("held_notice after release = %d, want 0", bits)
+			}
+		})
 	}
 }

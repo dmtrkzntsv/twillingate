@@ -70,6 +70,8 @@ func limitsFrom(cfg *config.Config) []limitOut {
 			"the event files under DATA_DIR are kept this long, in whole months, then deleted"),
 		setting(groupRetention, "Archived items", "RETENTION_ARCHIVED_DAYS", ret.ArchivedDays, config.DefaultArchivedDays, "days", "kept forever",
 			"an archived project (with its data), dashboard, widget, form, form submission or alert (with its evaluations) is deleted this long after archiving"),
+		setting(groupRetention, "Spam submissions", "RETENTION_SPAM_DAYS", ret.SpamDays, config.DefaultSpamDays, "days", "kept forever",
+			"a form submission marked as spam is deleted this long after being marked, whether or not archived"),
 		setting(groupRetention, "Form drafts", "RETENTION_FORMS_DRAFT_DAYS", cfg.Forms.DraftDays, config.DefaultFormDraftDays, "days", "",
 			"a form created by its first submission accepts submissions as a draft this long, then is archived unless approved"),
 		setting(groupIngest, "Late events", "INGEST_LATE_DAYS", cfg.IngestLateDays, config.DefaultIngestLateDays, "days", "",

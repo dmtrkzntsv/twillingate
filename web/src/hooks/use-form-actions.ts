@@ -14,6 +14,10 @@ interface FormActions {
   archiveSubmissions(projectId: number, body: SubmissionsSelector): Promise<number | undefined>
   /** Resolves how many were restored, undefined on a refusal. */
   restoreSubmissions(projectId: number, body: SubmissionsSelector): Promise<number | undefined>
+  /** Resolves how many were marked as spam, undefined on a refusal. */
+  markSpam(projectId: number, body: SubmissionsSelector): Promise<number | undefined>
+  /** Resolves how many were brought back from spam, undefined on a refusal. */
+  markNotSpam(projectId: number, body: SubmissionsSelector): Promise<number | undefined>
   /** True while an action runs; buttons wait on it. */
   pending: boolean
 }
@@ -76,5 +80,19 @@ export function useFormActions(): FormActions {
           (out) => `Restored ${plural(out.restored, 'submission')}`
         )
       )?.restored,
+    markSpam: async (projectId, body) =>
+      (
+        await run(
+          () => endpoints.markSpam(projectId, body),
+          (out) => `Marked ${plural(out.marked, 'submission')} as spam`
+        )
+      )?.marked,
+    markNotSpam: async (projectId, body) =>
+      (
+        await run(
+          () => endpoints.markNotSpam(projectId, body),
+          (out) => (out.unmarked === 1 ? 'Moved to the form inbox.' : `Moved ${plural(out.unmarked, 'submission')} to the form inbox.`)
+        )
+      )?.unmarked,
   }
 }

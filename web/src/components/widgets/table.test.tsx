@@ -356,6 +356,29 @@ describe('table', () => {
     expect(container.querySelector('tbody tr[tabindex]')).toBeNull()
   })
 
+  it('marks the rows listed in checking with Checking… in their first cell, remote with onRow only', () => {
+    const remote = { props: { mode: 'remote' as const }, view: emptyView, onView: () => {}, onRow: vi.fn() }
+    const { container, rerender } = render(<Table data={pages} {...remote} checking={new Set([1])} />)
+    const rows = container.querySelectorAll('tbody tr')
+    expect(screen.getAllByText('Checking…')).toHaveLength(1)
+    expect(rows[1].querySelector('td')).toHaveTextContent('Checking…')
+    expect(rows[0]).not.toHaveTextContent('Checking…')
+    rerender(<Table data={pages} {...remote} />)
+    expect(screen.queryByText('Checking…')).toBeNull()
+    rerender(<Table data={pages} props={{}} checking={new Set([1])} />)
+    expect(screen.queryByText('Checking…')).toBeNull()
+  })
+
+  it('describes a checking row as checking for spam, and tags each row opener with its id', () => {
+    const remote = { props: { mode: 'remote' as const }, view: emptyView, onView: () => {}, onRow: vi.fn() }
+    const ids = pages.rows.map((_, i) => `s${i}`)
+    render(<Table data={pages} {...remote} checking={new Set([1])} rowIds={ids} selection={{ selected: new Set(), onChange: vi.fn() }} />)
+    const openers = screen.getAllByRole('button').filter((b) => b.hasAttribute('data-row-id'))
+    expect(openers.map((b) => b.getAttribute('data-row-id'))).toEqual(ids)
+    expect(openers[1]).toHaveAccessibleDescription('Checking for spam')
+    expect(openers[0]).not.toHaveAttribute('aria-describedby')
+  })
+
   it('puts a checkbox before each row with selection, by index in the page, never opening the row', async () => {
     const onRow = vi.fn()
     const onChange = vi.fn()

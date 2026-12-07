@@ -37,7 +37,7 @@ func staticVerifier(token string) auth.TokenVerifier {
 		if subtle.ConstantTimeCompare(want, []byte(got)) != 1 {
 			return nil, auth.ErrInvalidToken
 		}
-		return &auth.TokenInfo{UserID: "mcp"}, nil
+		return &auth.TokenInfo{UserID: staticUser}, nil
 	}
 }
 

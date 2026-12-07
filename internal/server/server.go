@@ -73,6 +73,21 @@ type Server struct {
 	idsSeen sync.Map
 	logger  *slog.Logger
 	mux     *http.ServeMux
+	// aiAvailable and spamCheck are set by WithSpamCheck; nil holds no
+	// submission for a spam check.
+	aiAvailable func() bool
+	spamCheck   Waker
+}
+
+// Waker is the spam checker as ingest sees it: told when a held
+// submission waits (spam.Checker).
+type Waker interface{ Wake() }
+
+// WithSpamCheck holds each new form submission for a spam check while
+// available reports AI usable (SPAM_FILTER on, AI_DSN set, a cloud
+// connection usable), and wakes w after each held write. Set it before serving.
+func (s *Server) WithSpamCheck(available func() bool, w Waker) {
+	s.aiAvailable, s.spamCheck = available, w
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }

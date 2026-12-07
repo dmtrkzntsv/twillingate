@@ -293,6 +293,30 @@ func (o *Ops) setSubmissionsArchived(ctx context.Context, actor string, projectI
 		Actor: actor, Action: action, Subject: "project/" + idSubject(projectID), Detail: selector})
 }
 
+// MarkSpam moves the submissions with these ids to the spam view, from
+// the inbox or the archive: the spam purge clock starts, an archived row
+// keeps its archived time. selector is ArchiveSubmissions'. Rows already in
+// spam are skipped; the count is audited (submission.spam), 0 included.
+func (o *Ops) MarkSpam(ctx context.Context, actor string, projectID int64, ids []string, selector string) (int, error) {
+	return o.setSubmissionsSpam(ctx, actor, projectID, ids, selector, true)
+}
+
+// MarkNotSpam takes the submissions with these ids out of the spam view,
+// back into the inbox, and releases the notices a row still owed;
+// audited as MarkSpam is (submission.not_spam).
+func (o *Ops) MarkNotSpam(ctx context.Context, actor string, projectID int64, ids []string, selector string) (int, error) {
+	return o.setSubmissionsSpam(ctx, actor, projectID, ids, selector, false)
+}
+
+func (o *Ops) setSubmissionsSpam(ctx context.Context, actor string, projectID int64, ids []string, selector string, spam bool) (int, error) {
+	if err := o.requireProject(ctx, projectID); err != nil {
+		return 0, err
+	}
+	// The store names the action and adds the count to the detail.
+	return o.St.SetSubmissionsSpam(ctx, projectID, ids, spam, store.AuditEntry{
+		Actor: actor, Subject: "project/" + idSubject(projectID), Detail: selector})
+}
+
 // checkSearch trims search and refuses one shorter than two characters;
 // the trimmed value is what reaches the store.
 func checkSearch(search string) (string, error) {

@@ -691,3 +691,131 @@ func TestPurgedAlertIDIsNeverReused(t *testing.T) {
 		t.Fatalf("new alert id %d, want above the purged %d", next.ID, last.ID)
 	}
 }
+
+// markSpam puts submission id in the spam view, days ago.
+func markSpam(t *testing.T, db *DB, id string, days int) {
+	t.Helper()
+	if _, err := db.ExecForTest(
+		`UPDATE submissions SET spam_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?), spam_by='ai' WHERE id=?`,
+		daysAgoModifier(days), id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPurgeSpamOldOnly(t *testing.T) {
+	db := spamDB(t, "old", "recent", "inbox")
+	ctx := context.Background()
+	markSpam(t, db, "old", 31)
+	markSpam(t, db, "recent", 29)
+	if n, err := db.PurgeSpam(ctx, 0); err != nil || n != 0 {
+		t.Fatalf("days 0: %d, %v; want nothing", n, err)
+	}
+	n, err := db.PurgeSpam(ctx, 30)
+	if err != nil || n != 1 {
+		t.Fatalf("PurgeSpam = %d, %v; want 1", n, err)
+	}
+	if got := submissionIDs(t, db, store.ViewInbox); !reflect.DeepEqual(got, []string{"inbox"}) {
+		t.Fatalf("inbox = %v", got)
+	}
+	if got := submissionIDs(t, db, store.ViewSpam); !reflect.DeepEqual(got, []string{"recent"}) {
+		t.Fatalf("spam left = %v", got)
+	}
+	rows := auditRows(t, db, "submission.purge")
+	if len(rows) != 1 || rows[0].Actor != "retention" || rows[0].Subject != "project/1" || rows[0].Detail != "1 purged (spam)" {
+		t.Fatalf("audit = %+v", rows)
+	}
+	if n, err := db.PurgeSpam(ctx, 30); err != nil || n != 0 {
+		t.Fatalf("second pass = %d, %v", n, err)
+	}
+}
+
+// Expired spam goes with the $form_submit event it holds (pending_event,
+// never attributed while it is spam); a row whose event already reached
+// the outbox (unlogged_event) waits until that event is written.
+func TestPurgeSpamDeletesHeldEventKeepsOutbox(t *testing.T) {
+	db := newFormsDB(t)
+	ctx := context.Background()
+	mustWrite(t, db, newSub("s0", nil))
+	approve(t, db, `[]`)
+	mustWrite(t, db, newSub("logged", nil))
+	// "logged" is attributed before it is marked: its event is in the outbox.
+	attributeAll(t, db, nil)
+	mustWrite(t, db, newSub("held", nil)) // pending_event, never attributed
+	markSpam(t, db, "held", 31)
+	markSpam(t, db, "logged", 31)
+	if n := countWhere(t, db, `id='held' AND pending_event IS NOT NULL`); n != 1 {
+		t.Fatalf("held row holds no pending event (%d)", n)
+	}
+	if n := countWhere(t, db, `id='logged' AND unlogged_event IS NOT NULL`); n != 1 {
+		t.Fatalf("logged row has no outbox event (%d)", n)
+	}
+	n, err := db.PurgeSpam(ctx, 30)
+	if err != nil || n != 1 {
+		t.Fatalf("PurgeSpam = %d, %v; want the held row deleted", n, err)
+	}
+	if got := submissionIDs(t, db, store.ViewSpam); !reflect.DeepEqual(got, []string{"logged"}) {
+		t.Fatalf("spam = %v; want the outbox row kept", got)
+	}
+}
+
+// countWhere counts the submissions matching cond.
+func countWhere(t *testing.T, db *DB, cond string) int {
+	t.Helper()
+	var n int
+	if err := db.db.QueryRow(`SELECT count(*) FROM submissions WHERE ` + cond).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// An archived spam row holding its event goes at its archived deadline
+// too, so the earlier of the two deadlines holds for it as well.
+func TestPurgeArchivedDeletesHeldSpam(t *testing.T) {
+	db := newFormsDB(t)
+	ctx := context.Background()
+	mustWrite(t, db, newSub("s0", nil))
+	approve(t, db, `[]`)
+	mustWrite(t, db, newSub("held", nil))
+	mustWrite(t, db, newSub("genuine", nil))
+	if _, err := db.SetSubmissionsArchived(ctx, 1, []string{"held", "genuine"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecForTest(`UPDATE submissions SET archived_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-31 days') WHERE id IN ('held','genuine')`); err != nil {
+		t.Fatal(err)
+	}
+	markSpam(t, db, "held", 1)
+	res, err := db.PurgeArchived(ctx, 30)
+	if err != nil || res.Submissions != 1 {
+		t.Fatalf("PurgeArchived = %+v, %v; want the spam row purged with its held event", res, err)
+	}
+	if n := countWhere(t, db, `id='held'`); n != 0 {
+		t.Fatal("held spam row survived")
+	}
+	// A genuine archived row still waits for its event to be written.
+	if n := countWhere(t, db, `id='genuine'`); n != 1 {
+		t.Fatal("genuine archived row with a waiting event was purged")
+	}
+}
+
+// A row archived long ago and marked spam today goes with the archived
+// pass: the earlier deadline wins.
+func TestSpamMarkKeepsArchiveDeadline(t *testing.T) {
+	db := spamDB(t, "s1")
+	ctx := context.Background()
+	if _, err := db.SetSubmissionsArchived(ctx, 1, []string{"s1"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecForTest(`UPDATE submissions SET archived_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-31 days') WHERE id='s1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetSubmissionsSpam(ctx, 1, []string{"s1"}, true, spamAudit); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := db.PurgeSpam(ctx, 30); err != nil || n != 0 {
+		t.Fatalf("PurgeSpam = %d, %v; spam is fresh", n, err)
+	}
+	res, err := db.PurgeArchived(ctx, 30)
+	if err != nil || res.Submissions != 1 {
+		t.Fatalf("PurgeArchived = %+v, %v; want the spam row purged by archived_at", res, err)
+	}
+}

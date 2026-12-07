@@ -79,6 +79,11 @@ func TestProjectActivityReadsTheFiles(t *testing.T) {
 	if _, err := h.ops.ArchiveSubmissions(ctx, "test", 1, []string{"s5"}, "ids"); err != nil {
 		t.Fatal(err)
 	}
+	// A spam submission is not new to anyone either.
+	seed.add("contact", "s6", map[string]string{"email": "f@x.io"}, nil)
+	if n, err := seed.st.SetSubmissionsSpam(ctx, 1, []string{"s6"}, true, store.AuditEntry{Actor: "test", Subject: "project/1"}); err != nil || n != 1 {
+		t.Fatalf("mark spam = %d, %v", n, err)
+	}
 	// An approved form counts as a form, not a draft.
 	seed.add("signup", "s4", map[string]string{"email": "d@x.io"}, nil)
 	if err := h.ops.ApproveForm(ctx, "test", 1, "signup", []string{"email"}); err != nil {
@@ -555,5 +560,11 @@ func TestProjectActivityRechecksAProjectWithNoDay(t *testing.T) {
 	settleActivity(h)
 	if err != nil || len(n.asked) != asked {
 		t.Errorf("a read after the recheck scanned again: %d -> %d (%v)", asked, len(n.asked), err)
+	}
+}
+
+func TestActivityInboxMatchesStore(t *testing.T) {
+	if want := store.ViewPredicate(store.ViewInbox, "s"); activityInbox != want {
+		t.Fatalf("activityInbox = %q, want store's %q", activityInbox, want)
 	}
 }

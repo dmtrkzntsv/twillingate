@@ -861,3 +861,223 @@ func TestMoveForm(t *testing.T) {
 		t.Fatalf("after restore: %q", got)
 	}
 }
+
+// spamSeed seeds contact submissions s1..s4 and puts s2 in the archive and
+// s3 and s4 in spam (s4 archived first, so spam keeps its archived_at).
+func spamSeed(t *testing.T, h *host) *formSeeder {
+	t.Helper()
+	seed := newFormSeeder(t, h)
+	for i, id := range []string{"s1", "s2", "s3", "s4"} {
+		seed.add("contact", id, map[string]string{"email": id + "@x.io", "plan": []string{"pro", "free"}[i%2]}, nil)
+	}
+	ctx := context.Background()
+	au := store.AuditEntry{Actor: "test", Subject: "project/1"}
+	if _, err := seed.st.SetSubmissionsArchived(ctx, 1, []string{"s2", "s4"}, true, au); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.st.SetSubmissionsSpam(ctx, 1, []string{"s3", "s4"}, true, au); err != nil {
+		t.Fatal(err)
+	}
+	return seed
+}
+
+func TestListSubmissionsView(t *testing.T) {
+	h, cs := newTestHost(t)
+	spamSeed(t, h)
+	ids := func(args map[string]any) []string {
+		t.Helper()
+		args["project_id"], args["name"] = 1, "contact"
+		return callAs[submissionsTable](t, cs, "list_submissions", args).IDs
+	}
+	for _, c := range []struct {
+		args map[string]any
+		want []string
+	}{
+		{map[string]any{}, []string{"s1"}},
+		{map[string]any{"view": "inbox"}, []string{"s1"}},
+		{map[string]any{"view": "archived"}, []string{"s2"}},
+		{map[string]any{"archived": true}, []string{"s2"}},
+		{map[string]any{"view": "archived", "archived": true}, []string{"s2"}},
+		{map[string]any{"view": "spam"}, []string{"s4", "s3"}},
+	} {
+		if got := ids(c.args); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%v = %v, want %v", c.args, got, c.want)
+		}
+	}
+	// Disagreeing or unknown: refused.
+	for _, bad := range []map[string]any{
+		{"view": "spam", "archived": true},
+		{"view": "inbox", "archived": true},
+		{"view": "trash"},
+	} {
+		bad["project_id"], bad["name"] = 1, "contact"
+		refused(t, cs, "list_submissions", bad)
+	}
+	// Over REST the disagreement is a 400.
+	mux := newTestRegistrar(t, h).rest
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/projects/1/forms/contact/submissions?view=spam&archived=true", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("conflict status %d: %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/projects/1/forms/contact/submissions?view=spam", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ids":["s4","s3"]`) {
+		t.Errorf("spam view: %d %s", rec.Code, rec.Body)
+	}
+	// The CSV export takes the view too.
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/projects/1/forms/contact/submissions.csv?view=spam", nil))
+	records, err := csv.NewReader(rec.Body).ReadAll()
+	if err != nil || len(records) != 3 {
+		t.Fatalf("spam csv = %q, %v", records, err)
+	}
+	// The forms list counts the views.
+	f := callAs[struct {
+		Forms []struct {
+			Submissions int `json:"submissions"`
+			Archived    int `json:"archived_submissions"`
+			Spam        int `json:"spam_submissions"`
+		} `json:"forms"`
+	}](t, cs, "list_forms", map[string]any{"project_id": 1}).Forms[0]
+	if f.Submissions != 1 || f.Archived != 1 || f.Spam != 2 {
+		t.Errorf("counts = %+v", f)
+	}
+}
+
+func TestSpamMapKeyedByID(t *testing.T) {
+	h, cs := newTestHost(t)
+	spamSeed(t, h)
+	type info struct {
+		At    string   `json:"at"`
+		By    string   `json:"by"`
+		Score *float64 `json:"score"`
+		Check string   `json:"check"`
+	}
+	type table struct {
+		submissionsTable
+		Spam map[string]info `json:"spam"`
+	}
+	// A pending row (check set, no spam_at) in the inbox is in the map too.
+	if _, err := rawExec(h.ops.St, `UPDATE submissions SET spam_check='pending' WHERE id='s1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawExec(h.ops.St, `UPDATE submissions SET spam_by='ai', spam_score=0.93, spam_check='done' WHERE id='s3'`); err != nil {
+		t.Fatal(err)
+	}
+	in := callAs[table](t, cs, "list_submissions", map[string]any{"project_id": 1, "name": "contact"})
+	if len(in.Spam) != 1 || in.Spam["s1"].Check != "pending" || in.Spam["s1"].At != "" {
+		t.Fatalf("inbox spam = %+v", in.Spam)
+	}
+	sp := callAs[table](t, cs, "list_submissions", map[string]any{"project_id": 1, "name": "contact", "view": "spam"})
+	s3, s4 := sp.Spam["s3"], sp.Spam["s4"]
+	if len(sp.Spam) != 2 || s3.At == "" || s3.By != "ai" || s3.Score == nil || *s3.Score != 0.93 || s3.Check != "done" ||
+		s4.At == "" || s4.By != "user" || s4.Score != nil {
+		t.Fatalf("spam view spam = %+v", sp.Spam)
+	}
+	// Only rows with something to say are in it.
+	if _, ok := callAs[table](t, cs, "list_submissions", map[string]any{"project_id": 1, "name": "contact", "view": "archived"}).Spam["s2"]; ok {
+		t.Error("a plain archived row is in the spam map")
+	}
+	// Omitted with distinct, as ids are.
+	raw := textOf(callTool(t, cs, "list_submissions", map[string]any{"project_id": 1, "name": "contact", "view": "spam", "distinct": "email"}))
+	if strings.Contains(raw, `"spam"`) || strings.Contains(raw, `"ids"`) {
+		t.Errorf("distinct answer carries spam or ids: %s", raw)
+	}
+	// get_submission and find_submissions carry the object.
+	g := callAs[struct {
+		Spam *info `json:"spam"`
+	}](t, cs, "get_submission", map[string]any{"project_id": 1, "name": "contact", "id": "s3"})
+	if g.Spam == nil || g.Spam.By != "ai" || g.Spam.Check != "done" || g.Spam.At == "" {
+		t.Errorf("get_submission spam = %+v", g.Spam)
+	}
+	g = callAs[struct {
+		Spam *info `json:"spam"`
+	}](t, cs, "get_submission", map[string]any{"project_id": 1, "name": "contact", "id": "s2"})
+	if g.Spam != nil {
+		t.Errorf("plain submission has spam %+v", g.Spam)
+	}
+	f := callAs[struct {
+		Submissions []struct {
+			ID   string `json:"id"`
+			Spam *info  `json:"spam"`
+		} `json:"submissions"`
+	}](t, cs, "find_submissions", map[string]any{"project_id": 1, "search": "s3@"})
+	if len(f.Submissions) != 1 || f.Submissions[0].Spam == nil || f.Submissions[0].Spam.By != "ai" {
+		t.Errorf("find_submissions = %+v", f.Submissions)
+	}
+}
+
+func TestMarkSpamBySearch(t *testing.T) {
+	h, cs := newTestHost(t)
+	spamSeed(t, h)
+	newFormSeeder(t, h).add("newsletter", "n1", map[string]string{"email": "s1@x.io"}, nil)
+	type marked struct {
+		Marked int `json:"marked"`
+	}
+	// Search matches every view and every form: s1 (inbox) and n1; the
+	// spam ones are skipped by the store.
+	if d := callAs[marked](t, cs, "mark_spam", map[string]any{"project_id": 1, "search": "@x.io"}); d.Marked != 3 {
+		t.Fatalf("by search marked %d", d.Marked)
+	}
+	for _, c := range []struct {
+		form, view string
+		want       []string
+	}{{"contact", "inbox", nil}, {"contact", "archived", nil}, {"contact", "spam", []string{"s4", "s3", "s2", "s1"}}, {"newsletter", "spam", []string{"n1"}}} {
+		got := callAs[submissionsTable](t, cs, "list_submissions", map[string]any{"project_id": 1, "name": c.form, "view": c.view}).IDs
+		if !reflect.DeepEqual(got, c.want) && (len(got) != 0 || len(c.want) != 0) {
+			t.Errorf("%s %s = %v, want %v", c.form, c.view, got, c.want)
+		}
+	}
+	refused(t, cs, "mark_spam", map[string]any{"project_id": 1})
+	refused(t, cs, "mark_spam", map[string]any{"project_id": 1, "ids": []string{"s1"}, "search": "x.io"})
+	refused(t, cs, "mark_spam", map[string]any{"project_id": 1, "form": "contact", "filters": `[{"column":"plan","op":"=","value":"pro"}]`, "view": "trash"})
+	res, err := h.db.Run(context.Background(), `SELECT detail FROM audit_log WHERE action='submission.spam' AND detail LIKE 'search%' ORDER BY rowid`)
+	if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != "search (3 spam)" {
+		t.Fatalf("audit = %v, %v", res.Rows, err)
+	}
+}
+
+func TestMarkNotSpamByIDs(t *testing.T) {
+	h, cs := newTestHost(t)
+	spamSeed(t, h)
+	type unmarked struct {
+		Unmarked int `json:"unmarked"`
+	}
+	if d := callAs[unmarked](t, cs, "mark_not_spam", map[string]any{"project_id": 1, "ids": []string{"s3", "s1", "nope"}}); d.Unmarked != 1 {
+		t.Fatalf("by ids unmarked %d", d.Unmarked)
+	}
+	// Not spam lands in the inbox.
+	if got := callAs[submissionsTable](t, cs, "list_submissions", map[string]any{"project_id": 1, "name": "contact"}).IDs; !reflect.DeepEqual(got, []string{"s3", "s1"}) {
+		t.Fatalf("inbox = %v", got)
+	}
+	// form+filters defaults to the spam view for not spam, and to the inbox
+	// for spam; view names another source.
+	if d := callAs[unmarked](t, cs, "mark_not_spam", map[string]any{"project_id": 1, "form": "contact",
+		"filters": `[{"column":"plan","op":"=","value":"free"}]`}); d.Unmarked != 1 {
+		t.Fatalf("by filters unmarked %d", d.Unmarked)
+	}
+	type marked struct {
+		Marked int `json:"marked"`
+	}
+	if d := callAs[marked](t, cs, "mark_spam", map[string]any{"project_id": 1, "form": "contact", "view": "archived",
+		"filters": `[{"column":"plan","op":"=","value":"free"}]`}); d.Marked != 1 {
+		t.Fatalf("by filters from archived marked %d", d.Marked)
+	}
+	if got := callAs[submissionsTable](t, cs, "list_submissions", map[string]any{"project_id": 1, "name": "contact", "view": "spam"}).IDs; !reflect.DeepEqual(got, []string{"s2"}) {
+		t.Fatalf("spam = %v", got)
+	}
+	// view applies to form+filters only: archive from spam by filters, then
+	// by ids ignoring view.
+	if d := callAs[struct {
+		Archived int `json:"archived"`
+	}](t, cs, "archive_submissions", map[string]any{"project_id": 1, "form": "contact", "view": "spam",
+		"filters": `[{"column":"plan","op":"=","value":"free"}]`}); d.Archived != 1 {
+		t.Fatalf("archive from spam by filters = %d", d.Archived)
+	}
+	if d := callAs[struct {
+		Restored int `json:"restored"`
+	}](t, cs, "restore_submissions", map[string]any{"project_id": 1, "ids": []string{"s2"}, "view": "spam"}); d.Restored != 1 {
+		t.Fatalf("restore by ids = %d", d.Restored)
+	}
+}

@@ -3,10 +3,13 @@ package jobs
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -504,5 +507,95 @@ func TestAttributeSubmissionsOutboxBudgetAndNoLog(t *testing.T) {
 	attributionRunner(t, st, now).WithAttribution(&echoAttributor{}, nil).attributeSubmissions(context.Background())
 	if st.outboxRead != 0 || len(st.outbox) != outboxPage+1 {
 		t.Fatalf("a runner without a log read the outbox %d times, left %d", st.outboxRead, len(st.outbox))
+	}
+}
+
+// logLines reads the events of one project's day log, nil when it has none.
+func logLines(t *testing.T, dir string, project int64, day string) []map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, fmt.Sprint(project), day+".log"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	for _, l := range bytes.Split(bytes.TrimSuffix(b, []byte("\n")), []byte("\n")) {
+		var m map[string]any
+		if err := json.Unmarshal(l, &m); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// A held submission marked spam keeps its event out of the files; Not
+// spam releases it and the next pass writes it with its receipt time, to
+// its receipt day's log, a day of the previous month included.
+func TestNotSpamReleasesEventWithOriginalTime(t *testing.T) {
+	ctx := context.Background()
+	st, reg, _ := setup(t, jobsVars, jobsProjectSpecs)
+	now := time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	dir := t.TempDir()
+	log, err := archive.OpenLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { log.Close() })
+	r := New(st, configtest.Load(t, nil), reg, identity.NewSalter(st, clock), slog.Default(), clock).
+		WithAttribution(&echoAttributor{}, log)
+
+	sub := func(id string, at time.Time, hold bool) store.NewSubmission {
+		return store.NewSubmission{
+			Submission: store.Submission{ProjectID: 1, ID: id, Form: "contact", ReceivedAt: at,
+				Fields: map[string]string{"email": id + "@x.io"}},
+			DraftUntil: at.Add(7 * 24 * time.Hour),
+			Event:      store.Event{ActorKind: store.ActorUser, ActorID: "u1", Host: "a.com", Path: "/contact"},
+			Hold:       hold,
+		}
+	}
+	write := func(n store.NewSubmission) {
+		t.Helper()
+		if _, _, err := st.WriteSubmission(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(sub("s0", time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC), false))
+	if err := st.ApproveForm(ctx, 1, "contact", []string{"email"}, time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC),
+		store.AuditEntry{Actor: "test", Action: "form.approve", Subject: "form/1/contact"}); err != nil {
+		t.Fatal(err)
+	}
+	lastOfOctober := time.Date(2026, 10, 31, 23, 50, 0, 0, time.UTC)
+	firstOfNovember := time.Date(2026, 11, 1, 0, 10, 0, 0, time.UTC)
+	write(sub("oct", lastOfOctober, true))
+	write(sub("nov", firstOfNovember, true))
+	// The verdict: spam (the AI's call, simulated by a person's).
+	audit := store.AuditEntry{Actor: "test", Subject: "project/1", Detail: "ids"}
+	if _, err := st.SetSubmissionsSpam(ctx, 1, []string{"oct", "nov"}, true, audit); err != nil {
+		t.Fatal(err)
+	}
+	r.attributeSubmissions(ctx)
+	if got := logLines(t, dir, 1, "2026-10-31"); got != nil {
+		t.Fatalf("a spam submission's event reached the log: %v", got)
+	}
+	if got := logLines(t, dir, 1, "2026-11-01"); got != nil {
+		t.Fatalf("a spam submission's event reached the log: %v", got)
+	}
+
+	if _, err := st.SetSubmissionsSpam(ctx, 1, []string{"oct", "nov"}, false, audit); err != nil {
+		t.Fatal(err)
+	}
+	r.attributeSubmissions(ctx)
+	for day, want := range map[string]struct{ id, ts string }{
+		"2026-10-31": {"oct", "2026-10-31T23:50:00Z"},
+		"2026-11-01": {"nov", "2026-11-01T00:10:00Z"},
+	} {
+		got := logLines(t, dir, 1, day)
+		if len(got) != 1 || got[0]["id"] != want.id || got[0]["ts"] != want.ts || got[0]["event_name"] != store.FormSubmitEvent {
+			t.Errorf("%s log = %v, want %s at %s", day, got, want.id, want.ts)
+		}
 	}
 }

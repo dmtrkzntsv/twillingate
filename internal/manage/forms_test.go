@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dmtrkzntsv/twillingate/internal/store"
+	"github.com/dmtrkzntsv/twillingate/internal/store/storetest"
 )
 
 // formCalls wraps a real store (for the registry) and records what the form
@@ -32,8 +33,14 @@ type formCalls struct {
 
 func newFormOps(t *testing.T) (*Ops, *formCalls, int64) {
 	t.Helper()
+	return newFormOpsAt(t, t.TempDir()+"/test.db")
+}
+
+// newFormOpsAt is newFormOps over the store file at path.
+func newFormOpsAt(t *testing.T, path string) (*Ops, *formCalls, int64) {
+	t.Helper()
 	ctx := context.Background()
-	fc := &formCalls{Store: testStore(t), forms: map[string]store.Form{}}
+	fc := &formCalls{Store: storetest.Open(t, path), forms: map[string]store.Form{}}
 	reg := New(fc, discard())
 	if err := reg.Reload(ctx); err != nil {
 		t.Fatal(err)

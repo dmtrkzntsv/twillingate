@@ -43,6 +43,10 @@ interface AuthServerMetadata {
 interface TokenResponse {
   access_token: string
   refresh_token?: string
+  /** twillingate cloud's one-time code for the instance's AI grant, in its owner's sign-in only. */
+  ai_handoff?: string
+  /** The instance's live AI grant at the cloud, beside ai_handoff; empty when none. */
+  ai_grant?: string
 }
 
 interface OAuthErrorBody {
@@ -334,7 +338,58 @@ async function exchangeCode(search: string): Promise<string> {
   if (logoutEpoch() !== started) throw new Error('logged out during the login')
   setAccess(token.access_token, started)
   if (token.refresh_token) setCredential(REFRESH_TOKEN_KEY, token.refresh_token)
+  if (token.ai_handoff) lastHandoff = handOff(token.ai_handoff, token.ai_grant ?? '', token.access_token, started)
   return returnTo
+}
+
+const HANDOFF_PATH = '/api/ai/handoff'
+
+// The waits before each retry of the handoff: a network error, a 5xx or a
+// 409 is tried again this many times. Together they outlast the instance's
+// 30 s redeem lease, which another sign-in's redemption may hold (409).
+const HANDOFF_RETRY_DELAYS: readonly number[] = [1000, 3000, 9000, 27000]
+let handoffRetryDelays: readonly number[] = HANDOFF_RETRY_DELAYS
+
+let lastHandoff: Promise<void> | null = null
+
+/** Dispatched on window when the instance installed the grant a sign-in handed over. */
+const AI_HANDOFF_EVENT = 'twillingate:ai-handoff'
+
+/** Calls fn each time a sign-in's AI grant was installed (the AI status changed); returns its removal. */
+export function onAIHandoff(fn: () => void): () => void {
+  window.addEventListener(AI_HANDOFF_EVENT, fn)
+  return () => window.removeEventListener(AI_HANDOFF_EVENT, fn)
+}
+
+/**
+ * Hands the AI grant twillingate cloud offered in this sign-in over to the
+ * instance (spec §6.1): posts the code and the live grant id with the
+ * fresh access token, in the background, so the sign-in never waits on it.
+ * A network error, a 5xx or a 409 is tried again a few times, until a
+ * logout: a 409 says another redemption holds the instance's redeem lease,
+ * and the instance does not remember that refusal, so the same code can be
+ * redeemed once the lease is free. Any other answer ends it (200:
+ * installed; 204: nothing to do; another 4xx: refused). The code lives
+ * only in memory, and the promise never rejects.
+ */
+async function handOff(code: string, liveGrant: string, accessToken: string, epoch: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    let retry: boolean
+    try {
+      const res = await fetch(HANDOFF_PATH, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+        body: JSON.stringify({ code, live_grant: liveGrant }),
+      })
+      if (res.status === 200) window.dispatchEvent(new Event(AI_HANDOFF_EVENT))
+      retry = res.status >= 500 || res.status === 409
+    } catch {
+      retry = true
+    }
+    if (!retry || attempt >= handoffRetryDelays.length || logoutEpoch() !== epoch) return
+    await new Promise((r) => setTimeout(r, handoffRetryDelays[attempt]))
+    if (logoutEpoch() !== epoch) return
+  }
 }
 
 // React StrictMode (dev) mounts effects twice, and the callback page reruns
@@ -463,5 +518,24 @@ export function _resetForTests(): void {
   providerHint = undefined
   refreshInFlight = null
   lastExchange = null
+  lastHandoff = null
+  handoffRetryDelays = HANDOFF_RETRY_DELAYS
   unauthorized = defaultUnauthorized
 }
+
+/** Test-only: the handoff the last sign-in started, null when it carried none. */
+export function _lastHandoffForTests(): Promise<void> | null {
+  return lastHandoff
+}
+
+/** Test-only: the waits before the handoff's retries. */
+export function _setHandoffRetryDelaysForTests(ms: number[]): void {
+  handoffRetryDelays = ms
+}
+
+/** Test-only: the default waits before the handoff's retries. */
+export function _defaultHandoffRetryDelaysForTests(): readonly number[] {
+  return HANDOFF_RETRY_DELAYS
+}
+
+
