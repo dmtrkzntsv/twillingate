@@ -139,6 +139,13 @@ widget contract, commit the regenerated file, or CI's `web` job (typecheck,
 tests, build, then the drift check on that file) fails. Its `e2e` job runs
 the Playwright suite against a built binary (`cd web && npm run e2e`).
 
+`.github/workflows/ai-evals.yml` measures the form spam check against a real
+model (`go test -tags evals ./internal/spam`, decisions and chat) weekly, on
+demand and on pull requests touching `internal/spam/` or `internal/ai/`; it
+reads the provider from the repository secret `AI_DSN`
+(`openrouter://<key>@openrouter.ai`, the workflow adds the models) and skips
+without it. Never in `make check`.
+
 `make vuln` checks for known vulnerabilities, as `.github/workflows/vuln.yml`
 does on every pull request and weekly: `govulncheck` over the Go code (what
 the code can reach, the standard library of the Go release in `go.mod`

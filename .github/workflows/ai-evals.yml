@@ -1,0 +1,76 @@
+name: ai-evals
+# Measures the form spam check (internal/spam) against a real model: the Go
+# tests behind the `evals` build tag, over the labelled rows in
+# internal/spam/testdata/evals.jsonl. A run fails when a genuine submission
+# is flagged as spam at spam.Threshold, or spam recall falls below 0.9. Both
+# kinds of call are measured: decisions and chat completions. The
+# precision/recall tables go to the job summary.
+#
+# The provider comes from the repository secret AI_DSN, in the AI_DSN format
+# with provider, key and host only, e.g.
+#   openrouter://<api-key>@openrouter.ai
+# (this workflow adds the measured models). Without the secret (forks, or
+# before it is added) the job skips with a notice. A run costs about one
+# cent: about 84 calls.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 6 * * 1'
+  pull_request:
+    paths:
+      - 'internal/spam/**'
+      - 'internal/ai/**'
+      - '.github/workflows/ai-evals.yml'
+concurrency:
+  group: ai-evals-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  DECISION_MODEL: openai/gpt-6-luna-decisions
+  CHAT_MODEL: openai/gpt-6-luna
+jobs:
+  spam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [decisions, chat]
+    steps:
+      - name: Check for the AI_DSN secret
+        id: secret
+        env:
+          AI_DSN: ${{ secrets.AI_DSN }}
+        run: |
+          if [ -z "$AI_DSN" ]; then
+            echo "::notice::AI_DSN secret is not set; skipping the spam evals"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.secret.outputs.skip != 'true'
+      - uses: actions/setup-go@v5
+        if: steps.secret.outputs.skip != 'true'
+        with: { go-version-file: go.mod, cache: false }
+      - name: Spam evals (${{ matrix.kind }})
+        if: steps.secret.outputs.skip != 'true'
+        env:
+          BASE_DSN: ${{ secrets.AI_DSN }}
+        run: |
+          if [ "${{ matrix.kind }}" = decisions ]; then
+            query="decision_model=$DECISION_MODEL"
+          else
+            query="model=$CHAT_MODEL"
+          fi
+          export AI_DSN="${BASE_DSN%%\?*}?$query"
+          set -o pipefail
+          go test -tags evals ./internal/spam -run Evals -count=1 -v 2>&1 | tee evals.log
+      - name: Summary
+        if: always() && steps.secret.outputs.skip != 'true'
+        run: |
+          {
+            echo "### Spam evals: ${{ matrix.kind }}"
+            echo '```'
+            grep -v -E '^(=== RUN|--- PASS|PASS$|ok )' evals.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
