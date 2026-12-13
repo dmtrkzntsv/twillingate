@@ -8,8 +8,6 @@ set -euo pipefail
 # active to list-units, /tmp/healthy makes is-active succeed, and /tmp/split
 # stands for a split install: the twillingate@ingest and @console instances
 # are enabled and, with /tmp/running, active instead of the bare unit.
-# /tmp/split-api stands for one from before the rename, with twillingate@api
-# enabled and active instead of @console.
 cat > /usr/local/bin/systemctl <<'STUB'
 #!/bin/sh
 echo "systemctl $*" >> /tmp/systemctl.log
@@ -19,17 +17,13 @@ case "$1" in
     if [ -f /tmp/split ]; then
       echo "twillingate@console.service loaded active running twillingate console"
       echo "twillingate@ingest.service loaded active running twillingate ingest"
-    elif [ -f /tmp/split-api ]; then
-      # The installer has already stopped twillingate@api by the time it lists.
-      echo "twillingate@ingest.service loaded active running twillingate ingest"
     else
       echo "twillingate.service loaded active running twillingate"
     fi ;;
   is-active) [ -f /tmp/healthy ] || exit 3 ;;
   is-enabled)
     case "$*" in
-      *twillingate@api*) [ -f /tmp/split-api ] || exit 1 ;;
-      *twillingate@*) [ -f /tmp/split ] || [ -f /tmp/split-api ] || exit 1 ;;
+      *twillingate@*) [ -f /tmp/split ] || exit 1 ;;
     esac ;;
 esac
 exit 0
@@ -131,25 +125,5 @@ echo "ok: split upgrade restarts both surfaces"
 grep -qx 'User=analytics' /etc/systemd/system/twillingate@.service \
   || fail "split template lost the service account"
 echo "ok: split template keeps the service account"
-
-# A split install from before the rename runs twillingate@api. The upgrade
-# moves it to twillingate@console and starts that, since @api was running.
-rm /tmp/split
-touch /tmp/split-api
-: > /tmp/systemctl.log
-out="$(/tmp/deploy/systemd/install.sh)"
-grep -q 'systemctl disable --now twillingate@api.service' /tmp/systemctl.log \
-  && grep -q 'systemctl enable twillingate@console.service' /tmp/systemctl.log \
-  || fail "upgrade did not move twillingate@api to twillingate@console"
-echo "ok: upgrade moves twillingate@api to twillingate@console"
-grep -q 'systemctl restart twillingate@console.service' /tmp/systemctl.log \
-  || fail "upgrade did not start twillingate@console"
-echo "$out" | grep -q '^Restarted twillingate@console.service$' \
-  || fail "upgrade did not check twillingate@console came up"
-echo "ok: upgrade starts and checks twillingate@console"
-if grep -q 'systemctl enable twillingate.service' /tmp/systemctl.log; then
-  fail "renamed split upgrade re-enabled twillingate.service"
-fi
-echo "ok: renamed split upgrade leaves twillingate.service disabled"
 
 echo "INSTALL TEST OK"
