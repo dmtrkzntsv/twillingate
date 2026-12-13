@@ -84,7 +84,7 @@ ship channel (`.github/workflows/edge.yml`), nothing else.
 - `make build` is static, no cgo; `archtest` refuses cgo and DuckDB imports.
 - `make ui` (Node 22) builds `web/` into `internal/reporting/ui/`; only
   `components.json` there is committed: commit it after changing a widget
-  contract. The SDK bundles (`internal/server/twillingate.js`) are committed:
+  contract. The SDK bundles (`internal/server/twillingate.js`, `twillingate-vitals.js`) are committed:
   after a change in `sdk/`, run `npm run build` there and commit the result.
   CI checks both for drift.
 - `make vuln`: govulncheck and npm audit (`audit-allow.json` accepts an
