@@ -21,7 +21,9 @@ const schemaFiles = `# Query schema
 
 The event files: DuckDB SQL over the raw events twillingate keeps as files
 beside its database. query and widget SQL read nothing else. The files
-hold the raw history: every event, today's included, kept RETENTION_DAYS.
+hold the raw history: every event, today's included, kept RETENTION_DAYS
+(an install upgraded from v0 holds only the events written since its event
+files began).
 
 Facts you cannot infer from the column names:
 
