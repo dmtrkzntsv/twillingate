@@ -3,8 +3,9 @@
 // stores is unchanged; only the body shrinks. Display size is a batch
 // attribute of its own, like $os.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Twillingate, hoistShared, type InitOptions } from "./twillingate";
+import { hoistShared } from "./twillingate";
 import { runtime } from "./runtime";
+import { tg, drain } from "./test-helpers";
 
 vi.mock("./origin", () => ({
   ORIGIN: "https://collector.example.com",
@@ -16,17 +17,6 @@ interface Sent {
 }
 
 let sent: Sent[];
-
-function tg(opts: Partial<InitOptions> = {}): Twillingate {
-  const t = new Twillingate();
-  t.init({ key: "ak_test", flushInterval: 0, autoPageviews: false, ...opts });
-  return t;
-}
-
-async function drain(): Promise<void> {
-  await vi.runAllTimersAsync();
-  await vi.waitFor(() => {});
-}
 
 /** What the collector stores for event i: batch attributes under the event's own. */
 function stored(i: number): Record<string, unknown> {

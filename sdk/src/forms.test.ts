@@ -1,9 +1,10 @@
 // Tagged forms (data-twillingate-form) and submitForm: one POST to
 // /ingest/forms/{name}, retried in memory, never written to storage.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Twillingate, type InitOptions } from "./twillingate";
+import { Twillingate } from "./twillingate";
 import { runtime } from "./runtime";
 import type { StorageDriver } from "./storage";
+import { tg } from "./test-helpers";
 
 vi.mock("./origin", () => ({
   ORIGIN: "https://collector.example.com",
@@ -17,12 +18,6 @@ interface Call {
 }
 let calls: Call[];
 let statuses: Array<number | "network">;
-
-function tg(opts: Partial<InitOptions> = {}, name?: string): Twillingate {
-  const t = new Twillingate(name);
-  t.init({ key: "ak_test", flushInterval: 0, autoPageviews: false, ...opts });
-  return t;
-}
 
 function formEl(html: string): HTMLFormElement {
   document.body.innerHTML = html;

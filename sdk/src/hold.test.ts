@@ -4,21 +4,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Twillingate } from "./twillingate";
 import { runtime } from "./runtime";
+import { type Sent, drain } from "./test-helpers";
 
 vi.mock("./origin", () => ({
   ORIGIN: "https://collector.example.com",
   collectorOrigin: () => "https://collector.example.com",
 }));
 
-interface Sent {
-  body: { key: string; attributes: Record<string, unknown>; events: Array<Record<string, unknown>> };
-}
 let sent: Sent[];
-
-async function drain(): Promise<void> {
-  await vi.runAllTimersAsync();
-  await vi.waitFor(() => {});
-}
 
 beforeEach(() => {
   runtime.reset();
