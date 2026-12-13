@@ -95,69 +95,42 @@ func TestDownloadDBSuccessExtractsMmdb(t *testing.T) {
 	}
 }
 
-func TestDownloadDBFailsOnNon200Status(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	dest := filepath.Join(t.TempDir(), "out.mmdb")
-	err := downloadDB(context.Background(), srv.URL, dest)
-	if err == nil || !strings.Contains(err.Error(), "500") {
-		t.Errorf("err = %v, want mention of HTTP 500", err)
-	}
-}
-
-func TestDownloadDBFailsOnBadGzip(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("not a gzip stream"))
-	}))
-	defer srv.Close()
-
-	dest := filepath.Join(t.TempDir(), "out.mmdb")
-	if err := downloadDB(context.Background(), srv.URL, dest); err == nil {
-		t.Error("want error reading a non-gzip body as gzip")
-	}
-}
-
-func TestDownloadDBFailsWhenArchiveHasNoMmdb(t *testing.T) {
-	archive := buildTarGz(t, "README.txt", []byte("nothing to see here"))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write(archive)
-	}))
-	defer srv.Close()
-
-	dest := filepath.Join(t.TempDir(), "out.mmdb")
-	err := downloadDB(context.Background(), srv.URL, dest)
-	if err == nil || !strings.Contains(err.Error(), "no .mmdb in archive") {
-		t.Errorf("err = %v, want mention of no .mmdb in archive", err)
-	}
-}
-
-func TestDownloadDBFailsOnMalformedURL(t *testing.T) {
-	// A raw control byte in the URL makes http.NewRequestWithContext itself
-	// fail, before any network I/O happens.
-	dest := filepath.Join(t.TempDir(), "out.mmdb")
-	err := downloadDB(context.Background(), "http://\x7f/x", dest)
-	if err == nil || !strings.Contains(err.Error(), "download request failed") {
-		t.Errorf("err = %v, want mention of download request failed", err)
-	}
-}
-
-func TestDownloadDBFailsWhenDestDirMissing(t *testing.T) {
+// TestDownloadDBFailures: each way a download can fail is an error, naming
+// what failed where want says so.
+func TestDownloadDBFailures(t *testing.T) {
 	mmdbBytes, err := os.ReadFile("testdata/GeoIP2-Country-Test.mmdb")
 	if err != nil {
 		t.Fatal(err)
 	}
-	archive := buildTarGz(t, "GeoLite2-Country.mmdb", mmdbBytes)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write(archive)
-	}))
-	defer srv.Close()
-
-	dest := filepath.Join(t.TempDir(), "no-such-dir", "out.mmdb")
-	if err := downloadDB(context.Background(), srv.URL, dest); err == nil {
-		t.Error("want error creating the temp file in a missing directory")
+	for _, c := range []struct {
+		name   string
+		status int
+		body   []byte
+		url    string // "" for the test server's
+		dest   string // under a temp directory
+		want   string
+	}{
+		{"a status other than 200", http.StatusInternalServerError, nil, "", "out.mmdb", "500"},
+		{"a body that is not gzip", http.StatusOK, []byte("not a gzip stream"), "", "out.mmdb", ""},
+		{"an archive with no .mmdb", http.StatusOK, buildTarGz(t, "README.txt", []byte("nothing to see here")), "", "out.mmdb", "no .mmdb in archive"},
+		// A raw control byte in the URL makes http.NewRequestWithContext
+		// itself fail, before any network I/O happens.
+		{"a malformed URL", http.StatusOK, nil, "http://\x7f/x", "out.mmdb", "download request failed"},
+		{"a missing destination directory", http.StatusOK, buildTarGz(t, "GeoLite2-Country.mmdb", mmdbBytes), "", "no-such-dir/out.mmdb", ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(c.status)
+			w.Write(c.body)
+		}))
+		url := c.url
+		if url == "" {
+			url = srv.URL
+		}
+		err := downloadDB(context.Background(), url, filepath.Join(t.TempDir(), c.dest))
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want an error holding %q", c.name, err, c.want)
+		}
 	}
 }
 
