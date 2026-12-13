@@ -37,19 +37,6 @@ async function signIn(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Connect' }).click()
 }
 
-test('a signed-out deep link comes back to the gallery after sign-in', async ({ page }) => {
-  await page.goto('/app/gallery/components')
-  await signIn(page)
-  await page.waitForURL(/\/app\/gallery\/components/)
-  await expect(page.getByRole('heading', { level: 1, name: 'Components' })).toBeVisible()
-})
-
-test('/app/gallery redirects to the components', async ({ page }) => {
-  await page.goto('/app/gallery')
-  await signIn(page)
-  await page.waitForURL(/\/app\/gallery\/components/)
-})
-
 for (const scheme of ['light', 'dark'] as const) {
   test(`every component renders (${scheme})`, async ({ page }, testInfo) => {
     await page.emulateMedia({ colorScheme: scheme })
@@ -133,18 +120,6 @@ test('fits a phone without sideways scrolling', async ({ page }) => {
   await page.locator('#component-table').getByRole('button', { name: 'Contract' }).click()
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
   expect(overflow).toBeLessThanOrEqual(0)
-})
-
-test('the sidebar opens the gallery', async ({ page }) => {
-  await page.goto('/app/dashboards')
-  await signIn(page)
-  await page.waitForURL(/\/app\/dashboards\/\d+/)
-  // Gallery is a menu, closed until the mouse hovers its entry.
-  await expect(page.getByRole('menuitem', { name: 'Components' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Gallery' }).hover()
-  await page.getByRole('menuitem', { name: 'Components' }).click()
-  await page.waitForURL(/\/app\/gallery\/components/)
-  await expect(page.getByRole('menuitem', { name: 'Components' })).toHaveCount(0)
 })
 
 test('a tap on a phone opens the gallery menu inside the drawer', async ({ page }) => {

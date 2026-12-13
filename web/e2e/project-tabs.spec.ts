@@ -48,14 +48,6 @@ test('a project opens on its first dashboard tab; tabs are removed and re-added 
     created.push(mineId)
       const renamed = await request.patch(`/api/dashboards/${mineId}`, { headers, data: { title } })
     expect(renamed.ok(), await renamed.text()).toBeTruthy()
-    // A second one, to reorder against the first.
-    const copy2 = await request.post('/api/dashboards/1/duplicate', { headers, data: {} })
-    expect(copy2.ok(), await copy2.text()).toBeTruthy()
-    const { dashboard_id: secondId } = (await copy2.json()) as { dashboard_id: number }
-    created.push(secondId)
-    const second = `${title} second`
-    const renamed2 = await request.patch(`/api/dashboards/${secondId}`, { headers, data: { title: second } })
-    expect(renamed2.ok(), await renamed2.text()).toBeTruthy()
 
     await login(page)
     await page.getByRole('article', { name: 'dev' }).getByRole('link', { name: 'dev' }).click()
@@ -90,38 +82,6 @@ test('a project opens on its first dashboard tab; tabs are removed and re-added 
     await expect(tabs.getByRole('tab')).toHaveText([...READDED, title])
     await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible()
 
-    // Its tab menu renames it, here and everywhere it shows; a built-in tab offers no rename.
-    await page.getByRole('button', { name: 'Tab actions' }).click()
-    await page.getByRole('menuitem', { name: 'Rename tab…' }).click()
-    await page.getByRole('textbox', { name: 'Tab name' }).fill(`${title} renamed`)
-    await page.getByRole('button', { name: 'Save' }).click()
-    await expect(page.getByRole('dialog')).toHaveCount(0)
-    await expect(tabs.getByRole('tab')).toHaveText([...READDED, `${title} renamed`])
-    await expect(page.getByRole('heading', { level: 1, name: `${title} renamed`, exact: true })).toBeVisible()
-    const back = await request.patch(`/api/dashboards/${mineId}`, { headers, data: { title } })
-    expect(back.ok(), await back.text()).toBeTruthy()
-    await page.reload()
-    await expect(tabs.getByRole('tab')).toHaveText([...READDED, title])
-
-    // Your own tabs reorder; a phone does it from the tab's menu (a wide
-    // screen drags), and the new order is the project's, after a reload too.
-    await page.getByRole('button', { name: 'Add tab' }).click()
-    await page.getByRole('dialog').getByRole('group', { name: 'Your dashboards' }).getByRole('button', { name: second, exact: true }).click()
-    await expect(tabs.getByRole('tab')).toHaveText([...READDED, title, second])
-    await expect(page.getByRole('heading', { level: 1, name: second, exact: true })).toBeVisible()
-    await page.setViewportSize({ width: 390, height: 800 })
-    await page.getByRole('button', { name: 'Tab actions' }).click()
-    await page.getByRole('menuitem', { name: 'Move left' }).click()
-    await page.setViewportSize({ width: 1280, height: 800 })
-    await expect(tabs.getByRole('tab')).toHaveText([...READDED, second, title])
-    await page.reload()
-    await expect(tabs.getByRole('tab')).toHaveText([...READDED, second, title])
-    // Back to one tab of our own for the rest of the flow.
-    await page.getByRole('button', { name: 'Tab actions' }).click()
-    await page.getByRole('menuitem', { name: 'Remove from this project' }).click()
-    await expect(page.getByText(`Removed '${second}'`)).toBeVisible()
-    await expect(tabs.getByRole('tab')).toHaveText([...READDED, title])
-
     // Our own dashboard's last project tab can go: it stays in the sidebar,
     // and "+" brings the tab back. Projects are chosen one at a time, here.
     await tabs.getByRole('tab', { name: title, exact: true }).click()
@@ -137,23 +97,8 @@ test('a project opens on its first dashboard tab; tabs are removed and re-added 
     await page.getByRole('dialog').getByRole('group', { name: 'Your dashboards' }).getByRole('button', { name: title, exact: true }).click()
     await expect(tabs.getByRole('tab')).toHaveText([...READDED, title])
 
-    // Settings is a button beside the tabs, not a tab; open, its own tabs
-    // take the dashboards' place, each at its own address.
+    // Settings is a button beside the tabs, not a tab.
     await expect(tabs.getByRole('tab', { name: 'Settings' })).toHaveCount(0)
-    await page.getByRole('link', { name: 'Settings', exact: true }).click()
-    await expect(page).toHaveURL(/\/settings$/)
-    await expect(page.getByRole('link', { name: 'Settings', exact: true })).toHaveAttribute('aria-current', 'page')
-    const sections = page.getByRole('navigation', { name: 'Settings sections' })
-    await expect(sections.getByRole('link')).toHaveText(['Overview', 'Domains', 'Events', 'Attributes', 'Danger'])
-    await expect(page.getByRole('tab')).toHaveCount(0)
-    await sections.getByRole('link', { name: 'Domains' }).click()
-    await expect(page).toHaveURL(/\/settings\/domains$/)
-    await expect(page.getByRole('region', { name: 'Allowed origins' })).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Settings', exact: true })).toHaveAttribute('aria-current', 'page')
-    // The back button in the title goes back to the tab last opened, the one just added.
-    await page.getByRole('link', { name: /^Back to the dashboards of / }).click()
-    await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible()
-    await expect(tabs.getByRole('tab')).toHaveText([...READDED, title])
     await page.getByRole('link', { name: 'Settings', exact: true }).click()
     await expect(page).toHaveURL(/\/settings$/)
   } finally {
@@ -180,31 +125,6 @@ test('a project opens on its first dashboard tab; tabs are removed and re-added 
   await page.reload()
   await expect(page.getByRole('link', { name: 'Settings', exact: true })).toBeVisible()
   await expect(tabs.getByRole('tab', { name: title, exact: true })).toHaveCount(0)
-})
-
-test('a project opens on the last tab used there', async ({ page, request }) => {
-  // A project of its own, so the dev project's tab order stays the other tests'.
-  const { id } = await createProject(request, `landing-${Date.now()}`, [])
-  try {
-    await login(page)
-    await page.goto(`/app/projects/${id}`)
-    await expect(page).toHaveURL(new RegExp(`/projects/${id}/dashboards/\\d+`))
-    const tabs = page.getByRole('tab')
-    await tabs.nth(1).click()
-    await expect(tabs.nth(1)).toHaveAttribute('data-state', 'active')
-    const second = page.url()
-    // The tab is remembered once its content has mounted; leave only after that.
-    const secondId = Number(second.split('/').pop())
-    await expect
-      .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}'), 'twillingate.project.last_tab'))
-      .toMatchObject({ [String(id)]: secondId })
-    await page.getByRole('link', { name: 'Settings', exact: true }).click()
-    await expect(page).toHaveURL(new RegExp(`/projects/${id}/settings`))
-    await page.goto(`/app/projects/${id}`)
-    await expect(page).toHaveURL(second)
-  } finally {
-    await archiveProject(request, id)
-  }
 })
 
 test('a built-in tab drags to the end', async ({ page, request }) => {

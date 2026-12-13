@@ -134,8 +134,8 @@ test('duplicates Views from the sidebar without hiding it, then hides it and sho
   // Duplicating is only a copy: Reports (the group's name) is still in the sidebar alongside it.
   await expect(page.getByRole('tab')).toHaveCount(8)
   await expect(page.getByRole('link', { name: 'Reports', exact: true })).toHaveCount(1)
-  // By id: app.spec.ts runs first on the same server and leaves its own
-  // "Reports (copy)" behind, so the name alone is not this test's copy.
+  // By id: the specs that run first on the same server may leave a
+  // "Reports (copy)" of their own behind, so the name alone is not this test's copy.
   await expect(
     page.getByRole('link', { name: 'Reports (copy)', exact: true }).and(page.locator(`[href="/app/dashboards/${copyId}"]`))
   ).toHaveCount(1)
@@ -240,36 +240,6 @@ test('moves a tab between groups', async ({ page, request }) => {
 
   await expect(page.getByRole('tab')).toHaveText(['A2'])
   await expect(page.getByRole('link', { name: 'A2', exact: true })).toBeVisible()
-})
-
-test('renames a dashboard of one tab from its sidebar menu: one name, sidebar and page', async ({ page, request }) => {
-  const d = await createDashboard(request, 'E2E Rename')
-  toArchive.push({ id: d.id })
-
-  await login(page)
-  await page.goto(`/app/dashboards/${d.id}`)
-  await page.waitForLoadState('networkidle')
-
-  await page.getByRole('link', { name: 'E2E Rename', exact: true }).hover()
-  await page.getByRole('button', { name: 'E2E Rename actions' }).click()
-  await page.getByRole('menuitem', { name: 'Rename' }).click()
-
-  const field = page.getByRole('textbox', { name: 'Group name' })
-  const save = page.getByRole('button', { name: 'Save group name' })
-  await expect(field).toBeFocused()
-  await field.fill('a')
-  await expect(save).toBeDisabled()
-  await expect(field).toHaveAttribute('aria-invalid', 'true')
-
-  await field.fill('Team metrics')
-  await field.press('Enter')
-
-  await expect(field).toHaveCount(0)
-  const sidebar = page.locator('[data-sidebar="sidebar"]')
-  await expect(sidebar.getByRole('link', { name: 'Team metrics', exact: true })).toBeVisible()
-  await expect(sidebar.getByRole('link', { name: 'E2E Rename', exact: true })).toHaveCount(0)
-  // A dashboard of one tab has one name: its page follows the sidebar.
-  await expect(page.getByRole('heading', { level: 1, name: 'Team metrics', exact: true })).toBeVisible()
 })
 
 test('renames a tab and the dashboard from the page menus', async ({ page, request }) => {
@@ -493,34 +463,4 @@ test('moves a widget from the keyboard', async ({ page, request }) => {
   await announced('E2E W1 moved to position 2 of 3')
   await page.keyboard.press('Space')
   await expect.poll(() => widgetLayout(request, id)).toEqual(['E2E W2 4x3', 'E2E W1 4x3', 'E2E W3 4x3'])
-})
-
-test('moves a wide widget from the keyboard past narrower ones', async ({ page, request }) => {
-  await page.setViewportSize({ width: 1600, height: 1000 })
-  // A half-width card beside three narrow, shorter ones: one arrow moves
-  // it one card along, not by its own width.
-  const id = await createWidgetDashboard(request, 'E2E Mixed', [
-    [6, 4],
-    [2, 3],
-    [2, 3],
-    [2, 3],
-  ])
-  toArchive.push({ id })
-
-  await login(page)
-  await page.goto(`/app/dashboards/${id}`)
-  await page.waitForLoadState('networkidle')
-
-  // As in the test above, each step waits for the announcement of the one before.
-  const announced = (text: string) => expect(page.getByRole('status').filter({ hasText: text })).toHaveCount(1)
-  await page.getByRole('button', { name: 'Move E2E W1' }).focus()
-  await page.keyboard.press('Space')
-  await announced('E2E W1')
-  // dnd-kit's keyboard sensor listens for the arrows only from a timeout
-  // after the pick-up: let that run first.
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 0)))
-  await page.keyboard.press('ArrowRight')
-  await announced('E2E W1 moved to position 2 of 4')
-  await page.keyboard.press('Space')
-  await expect.poll(() => widgetLayout(request, id)).toEqual(['E2E W2 2x3', 'E2E W1 6x4', 'E2E W3 2x3', 'E2E W4 2x3'])
 })

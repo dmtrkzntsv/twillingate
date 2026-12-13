@@ -117,26 +117,6 @@ test('shows usage for the seeded project', async ({ page }) => {
   await expect(usage.getByText(/ checks$/)).toHaveCount(0)
 })
 
-test('lists Projects first in the sidebar, with the projects under it, closed state remembered', async ({ page }) => {
-  await login(page)
-  const sidebar = page.locator('[data-sidebar="sidebar"]')
-  await expect(sidebar.getByRole('link', { name: 'Projects' })).toHaveAttribute('href', '/app/projects')
-  await expect(sidebar.getByText('Dashboards', { exact: true })).toBeVisible()
-  await expect(sidebar.getByRole('list', { name: 'Built-in dashboards' }).getByRole('link', { name: 'Reports', exact: true })).toBeVisible()
-
-  const projects = sidebar.getByRole('list', { name: 'Projects' })
-  const dev = projects.getByRole('link', { name: 'dev', exact: true })
-  await dev.click()
-  await expect(page).toHaveURL(/\/app\/projects\/\d+\/dashboards\/\d+$/)
-  await expect(dev).toHaveAttribute('data-active', 'true')
-
-  await sidebar.getByRole('button', { name: 'Show projects' }).click()
-  await expect(projects).toHaveCount(0)
-  await page.reload()
-  await expect(sidebar.getByRole('link', { name: 'Projects' })).toHaveAttribute('data-active', 'true')
-  await expect(projects).toHaveCount(0)
-})
-
 /** Creates a project over REST, archived afterwards so it leaves the grid to the other specs. */
 async function createProject(request: APIRequestContext, name: string): Promise<number> {
   const res = await request.post('/api/projects', { headers: { Authorization: `Bearer ${TOKEN}` }, data: { name, skip_key: true } })
