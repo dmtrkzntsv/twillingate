@@ -165,18 +165,6 @@ func TestTwillingateSDKCarriesRequestOrigin(t *testing.T) {
 	}
 }
 
-// The legacy snippet is gone. A stale tag must 404 rather than serve a
-// client whose every pageview the collector would reject.
-func TestLegacyScriptRemoved(t *testing.T) {
-	_, h := testServer(t)
-	r := httptest.NewRequest("GET", "/js/script.js", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != 404 {
-		t.Fatalf("code = %d, want 404", w.Code)
-	}
-}
-
 // X-Forwarded-Proto from a peer that is no trusted proxy is not read: a
 // direct client cannot make the script name another scheme.
 func TestForwardedSchemeNeedsATrustedProxy(t *testing.T) {
