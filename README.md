@@ -60,7 +60,7 @@ manages every project: treat the token and the password as admin credentials.
 ## Ask your agent
 
 **To integrate it:** in your site's or app's repository, say *Add twillingate
-analytics to my site.* It creates the project, issues an ingest key, calls
+analytics to my site.* It creates the project (which comes with its ingest key), calls
 `integration_guide` and wires the SDK (or the `/ingest/events` calls) into your code.
 
 **For the numbers:** "how many visitors did myapp get last week, by country?" It answers from the

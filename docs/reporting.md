@@ -150,8 +150,8 @@ component:
   `to` only for one that follows the range; both echo the values applied.
 - `data` is `{columns, rows, truncated}` for `sql` and `query` (every value a
   string, as the `query` tool returns them) and `{markdown}` for `md`.
-- `truncated: true` means the result hit `CONSOLE_QUERY_ROWS_MAX`: group the
-  query or narrow it.
+- `truncated: true` means the result hit `CONSOLE_QUERY_ROWS_MAX`, or a
+  `query` source its group or memory budget: group the query or narrow it.
 - `data.approximate`, when present, names the columns whose values are
   estimates (a `query` source's distinct count past 1,024 ids, within about
   ±2%, under the name `rename` gave it). Components show them with "≈".
@@ -237,9 +237,11 @@ widget_data {"widget_id": 42, "project_id": 7, "from": "2026-09-01", "to": "2026
 
 ## Workflow
 
-Reuse before you write, and write a structured query before SQL: a copy or
-a `query` source needs no SQL engine, follows both switchers, and keeps
-working when the event files' columns change. SQL is the escape hatch for
+Reuse before you write, and write a structured query before SQL: a `query`
+source needs no SQL engine, follows both switchers (the range only, when it
+pins a `project_id`), and keeps working when the event files' columns change;
+a copy keeps its original's source, so a copied `sql` widget still needs the
+engine. SQL is the escape hatch for
 what a structured query cannot say.
 
 1. **Call `reporting_guide`.** It names the running version, the components
@@ -1162,7 +1164,8 @@ the widget or its dashboard leaves it up; `list_widget_shares` then gives
 project leaves its shares up too. Deleting the project, with `project delete`
 or by the purge, deletes its shares, live and archived; a share with no
 project is never deleted that way. A share has no project when it was made on
-a dashboard without a project switcher whose `query` widgets pin none.
+a dashboard without a project switcher whose `query` widgets pin none, or
+pin different ones.
 
 The console lists shares at `/app/shares` (`?widget=<id>` for one widget's).
 
@@ -1209,20 +1212,16 @@ keys and widget shares. Nothing returns the purge date; it follows from
 
 ## Refusals and fixes
 
-A refusal is a tool error over MCP and `400 invalid` over HTTP unless noted;
-its message names what to change. In `create_dashboard` it starts with the
+A refusal is a tool error over MCP and `400 invalid` over HTTP unless noted
+(`404 not_found`, `409 conflict`, `429 busy` with `Retry-After` when the SQL
+engine is full, `504 timeout`); its message names what to change. In `create_dashboard` it starts with the
 widget's name (`widget visitors: …`), and nothing is created. The rows below
 are the ones whose fix is more than the message says.
 
 | Refusal | Fix |
 | --- | --- |
 | query source: json: unknown field "metric" | A `query` source's content is `{"query": {…}, "rename": {…}, "labels": {…}, "columns": […], "project_id": …}`, each query field as [structured queries](twillingate.md#structured-queries) spells it. |
-| rename: sessions is not a column of the query; its columns are day, actors | `rename` maps the query's own output columns. |
-| labels.status: not a column of the query; its columns are label, value | `labels` keys on a column's name after `rename`, and labels a text column only. |
-| a remote table takes sql only; a query source needs props.mode "local" | Drop `mode`, or write the table's source as `sql`. |
 | stat.value: the query's column is text, not number | Rename a column of that type onto the input: a metric for a number, `day` for a day. |
-| sql uses :path; widgets get only :project, :from and :to | Write the value into the SQL, or use one of the three; to pick it on the page, declare a selector named `path` on the dashboard. |
-| dashboard 12 has no selector campaign | `selectors` names a selector the widget's dashboard does not declare; `get_dashboard` lists its `selectors`. A selector the widget does not follow is fine. |
 | selectors: pass the dashboard_id whose selectors they are | A preview takes `selectors` only with the `dashboard_id` they belong to. |
 | sql uses :deployment; widgets get only :project, :from and :to, and this dashboard's selector :campaign | The SQL reads a selector this dashboard does not declare: add it with `update_dashboard`, or read one it has. `copy_widget` and `restore_widget` refuse such a widget the same way. |
 | widget count (12) reads :deployment, which these selectors no longer have; change its sql or archive it first (`409 conflict`) | A selector a live `sql` widget reads cannot be removed or renamed. Keep its `name` (its `label` and `column` can change), or change the widget first. |
@@ -1234,15 +1233,10 @@ are the ones whose fix is more than the message says.
 | the query ran out of the SQL engine's memory limit … | Count the rows of a `GROUP BY` subquery rather than `count(DISTINCT …)` over a large group, or narrow the range. |
 | the event files changed under the query on every attempt … | The daily pass was rewriting the files the query read; retry in a moment. |
 | validating "arguments": … (an MCP input schema error) | The path is the schema's, not the widget's: for `create_dashboard` it points into `widgets/items`, not at a particular widget, so find the value it names in your own input. Over REST the same mistake gets the server's own refusal. |
-| after 7 is not a widget on dashboard 1001 | Name a widget on the same dashboard, `0` for first, or leave `after` out for last. |
-| after 7 is archived; name a live widget (or: a live dashboard) | `after` never names an archived item: name a live one, or restore it first. |
 | group 5 has no live user dashboard | Give a `group_id` from `list_dashboards` naming a group with a live user dashboard; a system group cannot be joined. |
-| after 7 is not a member of group 5 | With a `group_id`, `after` names a live dashboard in that group, `0` for its first tab. |
-| after 7 is not a user dashboard | Without a `group_id`, `after` names a live user dashboard, `0` for the top. |
 | dashboard 1 is a built-in dashboard and is never archived; update_dashboard {sidebar: false} takes its group out of the sidebar | Hide a system group with `update_dashboard` `{sidebar: false}`, show it with `{sidebar: true}`. |
 | dashboard 1001 is your own: your own dashboards are always in the sidebar; archive_dashboard takes one away | `sidebar` is for system dashboards only. |
 | sidebar goes on its own; give title, after, group_id or selectors in another call | Send `sidebar` without `title`, `after`, `group_id` or `selectors`. |
-| after 7 is not one of project 1's tabs | Name a tab of that project, `0` for the first, or (in `add_project_tab`) leave `after` out for last. |
 | dashboard 1001 is archived; restore_dashboard first | Updating, adding to or duplicating an archived dashboard is refused. For a widget: widget 42 is archived; restore_widget first. |
 | widget 42's component was removed; set component first | `update_widget` with a `component`; see [Components](#components). |
 | the sql uses :project; pass project_id (or: uses :from or :to; pass from and to) | `preview_widget` only: pass them. |
@@ -1259,4 +1253,7 @@ the running version and links its notes, which name renamed columns and
 removed components. Rewrite the source with `update_widget`, or switch a
 removed component's widgets to another (`list_widgets` with `component`
 finds them), then check each with `widget_data`. System dashboards are fixed
-by the release itself.
+by the release itself. At each start the server runs every user `sql` widget
+and logs `widget SQL fails on the event files` for one whose SQL is broken;
+`could not check widget on the event files` means the engine timed out or
+ran short, and says nothing about the widget.

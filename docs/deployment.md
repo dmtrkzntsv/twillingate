@@ -27,7 +27,7 @@ It has no shell: run CLI commands through
 mkdir twillingate && cd twillingate
 curl -fsSLO https://raw.githubusercontent.com/dmtrkzntsv/twillingate/main/deploy/compose/docker-compose.yml
 docker compose up -d
-docker compose exec twillingate twillingate project create -name myapp
+docker compose exec twillingate twillingate project create -name myapp -origin https://myapp.com
 docker compose exec twillingate twillingate key issue -project-id 1 -label web
 ```
 
@@ -54,7 +54,7 @@ create the first project:
 
 ```bash
 sudo vi /etc/twillingate/twillingate.env
-sudo -u twillingate sh -ac '. /etc/twillingate/twillingate.env; twillingate project create -name myapp'
+sudo -u twillingate sh -ac '. /etc/twillingate/twillingate.env; twillingate project create -name myapp -origin https://myapp.com'
 sudo -u twillingate sh -ac '. /etc/twillingate/twillingate.env; twillingate key issue -project-id 1 -label web'
 sudo systemctl start twillingate
 curl -s localhost:8080/healthz            # → {"status":"ok"}
@@ -143,7 +143,7 @@ Environment variables, read from `/etc/twillingate/twillingate.env` (compose:
 | `CONSOLE_QUERY_TIMEOUT` | Time limit of one query: reads, the `query` operation and a widget's SQL. Default `30s`. |
 | `CONSOLE_QUERY_ROWS_MAX` | Row cap on the `query` operation and a widget's SQL. Default 1000. |
 | `SQL_ENGINE_SOCKET` | Path of the Unix socket of the [external SQL engine](#external-sql-engine). Unset, SQL is refused and everything else works. Default empty. |
-| `REPORTING_CACHE_MAX_AGE` | How long an ordinary widget data request reuses a SQL widget's loaded value. 0 turns the cache off. Default `15m`. |
+| `REPORTING_CACHE_MAX_AGE` | How long an ordinary widget data request reuses a `sql` or `query` widget's loaded value. 0 turns the cache off, for `fresh=true` requests too. Default `15m`. |
 | `REPORTING_REFRESH_MAX_AGE` | A `fresh=true` request reuses a result younger than this instead; must not exceed `REPORTING_CACHE_MAX_AGE` when that is non-zero. Default `1m`. A dashboard with auto-refresh on reloads every max(`REPORTING_CACHE_MAX_AGE`, `REPORTING_REFRESH_MAX_AGE`) while its window has focus; both 0 removes the option. |
 | `MONITOR_INTERVAL` | Seconds between a project's availability checks, 10 to 3600. Default 120. A project gets one check per interval; its enabled monitors take turns ([Monitoring](twillingate.md#monitoring)). |
 | `MONITOR_TIMEOUT` | Seconds a site has to answer before the check counts as down, 1 to 60 and below `MONITOR_INTERVAL`. Default 5. Also the limit of the daily certificate read. |
@@ -257,7 +257,7 @@ that asks for a password.
 
 | Parameter | Meaning |
 | --- | --- |
-| `password` | What the login page asks for; setting it turns the login on. Wrong ones are limited per client address: five a minute, twenty an hour, then `429` until the window ends. No minimum length is enforced. In the DSN, percent-encode `&` as `%26`, `#` as `%23`, `%` as `%25`, `;` as `%3B` and `+` as `%2B`. |
+| `password` | What the login page asks for; setting it turns the login on. Wrong ones are limited per client address (an IPv6 one by its /64): five a minute, twenty an hour, then `429` until the window ends; browsers that never signed in here also share fifty a minute between them. No minimum length is enforced. In the DSN, percent-encode `&` as `%26`, `#` as `%23`, `%` as `%25`, `;` as `%3B` and `+` as `%2B`. |
 | `resource` | The console origin, no path, when it must differ from `CONSOLE_URL` (its default). A value with a path refuses the boot. |
 | `redirect` | An extra host clients may return to, such as `redirect=app.example.com`; repeat once per host. |
 | `insecure` | `insecure=1` lets the console origin be plain `http` on any host (`http://homelab:8290` on a tailnet); without it, `http` refuses the boot except on `localhost`, `127.0.0.1` and `[::1]`. Use it only where the link itself encrypts (Tailscale, WireGuard, a VPN). MCP web connectors such as claude.ai still need `https`. |
@@ -272,7 +272,7 @@ and path:
   `oauth-redirect-test.googleusercontent.com`, over `https` (Google's relay is
   shared by every Gemini user, so enter the password only on a login you
   started yourself);
-- the dashboards' own `<CONSOLE_URL>/app/callback`.
+- the dashboards' own callback, exactly `<resource>/app/callback` (the console origin with its configured port, no query).
 
 Any other host is refused until added as `redirect=<host>`, then works over
 `https`, matched exactly (`claude.ai` does not admit `foo.claude.ai`). A
@@ -341,7 +341,9 @@ must supply:
 1. **RFC 8414 metadata** at `<issuer>/.well-known/oauth-authorization-server`
    with a `jwks_uri`. Many providers publish only OIDC discovery, so check:
    `curl -s https://auth.example.com/.well-known/oauth-authorization-server | jq .jwks_uri`.
-   The server fetches it at startup and refuses to boot without it.
+   The server fetches it at startup and refuses to boot without it. A token
+   signed with an unknown `kid` makes it read the keys again, at most once a
+   minute: after a key rotation, wait that long before judging it.
 2. **Asymmetrically signed JWT access tokens** (RS/ES/PS); HMAC, `alg=none`
    and opaque tokens are rejected.
 3. **An `aud` claim containing the resource origin or `<origin>/mcp`**, or
@@ -421,7 +423,7 @@ The protocol, version 1 (types, a client and fixtures:
 - twillingate sends each query as it comes and waits up to
   `CONSOLE_QUERY_TIMEOUT`: an engine that runs fewer at once queues the rest
   and answers `busy` only when it cannot. `busy` is not retried (the client
-  gets a `busy` refusal, 429 over REST); after `stale`, twillingate rebuilds
+  gets a `busy` refusal, 429 with `Retry-After` over REST); after `stale`, twillingate rebuilds
   the table spec and sends the query again, three attempts in all.
 
 #### Engine requirements
@@ -517,11 +519,9 @@ The protocol, version 1 (types, a client and fixtures:
 | --- | --- |
 | `404` on `/mcp` or `/api/` | The console is off: `CONSOLE_AUTH_DSN` is unset, or the env file was not loaded. `journalctl -u twillingate \| grep 'console disabled'` shows the warning. (A DSN that is set but does not parse stops the process instead.) |
 | `401` on connect | Run the curl from [Set it up](#set-it-up). A `401` carrying the `resource_metadata` challenge means the server is fine: the client or the password is the problem. |
-| Connects but no tools | Wrong path: the endpoint is `/mcp`, not the bare hostname. |
-| Login page: redirect URI's host not allowed | The client returns to a host that is not built in. The page shows the URI; add its host as `redirect=<host>` and restart. |
-| Login page: password not recognised, though it is right | A `+`, `&`, `#`, `%` or `;` in the password must be percent-encoded in the DSN. "Too many attempts" means the limit on wrong passwords was hit: wait for the next minute or hour. If every login shares one limit, the proxy in front is not in `TRUSTED_PROXIES`. |
-| Login loops in `oauth://` mode | The provider issues tokens without the expected `aud`: the origin, `<origin>/mcp`, or the `audience=` value. |
-| `/app/` login: redirect URI host not allowed | The page is open on a host other than `CONSOLE_URL`'s. Set `CONSOLE_URL` to it, or add it as `redirect=<host>`, and restart. |
+| Connects but no tools, a refused redirect host, a right password not recognised | The endpoint path, the redirect hosts and the password's percent-encoding: see [Set it up](#set-it-up). |
+| "Too many attempts" for every login at once | The proxy in front is not in `TRUSTED_PROXIES`, so all logins share one address's limit. |
+| Login loops in `oauth://` mode | The token's `aud` does not match: see [Other auth modes](#other-auth-modes). |
 
 ## Dashboards at /app/
 
@@ -620,7 +620,8 @@ Back up two things, in this order:
 1. **The database**, `/var/lib/twillingate/twillingate.db` (compose: in the
    `data` volume): projects, keys, rules, forms and their submissions,
    dashboards, alerts. Copy it with SQLite's online backup, as below; a
-   plain `cp` of a live database can catch a half-written page. For a
+   plain `cp` of a live database can catch a half-written page and misses
+   the committed writes still in its `-wal` file. For a
    continuous off-host copy instead, run litestream beside the collector:
    <https://github.com/dmtrkzntsv/twillingate/blob/main/docs/litestream.md>
    (not served over MCP).

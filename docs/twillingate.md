@@ -38,18 +38,18 @@ these tools.
 
 | Operation | CLI | MCP tool | Notes |
 | --- | --- | --- | --- |
-| Create a project | `twillingate project create` | `create_project` | Issues a first key unless `skip_key: true`; returns the new `project_id` |
+| Create a project | `twillingate project create` | `create_project` | The tool issues a first key unless `skip_key: true` and returns the new `project_id`; the CLI creates the project without a key |
 | Change one | `twillingate project update` | `update_project` | `name` renames it; `allowed_origins` replaces the whole list, `[]` clears it |
 | List them | `twillingate project list` | `list_projects` | In the order you set, a new project last |
 | Reorder them | `twillingate project move` | `move_project` | `after` is the project to follow, archived ones included; `0` puts it first |
 | Archive / restore | `twillingate project archive` / `restore` | `archive_project` / `restore_project` | Reversible until the purge, below |
 | Delete | `twillingate project delete` | none | CLI only; permanent, with all the project's data |
 | Issue an ingest key | `twillingate key issue` | `issue_ingest_key` | Returns the key and a paste-ready snippet |
-| List keys | `twillingate key list` | `list_ingest_keys` | Each key with its install tag |
+| List keys | `twillingate key list` | `list_ingest_keys` | The tool returns each key with its install tag; the CLI lists the keys only |
 | Disable / enable a key | `twillingate key disable` / `enable` | `disable_ingest_key` / `enable_ingest_key` | By `label` |
 | Read a project's monitors | `twillingate monitor list` | `list_monitors` | See [Monitoring](#monitoring) |
 | Change a monitor | `twillingate monitor set` | `update_monitor` | An omitted field keeps its value; returns what `list_monitors` does |
-| Check one now | `twillingate monitor check` | `check_monitor` | Returns at once; poll `list_monitors` |
+| Check one now | `twillingate monitor check` | `check_monitor` | The tool returns at once: poll `list_monitors`. The CLI waits for the result (up to 2×`MONITOR_TIMEOUT`+20 s) |
 | Rename, merge or block an event | none | `rename_event`, `merge_event`, `block_event` | `family` is `product` or `measures`. See [Event and attribute rules](#event-and-attribute-rules) |
 | List / remove event rules | none | `list_event_rules` / `remove_event_rule` | |
 | Rename, merge or block an attribute | none | `rename_attribute`, `merge_attribute`, `block_attribute` | Custom keys only |
@@ -344,7 +344,7 @@ before `init()` stands; stored values load only for what was not set.
 | Call | Meaning |
 | --- | --- |
 | `init(opts)` | Start the instance with the options above. Returns the instance. |
-| `page(arg?, attrs?)` | `$page_view`. No argument records the current page; a string records that path, with no campaign parameters; an object is extra attributes for the current page. |
+| `page(arg?, attrs?)` | `$page_view`. No argument records the current page; a string records that path (campaign parameters are read from its query); an object is extra attributes for the current page. On a non-web kind it sends `$screen_view`. |
 | `onPage(fn)` | A pageview listener, automatic pageviews included. See [Listeners](#listeners). |
 | `onEvent(fn)` | Runs for every event, after `onPage` has finished with a pageview. Receives `{ name, attributes }`; return attributes to merge, `false` to drop the event, anything else to observe. A listener that throws drops the event with a warning. |
 | `screen(name, attrs?)` | An explicit `$screen_view`, on any kind. |
@@ -379,7 +379,9 @@ needs to exist (`$host` and `$path`, or `$screen`), plus `$kind`, `$platform`
 for the web kind, `$consent` and identity. A product event carries the
 location of the last view this instance sent, after `maskUrl` and any
 listener's rewrite, so a recipe that redacts a pageview's path redacts product
-events the same way.
+events the same way. Before the first view is sent it carries the masked
+current URL, or no location at all when an `onPage` listener is registered; a
+dropped view supplies none.
 
 ### Two projects on one page
 
@@ -630,7 +632,8 @@ move them. The `attrs()` defaults apply; identity, consent, `optOut` and
 
 Sampling is decided once per page load: one random draw against the rate,
 after which the page sends every vital it produces, or none. Each vital is
-sent once per page load, with its value at the first time the page is hidden;
+sent once per page load, with the first value reported for it (FCP and TTFB
+as soon as they are known, the others when the page is first hidden);
 a page restored from the back/forward cache reports its vitals again.
 `data-vitals="1"` adds up to five rows to every page view, so a busy site
 should sample (`0.1` to `0.2` is plenty for stable percentiles). Vitals from a
@@ -723,7 +726,7 @@ A person works with forms in the console at
 | Mark as not spam | — | `mark_not_spam` | The same selectors |
 
 The CLI works on the database directly; every subcommand names a project by
-`-project-id <id>` and a form by `-name`:
+`-project-id <id>`, and all but `list` and `erase` a form by `-name`:
 
 - `form list [-archived]`: one tab-separated line per form (name, status,
   submissions, `closes_at` or `-`, fields).
@@ -732,8 +735,9 @@ The CLI works on the database directly; every subcommand names a project by
   (an RFC 3339 time, `now`, or `never` to reopen), `-notify true|false`, and
   on an approved form `-fields`; a flag left out keeps the value.
 - `form export [-archived]`: the form's whole table as CSV on standard output.
-- `form erase`: `-id` (repeatable) or `-search`, never both; archives as
-  `archive_submissions` does and prints only a count.
+- `form erase`: `-id` (repeatable) or `-search` (across the project's
+  forms), never both; archives as `archive_submissions` does and prints only
+  a count.
 
 **The table.** `list_submissions` answers one form's submissions with the
 columns `Received`, then one per field (an approved form's expected fields in
@@ -745,7 +749,7 @@ row order; it is not a column. The table takes `widget_data`'s arguments for
 a remote table ([Filtering and paging a table](reporting.md#filtering-and-paging-a-table)):
 `filters` (`[{"column":"Received","op":">","value":"2026-10-01"}]`), `sort`
 (`email:asc`; newest first without one), `distinct` (then `columns` is
-`value` and there are no `ids`), `offset` and `limit`. It lists every
+`value` and `rows`, and there are no `ids`), `offset` and `limit`. It lists every
 submission whatever the date; filter `Received` to narrow it. The CSV export
 (`GET /api/projects/{project_id}/forms/{name}/submissions.csv`) takes the
 same `view`, `filters` and `sort` and writes every matching row. A CSV cell
@@ -754,7 +758,9 @@ with `'`, so a spreadsheet shows what a visitor typed as text.
 
 **Archiving.** `archive_submissions` sets submissions aside, and the daily
 pass purges them `RETENTION_ARCHIVED_DAYS` (default 30; 0 never purges) after
-archiving; `restore_submissions` brings them back until then. An archived
+archiving (a submission whose `$form_submit` event has not reached the event
+files yet waits for a later pass); `restore_submissions` brings them back
+until then. An archived
 submission leaves its form's table, counts and export, and still reads with
 `get_submission`, the archived view and `find_submissions`. The selectors,
 exactly one per call:
@@ -764,8 +770,8 @@ exactly one per call:
 - `form` with `filters` (at least one): every row that form's table shows
   with those filters, in the view `view` names. To set a whole form aside,
   archive the form.
-- `search`: what `find_submissions` finds. It matches a field's value
-  anywhere in it, case-insensitively for ASCII letters only (`É` and `é`
+- `search`: what `find_submissions` finds, at least 2 characters after
+  trimming. It matches a field's value anywhere in it, case-insensitively for ASCII letters only (`É` and `é`
   differ), and reaches archived submissions and archived forms, so an
   erasure leaves no copy once the purge has run.
 
@@ -834,11 +840,8 @@ straight to the inbox, and checking resumes on its own. Operator detail is in
 
 ## Notifications
 
-twillingate raises a notification when something needs a look: a site that
-goes down and comes back, a certificate or domain lookup that fails and
-recovers, a certificate or domain about to expire, a new draft form or one
-dropped unapproved, submissions to a form, an alert that is breached,
-recovered or broken. Each is one item in the inbox (`list_notifications`;
+twillingate raises a notification when something needs a look
+([Notification types](#notification-types)). Each is one item in the inbox (`list_notifications`;
 the console's Inbox) and, with `NOTIFY_URL` set, the same title, body and
 console link sent to one channel
 ([deployment.md](deployment.md#notifications)). Form field values are never
@@ -871,7 +874,7 @@ in a notification.
 
 | Operation | CLI | MCP tool | Notes |
 | --- | --- | --- | --- |
-| Read the inbox | — | `list_notifications` | Newest first, in pages of `limit` (default 50, at most 200); `active` counts the active items across every project; `delivery` is below |
+| Read the inbox | — | `list_notifications` | Newest first, in pages of `limit` (default 50, at most 200): pass `next_cursor` back as `cursor`; `active` counts the active items across every project; `delivery` is below |
 | Archive | — | `archive_notifications` | Exactly one of `ids` or `all: true` (every active item) |
 | Restore | — | `restore_notifications` | By `ids` |
 
@@ -1092,7 +1095,8 @@ row. `$kind` overrides the default kind with any token matching
 warns and the default is used. Every view gets a country derived from the
 connection's IP. Only `web` has further server-side meaning: a web view (and
 a web measure) is dropped when the User-Agent is a crawler's. `$path` (or its
-alias `$screen`) is **required** and `$host` optional, both stored verbatim;
+alias `$screen`) is **required** (a view without one is rejected: `view
+requires $path or $screen`) and `$host` optional, both stored verbatim;
 `$path` may contain a `#` (hash routing) or a `?` (query routing). Campaign
 parameters are `$utm_source`, `$utm_medium` and `$utm_campaign`; `$referrer`
 is reduced to a source name, and dropped on web views as a self-referral when
@@ -1388,17 +1392,10 @@ looks up the key: nothing is stored, and a bad key gets the `429` too. An
 `Origin` any project allows gets the CORS headers, so a browser can read the
 answer.
 
-A project's [block and rename rules](#event-and-attribute-rules) apply to
-product and measures events at ingest, without rejecting anything:
-
-- A blocked event is accepted (it counts in `accepted`) but not stored;
-  `warnings` lists it as `event "<name>" is blocked in this project,
-  dropped`, or `event "<name>" (renamed to "<target>") is blocked in this
-  project, dropped` for a name renamed onto a blocked one.
-- A blocked attribute key is stripped and the event stored without it;
-  `warnings` lists it once per key per batch, on the first event that
-  carried it, as `attribute "<key>" is blocked in this project, dropped`.
-- A renamed event or key is stored under its new name, with no warning.
+A project's [block and rename rules](#event-and-attribute-rules) apply at
+ingest without rejecting anything: a blocked event still counts in
+`accepted` and is named in `warnings`; a blocked attribute key is named
+once per batch, on the first event that carried it; a rename has no warning.
 
 ### Limits
 
@@ -1552,8 +1549,9 @@ dashboards served at `/app/` and are documented in `docs://reporting`
 `reporting_guide` first.
 
 Reach for a purpose-built tool before `query`: they are cheaper, they cannot
-be malformed, and they already apply the caveats below. The reading tools
-take `project_id`, `from` and `to` as `YYYY-MM-DD` unless noted, and read
+be malformed, and they already apply the caveats below. Where a reading
+tool takes `project_id`, `from` and `to` (the table says which do not), the
+days are `YYYY-MM-DD`; the tools read
 the [event files](#writing-sql-against-the-event-files), as the dashboards
 do. Each tool's description and input schema give its arguments and fields;
 the table says what they leave out.
@@ -1574,12 +1572,15 @@ the table says what they leave out.
 | `identities` | `kind` (`user` or `group`), `limit` (default 50) | Per user or group, busiest first: `actors`, `users`, `views`, `events` and the latest display `name`. **Surfaces personal data on projects whose clients send ids** |
 | `query` | `sql`, or `project_id`, `from`, `to` and `query` | One of the two, never both: a [structured query](#structured-queries) over one project, or [SQL](#writing-sql-against-the-event-files) over every project's rows |
 
-In every answer, a distinct count past 1,024 ids in one row is estimated
-(about ±2%) and the table's `note` names the columns holding an estimate.
-A table says `truncated` when it was cut at 1,000 rows (or at
-`CONSOLE_QUERY_ROWS_MAX`, when lower), where the earliest days are kept,
-or when the range has more than 100,000 groups; a range the engine cannot
-hold in memory is refused: narrow it or add a filter.
+In these tools' answers and a structured query's (not SQL's), a distinct
+count past 1,024 ids in one row is estimated (about ±2%) and the table's
+`note` names the columns holding an estimate. A table says `truncated` when
+it was cut at 1,000 rows (or at `CONSOLE_QUERY_ROWS_MAX`, when lower): a
+table ordered by day keeps its earliest days, `views_breakdown` its
+highest-ranked values, SQL the first rows in its own order. A table of
+exactly 1,000 rows says so even when nothing was left out, and so does a
+range with more than 100,000 groups; a range the engine cannot hold in
+memory is refused: narrow it or add a filter.
 
 `views_breakdown`'s dimensions, the columns each returns and what it reads
 from the `views` table:
@@ -1993,7 +1994,8 @@ per flow from a step to the next: `source` and `target` (the step's number
 and value, `1 /pricing`, `2 /signup`) and `value`, the sessions that took
 it; the `limit` busiest, `truncated` past it. It feeds the `sankey`
 component as it is. `where` narrows the steps, not the sessions: a view it
-leaves out still cuts and joins sessions but takes no step.
+leaves out, or one with an empty value, still cuts and joins sessions but
+takes no step. An event without an actor is in no path.
 
 **Retention.** It reads the views and product events of actors identified
 by a `$user_id` or a stable `$install_id` (`actor_kind` `user` or
@@ -2026,7 +2028,9 @@ value as text:
   absent, not zero, unless `fill` is `zero`. A trend of several metrics is
   long: `day`, `series` (each metric's name, so its `as` is the label) and
   `value`, a number, so none of its metrics is a `min` or `max` of a day or
-  time;
+  time; without `fill` each metric has a row only on the days its own
+  `where` matched (either side's, for a ratio), in the metrics' order
+  within a day;
 - **breakdown**: a column per dimension, then per metric; the `limit`
   groups first in `order`, then the `Other` row;
 - **retention**, **attributes**, **funnel**, **paths**: as above.

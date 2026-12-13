@@ -45,7 +45,9 @@ dbs:
         sync-interval: 5s
 ```
 
-The replica's `path` is the prefix inside the bucket.
+The replica's `path` is the prefix inside the bucket. Keep whichever prefix
+you already replicate under (`twillingate` or `litestream`): under another
+one a restore finds no backups.
 
 > **Restore with the same configuration.** A restore names the database by
 > its `dbs` path and reads the replica configured for it, so the server, a
