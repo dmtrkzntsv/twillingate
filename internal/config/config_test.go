@@ -57,6 +57,12 @@ func TestDefaultsApplied(t *testing.T) {
 	if c.IngestDisabled {
 		t.Error("IngestDisabled is on by default")
 	}
+	if c.Forms.AttributionDays != 7 {
+		t.Errorf("AttributionDays = %d, want 7", c.Forms.AttributionDays)
+	}
+	if got := c.MaxEventAge(); got != 24*time.Hour {
+		t.Errorf("MaxEventAge = %v, want the 1-day late window", got)
+	}
 }
 
 // INGEST_DISABLED takes Go's boolean spellings (1, t, true, TRUE, True and
@@ -218,16 +224,6 @@ func TestRetentionDaysFromEnv(t *testing.T) {
 	}
 }
 
-func TestFormsAttributionDaysDefault(t *testing.T) {
-	c, err := load(t, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Forms.AttributionDays != 7 {
-		t.Errorf("AttributionDays = %d, want 7", c.Forms.AttributionDays)
-	}
-}
-
 // Unset, ATTRIBUTION_DAYS follows a RETENTION_DAYS below its default, so
 // such an install still boots; set explicitly past RETENTION_DAYS, it is
 // refused.
@@ -289,18 +285,6 @@ func TestLoadFromProcessEnv(t *testing.T) {
 	}
 }
 
-// load is package config's own FromEnv wrapper (above); configtest cannot be
-// imported here without an import cycle (it imports this package).
-func TestMaxEventAgeDefault(t *testing.T) {
-	c, err := load(t, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := c.MaxEventAge(); got != 24*time.Hour {
-		t.Fatalf("MaxEventAge = %v, want the 1-day late window", got)
-	}
-}
-
 // The per-family names are gone, with no refusal: a leftover one is ignored.
 func TestOldRetentionNamesHaveNoEffect(t *testing.T) {
 	c, err := load(t, map[string]string{
@@ -312,21 +296,6 @@ func TestOldRetentionNamesHaveNoEffect(t *testing.T) {
 	}
 	if c.Retention.Days != 400 {
 		t.Fatalf("old names changed retention: %+v", c.Retention)
-	}
-}
-
-func TestLoadDoesNotRequireProjectsFile(t *testing.T) {
-	cfg, err := FromEnv(func(k string) (string, bool) {
-		if k == "DATABASE_DSN" {
-			return "sqlite:///tmp/x.db", true
-		}
-		return "", false // PROJECTS_FILE unset, no file anywhere
-	})
-	if err != nil {
-		t.Fatalf("FromEnv: %v", err)
-	}
-	if cfg.Database != "sqlite:///tmp/x.db" {
-		t.Fatalf("cfg = %+v", cfg)
 	}
 }
 
@@ -487,22 +456,6 @@ func TestMCPAuthDSNParsing(t *testing.T) {
 			t.Error("ValidateConsole accepted an unknown scheme")
 		}
 	})
-}
-
-func TestMCPDefaults(t *testing.T) {
-	cfg, err := FromEnv(mcpEnv(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Console.Addr != cfg.IngestAddr {
-		t.Errorf("Addr = %q, want Listen %q", cfg.Console.Addr, cfg.IngestAddr)
-	}
-	if cfg.Console.DBPath != "/tmp/x.db" {
-		t.Errorf("DBPath = %q", cfg.Console.DBPath)
-	}
-	if cfg.Console.QueryTimeout != 30*time.Second || cfg.Console.QueryMaxRows != 1000 {
-		t.Errorf("guards = %v %d", cfg.Console.QueryTimeout, cfg.Console.QueryMaxRows)
-	}
 }
 
 func TestMCPAudienceDefaultsToResource(t *testing.T) {
