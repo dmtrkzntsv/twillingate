@@ -20,8 +20,10 @@ import (
 
 // TestSeedDemoLinesDumpLikeIngestLines: the closed logs scripts/seed-demo.py
 // writes are lines the pass dumps, every family and the names of users and
-// groups included: read back from the Parquet files the pass writes. Under
-// race it seeds 35 days rather than 180.
+// groups included: read back from the Parquet files the pass writes. It seeds
+// 35 days rather than the script's 180: they still reach back into a closed
+// month and carry every family and the named identities, at a fifth of the
+// work.
 func TestSeedDemoLinesDumpLikeIngestLines(t *testing.T) {
 	py, err := exec.LookPath("python3")
 	if err != nil {
@@ -48,13 +50,7 @@ func TestSeedDemoLinesDumpLikeIngestLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{script, db, "--events-dir", dir}
-	if raceEnabled {
-		// 35 days still reach back into a closed month and carry every
-		// family and the named identities, at a fifth of the work.
-		args = append(args, "--days", "35")
-	}
-	if out, err := exec.Command(py, args...).CombinedOutput(); err != nil {
+	if out, err := exec.Command(py, script, db, "--events-dir", dir, "--days", "35").CombinedOutput(); err != nil {
 		t.Fatalf("seed: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "1")); err != nil {
