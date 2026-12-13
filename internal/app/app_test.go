@@ -331,23 +331,6 @@ func TestServeSharedListenerServesBothSurfaces(t *testing.T) {
 			return resp
 		}
 
-		// The legacy ingest path sits under /api/ but belongs to ingest on
-		// any topology: a shared listener must route it past the console's auth.
-		// A preflight tells the two apart — ingest answers 204, auth 401.
-		legacy, err := http.NewRequest("OPTIONS", "http://"+cfg.IngestAddr+"/api/events", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		legacy.Header.Set("Origin", "https://app.com")
-		if resp, err := http.DefaultClient.Do(legacy); err != nil {
-			t.Fatalf("OPTIONS /api/events: %v", err)
-		} else {
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusNoContent {
-				t.Errorf("OPTIONS /api/events on %s = %d, want 204 from the ingest surface", cfg.IngestAddr, resp.StatusCode)
-			}
-		}
-
 		// The root opens the app wherever the console listens, and only
 		// there: an ingest-only listener has no app to send it to.
 		root := func(addr string) *http.Response {

@@ -1789,8 +1789,8 @@ window.
 | 429 | The server's ingest is disabled (`INGEST_DISABLED`) | Drop |
 | 5xx | Server fault | Retry with backoff |
 
-A server run with `INGEST_DISABLED` refuses every request to `POST /ingest/events`,
-the legacy `POST /api/events` and `POST /ingest/forms/{name}` with `429`, the body
+A server run with `INGEST_DISABLED` refuses every request to `POST /ingest/events`
+and `POST /ingest/forms/{name}` with `429`, the body
 `ingest is disabled` and `Retry-After: 3600`, before it reads the body or looks
 up the key: nothing is stored, and a bad key gets the `429` too. An `Origin` any
 project allows gets the CORS headers, as a preflight does, so a browser can
