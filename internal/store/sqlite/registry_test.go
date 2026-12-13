@@ -339,23 +339,6 @@ func TestProjectTablesMatchesSchema(t *testing.T) {
 	}
 }
 
-// parseVersion extracts the version number from a migration filename.
-func parseVersion(name string, version *int) (string, error) {
-	for i := 0; i < len(name); i++ {
-		if name[i] < '0' || name[i] > '9' {
-			if i == 0 {
-				return "", nil
-			}
-			*version = 0
-			for j := 0; j < i; j++ {
-				*version = *version*10 + int(name[j]-'0')
-			}
-			return name[i:], nil
-		}
-	}
-	return "", nil
-}
-
 // TestCreateProjectWithKeyIsAtomic: the project and its first key commit
 // together or not at all, so a failed key never leaves a keyless project
 // behind for the caller to trip over on retry.
