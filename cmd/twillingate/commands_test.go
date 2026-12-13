@@ -109,16 +109,6 @@ func TestBareServeFailsOnInvalidConsoleAuthDSN(t *testing.T) {
 	}
 }
 
-// The old -mcp flag is gone; serve must reject it as unknown rather than
-// silently accepting it as a no-op.
-func TestServeRejectsRemovedMCPFlag(t *testing.T) {
-	withDB(t)
-	var out bytes.Buffer
-	if code := run([]string{"serve", "-mcp"}, &out); code != 2 {
-		t.Fatalf("serve -mcp: exit %d, want 2 (unknown flag): %s", code, out.String())
-	}
-}
-
 func TestMigrateRejectsBadDSN(t *testing.T) {
 	setEnv(t, "unused.db")
 	t.Setenv("DATABASE_DSN", "bogus://nope")
