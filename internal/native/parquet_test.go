@@ -60,11 +60,13 @@ func fixtureCopy(t testing.TB, name string, build func(testing.TB) *archivetest.
 		if dir, err = os.MkdirTemp("", "native-"+name+"-"); err != nil {
 			t.Fatal(err)
 		}
+		// Recorded only once the copy is whole: a copy that fails partway
+		// fails its test and leaves no template for the next one to reuse.
+		archivetest.CopyDir(t, built.Dir, dir)
 		if templates.dirs == nil {
 			templates.dirs = map[string]string{}
 		}
 		templates.dirs[name] = dir
-		archivetest.CopyDir(t, built.Dir, dir)
 	}
 	f := archivetest.New(t)
 	archivetest.CopyDir(t, dir, f.Dir)
