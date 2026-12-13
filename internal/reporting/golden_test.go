@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/dmtrkzntsv/twillingate/internal/shared/golden"
-	"github.com/dmtrkzntsv/twillingate/internal/shared/readsql"
 )
 
 // -update-golden rewrites testdata/*.golden.json from native's answers,
@@ -32,18 +31,6 @@ func keep[T any](t testing.TB, key string, got T, alike func(prev T) bool) T {
 		}
 	}
 	return golden.Get(t, s, key, got)
-}
-
-// frozenResult is the golden of an old SQL's answer under key, got being
-// native's answer to compare with it under allows (compareParity): with
-// -update-golden a golden held that compares clean stays, else got is
-// kept.
-func frozenResult(t *testing.T, key string, got readsql.Result, allows []allowance) readsql.Result {
-	t.Helper()
-	return keep(t, key, got, func(prev readsql.Result) bool {
-		diffs, _ := compareParity(prev, got, allows)
-		return len(diffs) == 0
-	})
 }
 
 // asked counts, per (sub)test, the times each query was asked.
