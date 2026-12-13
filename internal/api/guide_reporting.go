@@ -15,7 +15,7 @@ import (
 // reporting_guide is the one call an agent makes before authoring a
 // dashboard, for clients that never read resources: the live parts
 // (running version, components, source types, projects, dashboards) read
-// on the call, the views an agent writes SQL against, and the workflow and
+// on the call, the tables an agent writes SQL against, and the workflow and
 // rules of docs/reporting.md, sliced out of the document so the two cannot
 // disagree.
 

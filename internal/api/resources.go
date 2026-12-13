@@ -20,10 +20,8 @@ import (
 const schemaFiles = `# Query schema
 
 The event files: DuckDB SQL over the raw events twillingate keeps as files
-beside its database. query and widget SQL read nothing else. The files hold the raw history: every event
-since the upgrade that began writing them, plus the earlier raw days
-twillingate events import copied on the upgrade to v0.21, today's
-included, kept RETENTION_DAYS.
+beside its database. query and widget SQL read nothing else. The files
+hold the raw history: every event, today's included, kept RETENTION_DAYS.
 
 Facts you cannot infer from the column names:
 
@@ -76,7 +74,7 @@ func textResource(s *mcp.Server, uri, name, desc, text string) {
 
 func (h *host) registerResources(s *mcp.Server) {
 	textResource(s, "docs://twillingate", "twillingate",
-		"Set up a project, instrument a site or app, and answer questions from the data: project and ingest-key management, the JS SDK, the normative POST /ingest/events wire format and event model, the HTTP API, and the queryable views. Read before instrumenting or integrating anything.",
+		"Set up a project, instrument a site or app, and answer questions from the data: project and ingest-key management, the JS SDK, the normative POST /ingest/events wire format and event model, the HTTP API, and the tables query and widget SQL read. Read before instrumenting or integrating anything.",
 		docs.Twillingate)
 	textResource(s, "docs://deployment", "deployment",
 		"Run twillingate on your own server: systemd and docker install, every environment variable, enabling and authenticating the console (MCP, REST and the dashboards at /app/), backup and restore. Read when helping an operator install or configure the collector itself.",
