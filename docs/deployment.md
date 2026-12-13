@@ -183,8 +183,7 @@ is a duration with a unit: `90s`, `15m`, `1h`.
 The old names refuse the boot, naming their replacement: `LISTEN_ADDR`
 (now `INGEST_ADDR`), the six `API_*` names (now `CONSOLE_*`), and
 `PUBLIC_URL`, `FORMS_DRAFT_DAYS`, `CONSOLE_DB_PATH`, `CONSOLE_QUERY_MAX_ROWS`,
-`REPORTING_CACHE_SECONDS` and `REPORTING_REFRESH_SECONDS` (see
-`deploy/UPGRADES.md`). The older `MCP_*` names are no longer checked; a
+`REPORTING_CACHE_SECONDS` and `REPORTING_REFRESH_SECONDS`. The older `MCP_*` names are no longer checked; a
 leftover one is ignored, so rename any still in `twillingate.env`.
 
 ### AI through twillingate cloud

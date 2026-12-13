@@ -12,7 +12,10 @@ v1 upgrades only a database v0.29 has migrated.
 1. Check the version the database is at:
 
    ```bash
-   sqlite3 /var/lib/twillingate/twillingate.db 'SELECT MAX(version) FROM schema_migrations'
+   sudo -u twillingate sqlite3 /var/lib/twillingate/twillingate.db 'SELECT MAX(version) FROM schema_migrations'
+   # compose: the image has no sqlite3, so a throwaway container reads the volume
+   docker run --rm --volumes-from "$(docker compose ps -aq twillingate)" alpine:3.20 sh -c \
+     'apk add -q sqlite && sqlite3 -readonly /var/lib/twillingate/twillingate.db "SELECT MAX(version) FROM schema_migrations"'
    ```
 
 2. **54** (v0.29.x): install v1 and start it. Nothing runs on the

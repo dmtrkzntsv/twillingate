@@ -124,7 +124,7 @@ toolchain, and `internal/archtest` refuses a cgo or DuckDB import); `make test` 
 ten times slower because modernc SQLite is instrumented too, so CI runs it only
 in the release workflow. Each package must stay under go test's 10-minute
 default there: a test that needs a migrated database copies one from
-`internal/store/storetest` (or `snapshotAt` inside `store/sqlite`), never
+`internal/store/storetest` (or `newTestDB` inside `store/sqlite`), never
 migrates its own, which costs about 9s under `-race`. CI runs on pull requests only (nothing on push to
 `main`) and skips jobs whose inputs a pull request does not touch: the path
 rules are in the `changes` job of `.github/workflows/ci.yml`. The

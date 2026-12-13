@@ -2,7 +2,7 @@
 
 Twillingate's settings (projects, keys, rules, forms, dashboards, the audit
 log) are in one SQLite file, `/var/lib/twillingate/twillingate.db`. Its events
-are not: from migration 042 they live only in the files under `data/`.
+are not: they live only in the files under `data/`.
 [Litestream](https://litestream.io) streams the database's write-ahead log to
 S3-compatible storage as it is written, so that off-host copy is seconds
 behind, but it holds no events; they are only as fresh as your own copy of
@@ -191,12 +191,10 @@ than that copy: the daily pass deletes the files of any project the database
 does not know. A restore to the latest state never is; one to an earlier
 `-timestamp` needs a `data/` copy taken before that time.
 
-Only a replica written by a release before migration 042 holds events. The
-replica is newer than your copy of `data/`, so the database holds events the
-files lack, and this release cannot import them: restore such a replica with
-v0.21.x, run `twillingate events import -force` there as the service user
-before the collector starts, then upgrade (`deploy/UPGRADES.md`). A replica
-from v0.21.0 or later holds none: the commands below are all it needs.
+A replica written by v0 before v0.29 is refused by v1: restore it with
+v0.29.0 and start that once before installing v1, as
+[UPGRADES.md](https://github.com/dmtrkzntsv/twillingate/blob/main/deploy/UPGRADES.md)
+says.
 
 **systemd.** Install twillingate (`install.sh`), put the same credentials in
 `/etc/twillingate/twillingate.env`, and set litestream up as
