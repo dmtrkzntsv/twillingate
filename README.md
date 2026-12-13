@@ -8,147 +8,85 @@
 the Canadian town where tourists come to watch icebergs —
 this one surfaces the insights beneath your data.</em></p>
 
-Web, app and product analytics as one Go binary and one SQLite file —
-cookieless, and the served SDK sends nothing identifying by default
-([details](#privacy-and-gdpr)). It holds
-about 15 MB of memory, needs no database server and no cluster, and is happy on
-a Raspberry Pi from day one. An MCP endpoint — with the same operations also
-callable as a plain REST API — means your coding agent or a script can set it
-up and answer questions about it, so the dashboards are there when you want
-them rather than being the point.
+Web, app and product analytics you host yourself: one Go binary, a SQLite file
+for settings and plain files for events. Cookieless by default. It is built to
+be driven by an AI agent over MCP: the agent wires tracking into your code,
+answers questions from the data and builds the dashboards served at `/app/`.
 
-**Ask your agent to integrate it.** With MCP enabled, "set up analytics for
-this app" is the whole task: the agent creates the project, issues an ingest
-key and asks `integration_guide` for paste-ready setup for your platform, then
-wires it into your code itself.
-
-**Then ask it for the numbers.** "How many visitors did myapp get last week, by
-country" beats clicking through a dashboard, and read tools plus a guarded SQL
-`query` tool (SQL needs an external SQL engine, see [deployment](docs/deployment.md#external-sql-engine)) answer it. If you like charts, the same agent builds dashboards,
-served at `/app/` on the console beside MCP and REST.
-
-## Run it
-
-One file: ingestion, the tracker script and — once `CONSOLE_AUTH_DSN` is set,
-see [The console](docs/deployment.md#the-console) — the console (MCP,
-REST and the dashboards at `/app/`), all on `:8080`:
+## Install
 
 ```bash
-mkdir twillingate && cd twillingate
-base=https://raw.githubusercontent.com/dmtrkzntsv/twillingate/main/deploy/compose
-curl -fsSLO $base/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/dmtrkzntsv/twillingate/main/deploy/compose/docker-compose.yml
 docker compose up -d
-docker compose exec twillingate twillingate project create -alias myapp
-docker compose exec twillingate twillingate key issue -project myapp -label web
+curl -s localhost:8080/healthz     # {"status":"ok"}
+# Optional, your agent can do both: a project and its ingest key (prints the snippet to paste)
+docker compose exec twillingate twillingate project create -name myapp
+docker compose exec twillingate twillingate key issue -project-id 1 -label web
 ```
 
-That prints a snippet to paste; an agent with MCP access can do the same two
-steps for you. Put Caddy, nginx or a Cloudflare tunnel in front of `:8080` for
-TLS.
+Without Docker, on a Linux host with systemd (then `sudo systemctl start twillingate`):
 
-Back up the one SQLite file in its `data` volume, or stream it to object
-storage with [litestream](docs/litestream.md).
-[docs/deployment.md](docs/deployment.md) is the runbook.
-
-## Track something
-
-`twillingate key issue` prints this ready to paste:
-
-```html
-<script defer src="https://twillingate.example.com/js/twillingate.js"
-        data-key="ak_9f3c…"></script>
+```bash
+curl -fsSL https://raw.githubusercontent.com/dmtrkzntsv/twillingate/main/deploy/systemd/install.sh | sudo bash
 ```
 
-Pageviews are automatic, SPAs included. The same file is a full SDK for
-web, product and app analytics from code:
+Put Caddy, nginx or a Cloudflare tunnel in front of port 8080: web agents (claude.ai, ChatGPT, Gemini) need HTTPS.
 
-```js
-twillingate.track("signup", { plan: "pro" });   // product event
-twillingate.screen("/settings");                // app screen view
-twillingate.identify("user-123", "Ada");        // on an identified tag
-twillingate.group("org-9", "Acme Corp");
-twillingate.reset();                            // on logout
+## Connect your agent
+
+Mint the console token, set it with a password and the public address, restart
+(compose shown; systemd in [The console](docs/deployment.md#the-console)):
+
+```bash
+docker compose exec twillingate twillingate keygen -console   # prints CONSOLE_AUTH_DSN=token://ar_…
+echo "CONSOLE_AUTH_DSN='token://ar_…?password=<choose one>'" >> .env
+echo "INGEST_URL=https://twillingate.example.com" >> .env
+docker compose up -d
 ```
 
-Native apps and backends skip the SDK and POST batches straight to
-`/ingest/events`. Details: [Instrument a website](docs/twillingate.md#instrument-a-website)
-and [The wire format](docs/twillingate.md#the-wire-format).
+Add `https://twillingate.example.com/mcp` to your agent and sign in with that password:
+
+- **claude.ai, Claude Desktop:** Settings → Connectors → Add custom connector; leave the client id and secret empty.
+- **Claude Code:** `claude mcp add --transport http twillingate https://twillingate.example.com/mcp`, then `/mcp` → Authenticate.
+- **ChatGPT, Gemini, Codex:** add it as an MCP server with OAuth.
+
+The same password opens the dashboards at `/app/`. A connected agent reads and
+manages every project: treat the token and the password as admin credentials.
+
+## Ask your agent
+
+**To integrate it:** in your site's or app's repository, say *Add twillingate
+analytics to my site.* It creates the project, issues an ingest key, calls
+`integration_guide` and wires the SDK (or the `/ingest/events` calls) into your code.
+
+**For the numbers:** "how many visitors did myapp get last week, by country?" It answers from the
+data and builds a dashboard when you want one to keep. SQL questions need the optional
+[external SQL engine](docs/deployment.md#external-sql-engine).
+
+## Back it up
+
+Back up two things: the SQLite file (settings) and the `data/` directory beside it, where every
+event is a file. See [Back up and restore](docs/deployment.md#back-up-and-restore).
 
 ## Documentation
 
-Two pages. [docs/twillingate.md](docs/twillingate.md) is everything needed
-to set up a project, get it tracking, and answer questions from the data —
-and is what the MCP endpoint serves to agents as `docs://twillingate`, so
-the text you read and the text they read are the same bytes.
-[docs/deployment.md](docs/deployment.md) is everything needed to run
-twillingate on your own server: installing it, configuring the collector,
-the console and its dashboards, and backups. It is served as `docs://deployment`, so an agent can help with an
-install too.
-
-| Section | Covers |
+| Page | Covers |
 | --- | --- |
-| [Set up a project](docs/twillingate.md#set-up-a-project) | Projects, allowed origins, retention, ingest keys |
-| [Instrument a website](docs/twillingate.md#instrument-a-website) | twillingate.js: snippet and code modes, masking, routing, consent and storage |
-| [The event model](docs/twillingate.md#the-event-model) | The three event families, for native apps and backends too |
-| [The wire format](docs/twillingate.md#the-wire-format) | The normative contract for `/ingest/events` |
-| [Answer questions with the data](docs/twillingate.md#answer-questions-with-the-data) | The MCP tools, the HTTP API, the views, and the caveats needed to write correct SQL |
-| [Install](docs/deployment.md#install) | systemd and docker compose, verifying ingestion |
-| [Configure the collector](docs/deployment.md#configure-the-collector) | Every environment variable, low-resource tuning |
-| [The console](docs/deployment.md#the-console) | The browser login, and pointing claude.ai, Desktop or Claude Code at it |
-| [Dashboards at /app/](docs/deployment.md#dashboards-at-app) | Where the dashboards are served and how they log in |
-| [Operate and recover](docs/deployment.md#operate-and-recover) | Upgrades, backup and restore, schema upgrades in deploy/UPGRADES.md |
-| [docs/litestream.md](docs/litestream.md) | Continuous backups with litestream under systemd or docker compose, drills, disaster recovery |
-| [docs/plausible/](docs/plausible/) | The Plausible class-tagging shim |
+| [docs/twillingate.md](docs/twillingate.md) | Projects, the SDK, the event model, the wire format, querying. Served to agents as `docs://twillingate`. |
+| [docs/reporting.md](docs/reporting.md) | Building dashboards. Served as `docs://reporting`. |
+| [docs/deployment.md](docs/deployment.md) | Install, configuration, the console, upgrades, backups. Served as `docs://deployment`. |
+| [docs/litestream.md](docs/litestream.md) | Continuous backup of the database (not the event files) with litestream. |
 
 ## Development
 
 ```bash
-make check       # what PR CI runs: vet + coverage gate
-make test        # the full suite under -race (slow; the release runs it)
-make build       # single static binary, no cgo (needs Go and Node 22: it builds web/ first)
+make build       # one static binary (needs Go and Node 22)
 make run         # local server on 127.0.0.1:8080 with a dev project
-make smoke       # boot the real binary, POST a batch, verify rows land
-make seed-demo   # 180 days of demo traffic in local/twillingate.db
-cd sdk && npm ci && npm test   # the twillingate.js SDK suite
+make check       # what pull request CI runs
 ```
 
-The SDK bundle is committed (`internal/server/twillingate.js`); after
-editing `sdk/src/`, run `npm run build` there and commit the result — CI
-fails on drift. Releases are cut by hand from the `release` workflow and tagged with semver;
-the project is pre-1.0, so breaking changes bump the minor. Commit messages
-follow Conventional Commits and become the release notes.
-
-## Privacy and GDPR
-
-**What the collector stores.** What it is sent. The served SDK's `anonymous`
-default sends nothing identifying: no cookies, nothing on the device unless
-the tag declares consent (`data-consent`), and then only its failed-batch
-retry queue — no consent banner is needed for pageview tracking on its own.
-A tag with `data-identity="identified"` sends `$user_id`, `$user_name` and
-`$install_id`, and they are stored as given; `$group_id`/`$group_name` are
-stored raw in every case (a group is an organization, not a person). A
-visitor who sends no id is a hash of the connection under a key that rotates
-every 24 hours; the previous key is overwritten, so linking across days is
-impossible rather than prohibited. IPs and full User-Agents are never stored
-or logged (a test scans the database file and the log output). Query strings
-are stripped to a UTM allowlist, referrers reduced to a source name, bots
-dropped at ingestion. Paths are stored verbatim — strip personal data from
-URL schemes before it reaches the tracker.
-
-**What the SDK keeps on the device.** Nothing without consent. With consent
-(`data-consent="true"`, or the name of a global the consent manager
-maintains) it persists the retry queue and, on an identified tag, the
-visitor id, user and group in `localStorage` — terminal-equipment storage
-under ePrivacy, the same legal category as a cookie. See
-[docs/twillingate.md](docs/twillingate.md) "Consent and storage".
-
-**Access and erasure.** Enabling the console exposes every stored id to every
-valid token holder, over MCP and the REST routes alike; complete erasure is
-`twillingate project delete`, deliberately CLI-only.
+Commits follow Conventional Commits; releases follow semver. See [CLAUDE.md](CLAUDE.md).
 
 ## License
 
-twillingate is licensed under the [GNU Affero General Public License v3.0](LICENSE)
-(AGPL-3.0-only). The browser SDK in [`sdk/`](sdk/), which ships inside other
-people's sites and apps, and the [Plausible shim](docs/plausible/) are
-licensed under [MIT](sdk/LICENSE).
+[AGPL-3.0-only](LICENSE). The browser SDK in [`sdk/`](sdk/) and the [Plausible shim](docs/plausible/) are [MIT](sdk/LICENSE).
