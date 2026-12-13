@@ -108,6 +108,12 @@ func attrDay(t testing.TB, day string, d int) []store.Event {
 
 func attrFixture(t testing.TB) *archivetest.Files {
 	t.Helper()
+	return fixtureCopy(t, "attributes", buildAttrFixture)
+}
+
+// buildAttrFixture builds attrFixture's files.
+func buildAttrFixture(t testing.TB) *archivetest.Files {
+	t.Helper()
 	f := archivetest.New(t)
 	start := date(t, attrFrom).Time()
 	for d := 0; ; d++ {

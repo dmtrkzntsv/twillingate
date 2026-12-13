@@ -86,6 +86,12 @@ func retentionDay(t testing.TB, day string, d int) []store.Event {
 // events (an actor seen only today among them), which the scan leaves out.
 func retentionFixture(t testing.TB) *archivetest.Files {
 	t.Helper()
+	return fixtureCopy(t, "retention", buildRetentionFixture)
+}
+
+// buildRetentionFixture builds retentionFixture's files.
+func buildRetentionFixture(t testing.TB) *archivetest.Files {
+	t.Helper()
 	f := archivetest.New(t)
 	start := date(t, retentionFrom).Time()
 	for d := 0; ; d++ {

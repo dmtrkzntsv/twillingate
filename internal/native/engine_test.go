@@ -168,6 +168,12 @@ func engineDay(t testing.TB, day string, d int) []store.Event {
 // today's events, which stay in logs.
 func engineFixture(t testing.TB) *archivetest.Files {
 	t.Helper()
+	return fixtureCopy(t, "engine", buildEngineFixture)
+}
+
+// buildEngineFixture builds engineFixture's files.
+func buildEngineFixture(t testing.TB) *archivetest.Files {
+	t.Helper()
 	f := archivetest.New(t)
 	start := date(t, engineFrom).Time()
 	for d := range 40 {
