@@ -26,3 +26,24 @@ v1 upgrades only a database v0.29 has migrated.
    compose `.env`), following
    [UPGRADES.md as of v0.29.0](https://github.com/dmtrkzntsv/twillingate/blob/v0.29.0/deploy/UPGRADES.md)
    for the migrations it runs, start it once, then install v1.
+
+What else changes in v1, on the day:
+
+- **Old variable names are ignored**, not refused, so their setting falls
+  back to the default. Rename what `twillingate.env` still holds:
+  `LISTEN_ADDR` → `INGEST_ADDR`, `PUBLIC_URL` → `INGEST_URL`, `API_*` →
+  `CONSOLE_*`, `CONSOLE_DB_PATH` → `CONSOLE_DATABASE_DSN`
+  (`sqlite://<path>`), `CONSOLE_QUERY_MAX_ROWS` → `CONSOLE_QUERY_ROWS_MAX`,
+  `FORMS_DRAFT_DAYS` → `RETENTION_FORMS_DRAFT_DAYS`,
+  `REPORTING_CACHE_SECONDS` / `REPORTING_REFRESH_SECONDS` →
+  `REPORTING_CACHE_MAX_AGE` / `REPORTING_REFRESH_MAX_AGE` (durations),
+  `EVENTS_DIR` → `DATA_DIR`. `ENGINE_MEMORY_LIMIT`, `ENGINE_MAX_CHILDREN`
+  and `QUOTA_CHECK_RATIO` are gone.
+- **`POST /api/events` is gone**: collectors post to `/ingest/events`.
+- **`$pageview` is not a view**: send `$page_view`.
+- **The SDK's `page(fn)` is gone**: register the listener with `onPage(fn)`.
+- **`-api` is an unknown flag**: use `-console`. A split install from
+  before v0.13 still running `twillingate@api`: `systemctl disable --now
+  twillingate@api && systemctl enable --now twillingate@console` first.
+- **The console signs in again** in a browser that held only a token an
+  older build left in `localStorage`.
