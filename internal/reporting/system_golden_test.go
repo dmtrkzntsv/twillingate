@@ -17,9 +17,12 @@ import (
 // 7d, 30d and 90d: its column names and rows, in order, as
 // testdata/TestSystemWidgetValues.golden.json keeps them. TestSystemDashboards
 // only asks that a widget loads and has rows; this is the check on the
-// values. The goldens of the widgets that replaced a SQL widget were
-// frozen from that SQL's answers (testdata/system-sql/ keeps it as the
-// record).
+// values. A widget that replaced a SQL widget is held to that SQL's
+// answers (testdata/system-sql/ keeps it as the record), but two the
+// native engine shapes differently and whose goldens are its own:
+// product/app-versions (other columns) and product/users-by-app-version
+// (the same rows in another order). So are those of the widgets that
+// never had SQL.
 func TestSystemWidgetValues(t *testing.T) {
 	ctx := context.Background()
 	f := newSystemFixture(t)
