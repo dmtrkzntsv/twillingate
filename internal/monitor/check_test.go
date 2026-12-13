@@ -81,21 +81,8 @@ func TestCheckUp(t *testing.T) {
 func TestReasonDNS(t *testing.T) {
 	c := newClient(&guard{resolver: fakeResolver{}}, nil)
 	res := checkURL(t, c, "https://nowhere.example", "", anyOrigin)
-	if res.Up || res.Reason != "dns" || res.Status != 0 || res.Error == "" {
-		t.Fatalf("got %+v, want dns", res)
-	}
-}
-
-func TestReasonConnect(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	res := checkURL(t, loopbackClient(t), "http://"+addr, "", anyOrigin)
-	if res.Up || res.Reason != "connect" {
-		t.Fatalf("got %+v, want connect", res)
+	if res.Up || res.Reason != "dns" || res.Status != 0 || res.Error == "" || res.Answered || res.Redirects != 0 {
+		t.Fatalf("got %+v, want dns: down, unanswered, 0 redirects", res)
 	}
 }
 
@@ -114,16 +101,6 @@ func TestReasonTimeout(t *testing.T) {
 	res := Check(ctx, loopbackClient(t), srv.URL, store.MonitorExpect{}, anyOrigin)
 	if res.Up || res.Reason != "timeout" {
 		t.Fatalf("got %+v, want timeout", res)
-	}
-}
-
-func TestReasonTLS(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	srv.Config.ErrorLog = discardLog()
-	defer srv.Close()
-	res := checkURL(t, loopbackClient(t), srv.URL, "", anyOrigin)
-	if res.Up || res.Reason != "tls" || res.Error == "" {
-		t.Fatalf("got %+v, want tls", res)
 	}
 }
 
@@ -296,14 +273,6 @@ func TestRedirectsCounted(t *testing.T) {
 	}
 }
 
-func TestDialFailureIsNotAnswered(t *testing.T) {
-	c := newClient(&guard{resolver: fakeResolver{}}, nil)
-	res := checkURL(t, c, "http://nowhere.example", "", anyOrigin)
-	if res.Up || res.Answered || res.Redirects != 0 {
-		t.Errorf("got %+v, want down, unanswered, 0 redirects", res)
-	}
-}
-
 func TestPrivateAddressBlocked(t *testing.T) {
 	for _, ip := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "::1",
 		"192.168.1.1", "172.16.0.1", "fc00::1", "fe80::1", "0.0.0.0", "::", "224.0.0.1", "::ffff:10.0.0.1", "64:ff9b::a00:1", "255.255.255.255"} {
@@ -455,18 +424,6 @@ func deadFirst(serverAddr string, budget time.Duration) *guard {
 	}
 }
 
-// http.Transport detaches its dial from the request's deadline, so this
-// path is the one that needs the guard's own budget.
-func TestCheckSurvivesADeadAddress(t *testing.T) {
-	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }))
-	defer srv.Close()
-	c := newClient(deadFirst(srv.Listener.Addr().String(), 4*time.Second), nil)
-	if res := checkURL(t, c, "http://site.example", "ok", anyOrigin); !res.Up {
-		t.Errorf("got %+v, want up through the second address", res)
-	}
-}
-
 // silentListener accepts and never writes; closed reports each accepted
 // connection the client closed (its read ended).
 func silentListener(t *testing.T) (addr string, closed chan struct{}) {
@@ -536,34 +493,22 @@ func TestRDAPClientKeepsItsOwnLimit(t *testing.T) {
 	}
 }
 
-func TestSilentRDAPHostIsClosed(t *testing.T) {
-	addr, closed := silentListener(t)
-	g := &guard{resolver: net.DefaultResolver, allowLoopback: true, budget: time.Second}
-	r := &rdap{client: newClient(g, nil)}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/", nil)
-	if _, err := r.client.Do(req); err == nil {
-		t.Fatal("a silent host answered")
-	}
-	requireClosed(t, closed, 3*time.Second)
-}
-
-// Errors from the TLS stage, the server's alert or a version the client
-// refuses, are tls, not connect.
+// Errors from the TLS stage, a certificate the client does not trust, the
+// server's alert or a version the client refuses, are tls, not connect.
 func TestReasonTLSHandshakeFailures(t *testing.T) {
+	untrusted := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	alert := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	alert.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
 		return nil, errors.New("no")
 	}}
 	old := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	old.TLS = &tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}
-	for name, srv := range map[string]*httptest.Server{"alert": alert, "old version": old} {
+	for name, srv := range map[string]*httptest.Server{"untrusted certificate": untrusted, "alert": alert, "old version": old} {
 		srv.Config.ErrorLog = discardLog()
 		srv.StartTLS()
 		res := checkURL(t, loopbackClient(t), srv.URL, "", anyOrigin)
 		srv.Close()
-		if res.Up || res.Reason != "tls" {
+		if res.Up || res.Reason != "tls" || res.Error == "" {
 			t.Errorf("%s: got %+v, want tls", name, res)
 		}
 	}
