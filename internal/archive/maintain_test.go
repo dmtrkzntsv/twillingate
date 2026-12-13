@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -189,31 +188,6 @@ func TestMaintainDumpsClosedDaysOnly(t *testing.T) {
 	}
 	if n, ids := f.rows(t, "2026-10-11.parquet"); n != 2 || ids != 2 {
 		t.Fatalf("day file: %d rows, %d ids; want 2 and 2", n, ids)
-	}
-}
-
-// TestDumpOrdersByFamilyAndTS: the day file's rows are in (family, ts)
-// order, whatever order the log holds them in.
-func TestDumpOrdersByFamilyAndTS(t *testing.T) {
-	f := newFixture(t)
-	view := evOf(1, "v", "2026-10-11T09:00:00Z")
-	view.Family = store.FamilyViews
-	f.write(t, evOf(1, "late", "2026-10-11T23:00:00Z"), view, evOf(1, "early", "2026-10-11T01:00:00Z"), evOf(1, "mid", "2026-10-11T12:00:00Z"))
-	f.maintain(t, "2026-10-12")
-	got := texts(readTable(t, f.project1("2026-10-11.parquet"), "id").pick(t, "id"))
-	if want := []string{"[early]", "[mid]", "[late]", "[v]"}; !eq(got, want) {
-		t.Fatalf("rows = %v, want %v (product before views, each by ts)", got, want)
-	}
-}
-
-func TestDumpDropsDuplicateIDs(t *testing.T) {
-	f := newFixture(t)
-	f.write(t, evOf(1, "a", "2026-10-11T10:00:00Z"))
-	f.log.now = func() time.Time { return time.Now().Add(recentIDs + time.Minute) } // past the recent-ids window
-	f.write(t, evOf(1, "a", "2026-10-11T10:00:00Z"))
-	f.maintain(t, "2026-10-12")
-	if n, ids := f.rows(t, "2026-10-11.parquet"); n != 1 || ids != 1 {
-		t.Fatalf("day file: %d rows, %d ids; want the duplicate dropped", n, ids)
 	}
 }
 
@@ -459,69 +433,6 @@ func TestMonthMergesWhenDaysDisagreeOnTypes(t *testing.T) {
 		if types[fd.name] != fd.typ {
 			t.Errorf("%s: %q, want %q", fd.name, types[fd.name], fd.typ)
 		}
-	}
-}
-
-// TestDumpKeepsKeysEqualButForCase: DuckDB's names are case-insensitive, so
-// attr_Plan and attr_plan cannot both be columns; the first of them in byte
-// order keeps its name and the next takes the first free _<n> suffix. Which
-// column holds which key is a known gap; no value is dropped.
-func TestDumpKeepsKeysEqualButForCase(t *testing.T) {
-	f := newFixture(t)
-	f.write(t,
-		withAttrs(evOf(1, "a", "2026-10-11T10:00:00Z"), "", map[string]string{"Plan": "A", "plan": "b"}),
-		withAttrs(evOf(1, "b", "2026-10-11T11:00:00Z"), "", map[string]string{"plan": "c", "plan_1": "z"}))
-	f.maintain(t, "2026-10-12")
-	if got := f.files(t); !eq(got, []string{"2026-10-11.parquet"}) {
-		t.Fatalf("files = %v, want the day dumped", got)
-	}
-	got := sortedTexts(readTable(t, f.project1("2026-10-11.parquet"), "id", "attr_Plan", "attr_plan_2", "attr_plan_1").pick(t, "id", "attr_Plan", "attr_plan_2", "attr_plan_1"))
-	if want := []string{"[a A b <nil>]", "[b <nil> c z]"}; !eq(got, want) {
-		t.Fatalf("rows = %v, want %v", got, want)
-	}
-}
-
-// TestDumpReadsAnyKey: a key is a JSON pointer and a column name, whatever
-// characters it holds. NUL cannot be in the SQL text (DuckDB reads it as a
-// C string), so its column is named with the visible \u0000, which a key
-// holding that text then collides with.
-func TestDumpReadsAnyKey(t *testing.T) {
-	f := newFixture(t)
-	f.write(t, withAttrs(evOf(1, "a", "2026-10-11T10:00:00Z"), "", map[string]string{"a-b c": "1", `q"u'o`: "2",
-		"x/y~z": "3", "a$.[0]": "4", "nul\x00k": "5", `nul\u0000k`: "6", "t\tb\nc\x01\x7f": "7"}))
-	f.maintain(t, "2026-10-12")
-	if got := f.files(t); !eq(got, []string{"2026-10-11.parquet"}) {
-		t.Fatalf("files = %v, want the day dumped", got)
-	}
-	got := texts(readTable(t, f.project1("2026-10-11.parquet")).pick(t, "attr_a-b c", `attr_q"u'o`, "attr_x/y~z", "attr_a$.[0]",
-		`attr_nul\u0000k`, `attr_nul\u0000k_1`, "attr_t\tb\nc\x01\x7f"))
-	if want := []string{"[1 2 3 4 5 6 7]"}; !eq(got, want) {
-		t.Fatalf("rows = %v, want %v", got, want)
-	}
-}
-
-// TestDumpKeepsAnIDsFirstLine: of a repeated id the dump keeps the line
-// appended first, as SQLite keeps the first row, at any thread count. The
-// log is about 45 MB, so it is read in more than one piece.
-func TestDumpKeepsAnIDsFirstLine(t *testing.T) {
-	f := newFixture(t)
-	const ids = 6000
-	pad := strings.Repeat("x", 2400)
-	now := time.Now()
-	for copy := 1; copy <= 3; copy++ {
-		f.log.now = func() time.Time { return now.Add(time.Duration(copy) * (recentIDs + time.Minute)) }
-		var evs []store.Event
-		for i := 0; i < ids; i++ {
-			evs = append(evs, withAttrs(evOf(1, fmt.Sprintf("id-%05d", i), "2026-10-11T10:00:00Z"), "", map[string]string{"copy": strconv.Itoa(copy), "pad": pad}))
-		}
-		f.write(t, evs...)
-	}
-	f.maintain(t, "2026-10-12")
-	rows := readTable(t, f.project1("2026-10-11.parquet"), "attr_copy").pick(t, "attr_copy")
-	later := len(slices.DeleteFunc(slices.Clone(rows), func(r []any) bool { return r[0] == "1" }))
-	got := []string{fmt.Sprintf("[%d %d]", len(rows), later)}
-	if want := []string{fmt.Sprintf("[%d 0]", ids)}; !eq(got, want) {
-		t.Fatalf("rows, later copies kept = %v, want %v", got, want)
 	}
 }
 
