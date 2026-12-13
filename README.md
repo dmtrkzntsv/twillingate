@@ -15,6 +15,10 @@ answers questions from the data and builds the dashboards served at `/app/`.
 
 ## Install
 
+The quickest way: give a coding agent a shell on your server and say *Install
+twillingate on this server following
+https://github.com/dmtrkzntsv/twillingate/blob/main/docs/deployment.md*. By hand:
+
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/dmtrkzntsv/twillingate/main/deploy/compose/docker-compose.yml
 docker compose up -d
