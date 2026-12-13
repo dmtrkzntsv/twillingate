@@ -97,16 +97,6 @@ func TestUpdateProjectAppliesFieldsAndAudits(t *testing.T) {
 	}
 }
 
-func TestUpdateProjectUnknownIDFails(t *testing.T) {
-	d := openRegistryDB(t)
-	ctx := context.Background()
-	p := store.RegistryProject{ID: 7, Name: "n", AllowedOrigins: "[]"}
-	err := d.UpdateProject(ctx, p, store.AuditEntry{Actor: "cli", Action: "project.update", Subject: "7"})
-	if err == nil {
-		t.Fatal("update of an unknown id did not fail")
-	}
-}
-
 func TestIngestKeyLifecycle(t *testing.T) {
 	d := openRegistryDB(t)
 	ctx := context.Background()

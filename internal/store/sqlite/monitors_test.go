@@ -770,7 +770,9 @@ func TestSetMonitorAuditsTheExpectationsChanged(t *testing.T) {
 	d := newTestDB(t)
 	ctx := context.Background()
 	id := monitorProject(t, d, "a")
-	both := func(e store.MonitorExpect) store.MonitorExpect { return store.MonitorExpect{Contains: "secret", RedirectTo: monB} }
+	both := func(e store.MonitorExpect) store.MonitorExpect {
+		return store.MonitorExpect{Contains: "secret", RedirectTo: monB}
+	}
 	if _, err := d.SetMonitor(ctx, id, monA, store.MonitorSettings{Expect: both}, monEligible, monAudit); err != nil {
 		t.Fatal(err)
 	}

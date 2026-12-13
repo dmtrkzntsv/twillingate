@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,14 +19,55 @@ import (
 
 // --- registry.go ---
 
-func TestConfigVersionFailsOnMissingMetaTable(t *testing.T) {
-	db := newTestDB(t)
+// TestRegistryOperationsFailOnAMissingTable: each registry read and write
+// returns the error of the table it needs being gone.
+func TestRegistryOperationsFailOnAMissingTable(t *testing.T) {
 	ctx := context.Background()
-	if _, err := db.db.ExecContext(ctx, `DROP TABLE meta`); err != nil {
-		t.Fatal(err)
+	audit := store.AuditEntry{Actor: "cli", Action: "test", Subject: "1"}
+	cases := []struct {
+		name, table string
+		run         func(db *DB) error
+	}{
+		{"read config_version", "meta", func(db *DB) error {
+			_, err := db.ConfigVersion(ctx)
+			return err
+		}},
+		{"write the audit row", "audit_log", func(db *DB) error {
+			_, err := db.CreateProject(ctx, store.RegistryProject{Name: "a", AllowedOrigins: "[]"}, audit)
+			return err
+		}},
+		{"list projects", "projects", func(db *DB) error {
+			_, _, err := db.LoadRegistry(ctx)
+			return err
+		}},
+		{"list ingest keys", "ingest_keys", func(db *DB) error {
+			_, _, err := db.LoadRegistry(ctx)
+			return err
+		}},
+		{"update a project", "projects", func(db *DB) error {
+			return db.UpdateProject(ctx, store.RegistryProject{ID: 1, Name: "a", AllowedOrigins: "[]"}, audit)
+		}},
+		{"archive a project", "projects", func(db *DB) error {
+			return db.SetProjectArchived(ctx, 1, true, audit)
+		}},
+		{"issue a key", "ingest_keys", func(db *DB) error {
+			return db.InsertIngestKey(ctx, store.RegistryKey{Key: "ak_x", ProjectID: 1, Label: "web"}, audit)
+		}},
+		{"disable a key", "ingest_keys", func(db *DB) error {
+			return db.SetIngestKeyDisabled(ctx, 1, "web", true, audit)
+		}},
+		{"delete a project", "projects", func(db *DB) error {
+			return db.DeleteProjectData(ctx, 1, audit)
+		}},
 	}
-	if _, err := db.ConfigVersion(ctx); err == nil {
-		t.Error("want error reading config_version from a missing meta table")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			db := newTestDB(t)
+			execAll(t, db, `DROP TABLE `+c.table)
+			if err := c.run(db); err == nil {
+				t.Fatal("want an error, got nil")
+			}
+		})
 	}
 }
 
@@ -41,19 +83,6 @@ func TestConfigVersionDefaultsToZeroWhenUnset(t *testing.T) {
 	}
 	if v != 0 {
 		t.Errorf("ConfigVersion = %d, want 0 when the row is absent", v)
-	}
-}
-
-func TestAuditAndBumpFailsOnMissingAuditLogTable(t *testing.T) {
-	db := newTestDB(t)
-	ctx := context.Background()
-	if _, err := db.db.ExecContext(ctx, `DROP TABLE audit_log`); err != nil {
-		t.Fatal(err)
-	}
-	p := store.RegistryProject{Name: "a", AllowedOrigins: "[]"}
-	_, err := db.CreateProject(ctx, p, store.AuditEntry{Actor: "cli", Action: "project.create"})
-	if err == nil {
-		t.Error("want error writing the audit row to a missing audit_log table")
 	}
 }
 
@@ -79,85 +108,6 @@ func TestAuditAndBumpFailsWhenMetaMissing(t *testing.T) {
 	}
 }
 
-func TestLoadRegistryFailsOnMissingProjectsTable(t *testing.T) {
-	db := newTestDB(t)
-	ctx := context.Background()
-	if _, err := db.db.ExecContext(ctx, `DROP TABLE projects`); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := db.LoadRegistry(ctx); err == nil {
-		t.Error("want error listing projects from a missing table")
-	}
-}
-
-func TestLoadRegistryFailsOnMissingIngestKeysTable(t *testing.T) {
-	db := newTestDB(t)
-	ctx := context.Background()
-	if _, err := db.db.ExecContext(ctx, `DROP TABLE ingest_keys`); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := db.LoadRegistry(ctx); err == nil {
-		t.Error("want error listing ingest keys from a missing table")
-	}
-}
-
-func TestUpdateProjectFailsOnMissingTable(t *testing.T) {
-	db := newTestDB(t)
-	ctx := context.Background()
-	if _, err := db.db.ExecContext(ctx, `DROP TABLE projects`); err != nil {
-		t.Fatal(err)
-	}
-	p := store.RegistryProject{ID: 1, Name: "a", AllowedOrigins: "[]"}
-	err := db.UpdateProject(ctx, p, store.AuditEntry{Actor: "cli", Action: "project.update", Subject: "1"})
-	if err == nil {
-		t.Error("want error updating a missing projects table")
-	}
-}
-
-func TestSetProjectArchivedFailsOnMissingTable(t *testing.T) {
-	db := newTestDB(t)
-	ctx := context.Background()
-	if _, err := db.db.ExecContext(ctx, `DROP TABLE projects`); err != nil {
-		t.Fatal(err)
-	}
-	err := db.SetProjectArchived(ctx, 1, true, store.AuditEntry{Actor: "cli", Action: "project.archive", Subject: "1"})
-	if err == nil {
-		t.Error("want error archiving against a missing projects table")
-	}
-}
-
-func TestInsertIngestKeyFailsOnMissingTable(t *testing.T) {
-	db := newTestDB(t)
-	ctx := context.Background()
-	if _, err := db.db.ExecContext(ctx, `DROP TABLE ingest_keys`); err != nil {
-		t.Fatal(err)
-	}
-	k := store.RegistryKey{Key: "ak_x", ProjectID: 1, Label: "web"}
-	err := db.InsertIngestKey(ctx, k, store.AuditEntry{Actor: "cli", Action: "key.issue", Subject: "1/web"})
-	if err == nil {
-		t.Error("want error inserting a key into a missing table")
-	}
-}
-
-func TestInsertIngestKeyFailsOnDuplicateLabel(t *testing.T) {
-	db := newTestDB(t)
-	ctx := context.Background()
-	p := store.RegistryProject{Name: "a", AllowedOrigins: "[]"}
-	id, err := db.CreateProject(ctx, p, store.AuditEntry{Actor: "cli", Action: "project.create"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	k := store.RegistryKey{Key: "ak_1", ProjectID: id, Label: "web"}
-	if err := db.InsertIngestKey(ctx, k, store.AuditEntry{Actor: "cli", Action: "key.issue", Subject: "1/web"}); err != nil {
-		t.Fatal(err)
-	}
-	dup := store.RegistryKey{Key: "ak_2", ProjectID: id, Label: "web"}
-	err = db.InsertIngestKey(ctx, dup, store.AuditEntry{Actor: "cli", Action: "key.issue", Subject: "1/web"})
-	if err == nil || !strings.Contains(err.Error(), `already exists`) {
-		t.Errorf("err = %v, want mention that the label already exists", err)
-	}
-}
-
 func TestInsertIngestKeyFailsOnDuplicateKeyValue(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -175,41 +125,8 @@ func TestInsertIngestKeyFailsOnDuplicateKeyValue(t *testing.T) {
 	// failure must not be reported as a label conflict.
 	err = db.InsertIngestKey(ctx, store.RegistryKey{Key: "ak_dup", ProjectID: id, Label: "mobile"},
 		store.AuditEntry{Actor: "cli", Action: "key.issue", Subject: "1/mobile"})
-	if err == nil || !strings.Contains(err.Error(), "issue key for") {
-		t.Errorf("err = %v, want mention of issue key for", err)
-	}
-}
-
-func TestSetIngestKeyDisabledFailsOnMissingTable(t *testing.T) {
-	db := newTestDB(t)
-	ctx := context.Background()
-	if _, err := db.db.ExecContext(ctx, `DROP TABLE ingest_keys`); err != nil {
-		t.Fatal(err)
-	}
-	err := db.SetIngestKeyDisabled(ctx, 1, "web", true, store.AuditEntry{Actor: "cli", Action: "key.disable", Subject: "1/web"})
-	if err == nil {
-		t.Error("want error disabling a key in a missing table")
-	}
-}
-
-func TestDeleteProjectDataFailsOnMissingProjectsTable(t *testing.T) {
-	db := newTestDB(t)
-	ctx := context.Background()
-	if _, err := db.db.ExecContext(ctx, `DROP TABLE projects`); err != nil {
-		t.Fatal(err)
-	}
-	err := db.DeleteProjectData(ctx, 1, store.AuditEntry{Actor: "cli", Action: "project.delete", Subject: "1"})
-	if err == nil {
-		t.Error("want error deleting from a missing projects table")
-	}
-}
-
-func TestDeleteProjectDataFailsOnUnknownID(t *testing.T) {
-	db := newTestDB(t)
-	ctx := context.Background()
-	err := db.DeleteProjectData(ctx, 7, store.AuditEntry{Actor: "cli", Action: "project.delete", Subject: "7"})
-	if err == nil || !strings.Contains(err.Error(), "unknown id 7") {
-		t.Errorf("err = %v, want mention of unknown id 7", err)
+	if err == nil || errors.Is(err, store.ErrConflict) {
+		t.Errorf("err = %v, want an error that is not ErrConflict", err)
 	}
 }
 

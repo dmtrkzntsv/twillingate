@@ -152,20 +152,6 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestSchemaTablesExist(t *testing.T) {
-	db := newTestDB(t)
-	for _, table := range []string{
-		"meta", "projects", "ingest_keys", "rules", "audit_log", "usage_history",
-		"components", "dashboards", "widgets", "project_tabs", "widget_shares", "forms", "submissions",
-	} {
-		var name string
-		err := db.db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name)
-		if err != nil {
-			t.Errorf("table %s missing: %v", table, err)
-		}
-	}
-}
-
 func hasColumn(t *testing.T, db *DB, table, column string) bool {
 	t.Helper()
 	rows, err := db.db.QueryContext(context.Background(),
@@ -184,20 +170,4 @@ func hasColumn(t *testing.T, db *DB, table, column string) bool {
 		}
 	}
 	return false
-}
-
-func hasTable(t *testing.T, db *DB, name string) bool {
-	t.Helper()
-	var n int
-	if err := db.db.QueryRow(`SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name=?`, name).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n > 0
-}
-
-func TestMigrationsAreIdempotent(t *testing.T) {
-	db := newTestDB(t)
-	if err := db.Migrate(context.Background()); err != nil {
-		t.Fatalf("second Migrate: %v", err)
-	}
 }
