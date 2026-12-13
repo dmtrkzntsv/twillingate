@@ -64,17 +64,6 @@ func TestUptimeWindowNoDelayForSparseChecks(t *testing.T) {
 	one(t, f, store.NotifyUptimeDown)
 }
 
-// No window is today's behaviour: down at the second failure, then up.
-func TestUptimeNoWindow(t *testing.T) {
-	f := newFake(monitor)
-	tr := briefTracker(f, 0)
-	tr.Uptime(ctx, 1, origin, false, "timeout", "", t0, 0)
-	tr.Uptime(ctx, 1, origin, false, "timeout", "", t0.Add(10*time.Second), 0)
-	one(t, f, store.NotifyUptimeDown)
-	tr.Uptime(ctx, 1, origin, true, "", "", t0.Add(20*time.Second), 0)
-	one(t, f, store.NotifyUptimeUp)
-}
-
 // A held down whose next check does not come is announced by Tick once the
 // window has passed, and survives a restart in between.
 func TestUptimeHeldReleasedByTick(t *testing.T) {

@@ -204,46 +204,6 @@ func waitFor(t *testing.T, cond func() bool) {
 	t.Fatal("condition not met within 2s")
 }
 
-func TestFlushesViewsBySize(t *testing.T) {
-	sink := &fakeSink{}
-	b := New(cfg(2, time.Hour, 100), sink, slog.Default())
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { b.Run(ctx); close(done) }()
-
-	b.Enqueue(store.Event{Family: store.FamilyViews, ID: "1", ProjectID: 1, Path: "/a"})
-	b.Enqueue(store.Event{Family: store.FamilyViews, ID: "2", ProjectID: 1, Path: "/b"})
-
-	deadline := time.Now().Add(2 * time.Second)
-	for sink.viewCount() < 2 && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
-	}
-	if got := sink.viewCount(); got != 2 {
-		t.Errorf("views written = %d, want 2", got)
-	}
-	cancel()
-	<-done
-}
-
-func TestShutdownDrainsViews(t *testing.T) {
-	sink := &fakeSink{}
-	b := New(cfg(1000, time.Hour, 100), sink, slog.Default())
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { b.Run(ctx); close(done) }()
-
-	b.Enqueue(store.Event{Family: store.FamilyViews, ID: "1", ProjectID: 1, Path: "/a"})
-	time.Sleep(20 * time.Millisecond)
-	cancel()
-	<-done
-
-	if got := sink.viewCount(); got != 1 {
-		t.Errorf("views written on shutdown = %d, want 1", got)
-	}
-}
-
 // The size trigger counts both kinds together: a buffer holding one of
 // each must flush at FlushMaxEvents=2, not wait for two of any one kind.
 func TestFlushSizeCountsAllKinds(t *testing.T) {

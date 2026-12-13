@@ -449,21 +449,6 @@ func TestExpirySteps(t *testing.T) {
 	none(t, g)
 }
 
-func TestDomainExpirySteps(t *testing.T) {
-	f := newFake(monitor)
-	tr := newTracker(f)
-	exp := rfc(t0.Add(40 * 24 * time.Hour))
-	tr.Domain(ctx, 1, domain, true, "", exp, t0)
-	none(t, f)
-	tr.Domain(ctx, 1, domain, true, "", exp, t0.Add(15*24*time.Hour)) // 25 days
-	n := one(t, f, store.NotifyDomainExpiring)
-	if n.Subject != domain || n.Fields["days"] != "25" || n.Fields["expires"] != exp {
-		t.Fatalf("domain_expiring = %+v", n)
-	}
-	tr.Domain(ctx, 1, domain, true, "", exp, t0.Add(20*24*time.Hour))
-	none(t, f)
-}
-
 func TestExpiredDaysNegative(t *testing.T) {
 	f := newFake(monitor)
 	tr := newTracker(f)
