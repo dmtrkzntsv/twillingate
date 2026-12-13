@@ -286,14 +286,13 @@ func TestProductEventsAndViewsKeepEverything(t *testing.T) {
 	  "events":[
 	    {"name":"signup","attributes":{"$host":"shop.example.com","$path":"/pricing","$referrer":"https://www.google.com/",
 	      "$utm_source":"hn","plan":"pro"}},
-	    {"name":"$page_view","attributes":{"$host":"shop.example.com","$path":"/","plan":"free"}},
-	    {"name":"$pageview","attributes":{"$host":"shop.example.com","$path":"/legacy"}}
+	    {"name":"$page_view","attributes":{"$host":"shop.example.com","$path":"/","plan":"free"}}
 	  ]}`
 	w := post(h, body, map[string]string{"Origin": testOrigin})
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("status = %d body %s", w.Code, w.Body.String())
 	}
-	if len(q.events) != 1 || len(q.views) != 2 {
+	if len(q.events) != 1 || len(q.views) != 1 {
 		t.Fatalf("events %d views %d", len(q.events), len(q.views))
 	}
 	e := q.events[0]
@@ -306,9 +305,6 @@ func TestProductEventsAndViewsKeepEverything(t *testing.T) {
 	}
 	if v := q.views[0]; v.EventName != "$page_view" || v.Attributes["plan"] != "free" {
 		t.Errorf("view = %+v, want its custom attribute kept", v)
-	}
-	if v := q.views[1]; v.EventName != "$page_view" || v.Path != "/legacy" {
-		t.Errorf("legacy $pageview stored as %q, want the canonical $page_view", v.EventName)
 	}
 }
 
@@ -333,12 +329,12 @@ func TestEventNullRemovesTheBatchDefault(t *testing.T) {
 	}
 }
 
-func TestPageviewNameIsASilentAlias(t *testing.T) {
+func TestPageViewPlatformNeverFillsOS(t *testing.T) {
 	q, h := testServer(t)
-	w := post(h, envelopeOf(`{"name":"$pageview","attributes":{"$host":"app.com","$path":"/x","$platform":"linux"}}`), nil)
+	w := post(h, envelopeOf(`{"name":"$page_view","attributes":{"$host":"app.com","$path":"/x","$platform":"linux"}}`), nil)
 	res := decodeResult(t, w)
 	if res.Accepted != 1 || len(res.Warnings) != 0 {
-		t.Errorf("aliases must be accepted without a warning: %+v", res)
+		t.Errorf("a view must be accepted without a warning: %+v", res)
 	}
 	if len(q.views) != 1 || q.views[0].Kind != "web" || q.views[0].Platform != "linux" || q.views[0].OS != "unknown" {
 		t.Errorf("views = %+v ($platform must land on platform and never fill os)", q.views)
@@ -710,7 +706,7 @@ func TestUnknownReservedKeyDroppedWithWarning(t *testing.T) {
 
 func TestPerEventRejectionLeavesBatchIntact(t *testing.T) {
 	q, h := testServer(t)
-	body := envelopeOf(`{"name":"good"},{"name":""},{"name":"$pageview"},
+	body := envelopeOf(`{"name":"good"},{"name":""},{"name":"$page_view"},
 		{"name":"$screen_view"},{"name":"bad-id","id":"not-a-uuid"},{"name":"also_good"}`)
 	w := post(h, body, nil)
 	if w.Code != http.StatusAccepted {

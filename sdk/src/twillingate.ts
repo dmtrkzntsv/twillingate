@@ -145,7 +145,7 @@ export function validRate(v: unknown): v is number {
 // Names the server stores as views. track() with one of them would go out
 // as a product event, which the server rejects: page() and screen() send
 // views.
-const VIEW_NAMES = ["$page_view", "$pageview", "$screen_view"];
+const VIEW_NAMES = ["$page_view", "$screen_view"];
 
 /** The reserved metric each Web Vital is sent as, with its one kind. */
 const VITALS: Record<string, { metric: string; measure: MeasureKind }> = {

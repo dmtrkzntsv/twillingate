@@ -237,8 +237,8 @@ func TestServeRestartsOnExistingDatabase(t *testing.T) {
 			t.Fatal("serve did not shut down")
 		}
 	}
-	run(`{"key":"ak_test","events":[{"name":"$pageview","attributes":{"$host":"app.com","$path":"/one"}}]}`)
-	run(`{"key":"ak_test","events":[{"name":"$pageview","attributes":{"$host":"app.com","$path":"/two"}}]}`)
+	run(`{"key":"ak_test","events":[{"name":"$page_view","attributes":{"$host":"app.com","$path":"/one"}}]}`)
+	run(`{"key":"ak_test","events":[{"name":"$page_view","attributes":{"$host":"app.com","$path":"/two"}}]}`)
 
 	if names := logEventNames(t, testConfig(t, "127.0.0.1:0", dbPath).EventsDir); len(names) != 2 {
 		t.Fatalf("logged events = %v, want both hits kept across the restart", names)
@@ -536,7 +536,7 @@ func TestServeNeverPersistsIPOrUserAgent(t *testing.T) {
 	waitHealthy(t, base)
 
 	req, err := http.NewRequest("POST", base+"/ingest/events",
-		strings.NewReader(`{"key":"ak_test","events":[{"name":"$pageview","attributes":{"$host":"app.com","$path":"/pricing"}}]}`))
+		strings.NewReader(`{"key":"ak_test","events":[{"name":"$page_view","attributes":{"$host":"app.com","$path":"/pricing"}}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}

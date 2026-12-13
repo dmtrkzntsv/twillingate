@@ -246,7 +246,7 @@ func TestServeLogsIngestSummary(t *testing.T) {
 	waitHealthy(t, base)
 
 	resp, err := http.Post(base+"/ingest/events", "application/json",
-		strings.NewReader(`{"key":"ak_test","events":[{"name":"$pageview"}]}`))
+		strings.NewReader(`{"key":"ak_test","events":[{"name":"$page_view"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}

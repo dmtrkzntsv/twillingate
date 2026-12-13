@@ -105,7 +105,7 @@ describe("measure()", () => {
     expect(lastEvent()).toMatchObject({ family: "measures", name: "big", value: 1e15 });
   });
 
-  it.each(["$page_view", "$pageview", "$screen_view"])(
+  it.each(["$page_view", "$screen_view"])(
     "track(%j) sends nothing and says why in debug mode: views go through page() and screen()",
     async (name) => {
       const log = vi.spyOn(console, "log").mockImplementation(() => {});
