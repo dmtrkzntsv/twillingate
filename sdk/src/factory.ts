@@ -90,7 +90,7 @@ export function tagOptions(script: HTMLScriptElement | null): InitOptions | null
 }
 
 /** A sample rate from a tag attribute: a number in [0.0001, 1], else undefined (off). */
-export function parseRate(raw: string | null): number | undefined {
+function parseRate(raw: string | null): number | undefined {
   if (raw === null || raw.trim() === "") return undefined;
   const v = Number(raw);
   return validRate(v) ? v : undefined;

@@ -280,7 +280,7 @@ const BATCH_KEYS = new Set([
  * explicit value still beats an earlier family null. A key the same layer
  * sets explicitly keeps its value; custom keys never expand.
  */
-export function expandNulls(layer: Record<string, unknown> | undefined | null): Record<string, unknown> {
+function expandNulls(layer: Record<string, unknown> | undefined | null): Record<string, unknown> {
   if (!layer) return {};
   const out: Record<string, unknown> = { ...layer };
   for (const [key, value] of Object.entries(layer)) {
