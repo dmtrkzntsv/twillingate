@@ -51,21 +51,6 @@ func updAlert(t *testing.T, d *DB, project, id int64, e store.AlertEdit, now tim
 
 func ptr[T any](v T) *T { return &v }
 
-func TestMigration052CreatesAlertTables(t *testing.T) {
-	db := newTestDBAt(t, 51)
-	if err := db.migrateThrough(context.Background(), 52); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct{ typ, name string }{
-		{"table", "alerts"}, {"table", "alert_evaluations"},
-		{"index", "alerts_live_name"}, {"index", "alert_evaluations_alert"},
-	} {
-		if n := countRows(t, db, `SELECT COUNT(*) FROM sqlite_master WHERE type=? AND name=?`, c.typ, c.name); n != 1 {
-			t.Errorf("%s %s: %d rows in sqlite_master, want 1", c.typ, c.name, n)
-		}
-	}
-}
-
 func TestCreateAlertAuditsAndReadsBack(t *testing.T) {
 	db := newTestDB(t)
 	p := monitorProject(t, db, "p")

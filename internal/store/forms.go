@@ -107,7 +107,7 @@ type Submission struct {
 	Spam SpamInfo
 }
 
-// SpamInfo is a submission's spam state (migration 053). At is set while
+// SpamInfo is a submission's spam state. At is set while
 // the submission is in the spam view.
 type SpamInfo struct {
 	At    *time.Time

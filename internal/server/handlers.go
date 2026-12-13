@@ -417,7 +417,7 @@ func resolveIdentity(rv resolved, salt, ip, ua, hashKey string) (actor, actorKin
 // four, so a replayed batch is a no-op. The one exception: an event whose ts
 // is clamped (clampTS in ingest.go) and whose retry lands on the other side
 // of midnight gets a different day and is stored twice. That gap is
-// documented in the store's write.go and deploy/UPGRADES.md (migration 023).
+// documented in the store's write.go.
 func eventID(id string) (string, error) {
 	if id == "" {
 		return newID(), nil

@@ -136,7 +136,7 @@ type RegistryProject struct {
 	AllowedOrigins string // JSON array, "[]" if none
 	Archived       bool
 	ArchivedAt     string // RFC 3339 UTC, "" = live
-	SortKey        string // its place in the order (migration 034)
+	SortKey        string // its place in the order
 	// MonitorOrigins, on UpdateProject only, is nil when the origins did not
 	// change, else the origins a monitor may now use (none: empty, not nil).
 	// A monitor on any other is deleted in the same transaction (audited
@@ -145,7 +145,7 @@ type RegistryProject struct {
 	MonitorOrigins []string
 }
 
-// EventRule is one event rule (rules with kind 'event', migration 040): a rename (To set)
+// EventRule is one event rule (rules with kind 'event'): a rename (To set)
 // or a block of one event name in one project and family.
 type EventRule struct {
 	ProjectID int64
@@ -182,7 +182,7 @@ type AttributeRuleSet struct {
 // Empty reports whether the set maps nothing, the fast path.
 func (r AttributeRuleSet) Empty() bool { return len(r.Renamed) == 0 && len(r.Blocked) == 0 }
 
-// ProjectSortKey is one project's place in the order (migration 034).
+// ProjectSortKey is one project's place in the order.
 type ProjectSortKey struct {
 	ID      int64
 	SortKey string
@@ -204,7 +204,7 @@ type AuditEntry struct {
 // Store defines the interface for analytics data storage.
 type Store interface {
 	Migrate(ctx context.Context) error
-	// Event rules (migration 039): LoadEventRules reads them all; the
+	// Event rules: LoadEventRules reads them all; the
 	// three mutations are audited from a in the same transaction.
 	LoadEventRules(ctx context.Context) ([]EventRule, error)
 	RenameEvent(ctx context.Context, projectID int64, family Family, from, to string, a AuditEntry) error
@@ -240,7 +240,7 @@ type Store interface {
 	SetIngestKeyDisabled(ctx context.Context, projectID int64, label string, disabled bool, a AuditEntry) error
 	DeleteProjectData(ctx context.Context, id int64, a AuditEntry) error
 
-	// Reporting rows (migration 021): components, dashboards and widgets.
+	// Reporting rows: components, dashboards and widgets.
 	ListComponents(ctx context.Context) ([]Component, error)
 	ListDashboards(ctx context.Context) ([]Dashboard, error)
 	GetDashboard(ctx context.Context, id int64) (Dashboard, error)
@@ -278,7 +278,7 @@ type Store interface {
 	// taken on the dashboard ErrConflict, an unknown id ErrNotFound.
 	UpdateWidget(ctx context.Context, w Widget, cols WidgetColumns, a AuditEntry) error
 	SetWidgetArchived(ctx context.Context, id int64, archived bool, a AuditEntry) error
-	// Project tabs and dashboard placement (migration 032).
+	// Project tabs and dashboard placement.
 	// ListProjectTabs is ErrNotFound for an unknown project.
 	// SetDashboardsSidebar writes one audit row per id; unknown ids are
 	// ErrNotFound and nothing is written.
@@ -370,7 +370,7 @@ type Store interface {
 	// many. A draft never announced (all its submissions held) expires
 	// without a form_draft_discarded notification.
 	ExpireDrafts(ctx context.Context, now time.Time) (int, error)
-	// Availability monitors (migration 044), one per project and origin.
+	// Availability monitors, one per project and origin.
 	// ListMonitors reads a project's rows by origin. SetMonitor upserts one's
 	// settings, audited, merging the fields given (not nil) over the row in the same
 	// transaction, writing and auditing nothing when none changes, with the audit
@@ -403,7 +403,7 @@ type Store interface {
 	// ends it unless the monitor is gone or its request is no longer the one at requestedAt; not audited.
 	RequestMonitorCheck(ctx context.Context, projectID int64, origin, at string, cooldown time.Duration, a AuditEntry) error
 	FinishMonitorCheck(ctx context.Context, projectID int64, origin, requestedAt, finishedAt string) error
-	// Alerts (migration 052), every mutation audited in its transaction.
+	// Alerts, every mutation audited in its transaction.
 	// CreateAlert refuses a taken live name and a project already holding max
 	// live alerts with ErrConflict, an unknown project with ErrNotFound; the new
 	// alert asks for a check at now. UpdateAlert changes the alert's name,

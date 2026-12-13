@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,79 +11,48 @@ import (
 	"github.com/dmtrkzntsv/twillingate/internal/store"
 )
 
-// TestMain runs the package's tests, then removes the snapshot databases'
-// temp dir (see snapshotAt) once every test in the binary has finished
-// with them.
-func TestMain(m *testing.M) {
-	code := m.Run()
-	if snapshotDir != "" {
-		os.RemoveAll(snapshotDir)
-	}
-	os.Exit(code)
-}
-
 var (
-	snapshotMu  sync.Mutex
-	snapshotDir string
-	snapshots   = map[int]string{}
+	snapshotOnce sync.Once
+	snapshot     []byte
+	snapshotErr  error
 )
 
-// snapshotAt returns the path of a database migrated through version v
-// (math.MaxInt for the current schema), built once per test binary. Under
-// -race every migration costs seconds and the package hit go test's
-// 10-minute default timeout when each test migrated its own database
-// from scratch, so tests copy a snapshot instead. A new snapshot starts
-// from a copy of the nearest lower one, so the whole binary runs each
-// migration on an empty database about once. Migrations are
-// deterministic on an empty database and schema_migrations alone decides
-// what is pending, so a copy behaves exactly like a fresh migration.
-func snapshotAt(t *testing.T, v int) string {
+// newTestDB opens a private copy of a database migrated once per test
+// binary: under -race a migration costs seconds, and a package whose tests
+// each migrated their own ran past go test's 10-minute default.
+func newTestDB(t *testing.T) *DB {
 	t.Helper()
-	snapshotMu.Lock()
-	defer snapshotMu.Unlock()
-	if path, ok := snapshots[v]; ok {
-		return path
-	}
-	if snapshotDir == "" {
-		dir, err := os.MkdirTemp("", "twillingate-sqlite-snapshots-")
+	snapshotOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "twillingate-sqlite-snapshot-")
 		if err != nil {
-			t.Fatal(err)
+			snapshotErr = err
+			return
 		}
-		snapshotDir = dir
-	}
-	path := filepath.Join(snapshotDir, fmt.Sprintf("at-%d.db", v))
-	base := -1
-	for k := range snapshots {
-		if k < v && k > base {
-			base = k
+		defer os.RemoveAll(dir)
+		path := filepath.Join(dir, "snapshot.db")
+		db, err := openAt(path)
+		if err != nil {
+			snapshotErr = err
+			return
 		}
+		// Close checkpoints the WAL into the main file, so the one file
+		// carries everything.
+		if snapshotErr = db.Migrate(context.Background()); snapshotErr == nil {
+			snapshotErr = db.Close()
+		} else {
+			db.Close()
+		}
+		if snapshotErr == nil {
+			snapshot, snapshotErr = os.ReadFile(path)
+		}
+	})
+	if snapshotErr != nil {
+		t.Fatal(snapshotErr)
 	}
-	if base >= 0 {
-		copyFile(t, snapshots[base], path)
-	}
-	db, err := openAt(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.migrateThrough(context.Background(), v); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	// Close checkpoints the WAL into the main file (verified by hand:
-	// no -wal/-shm sidecar survives it), so copyFile only ever needs the
-	// one file.
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	snapshots[v] = path
-	return path
-}
-
-// openSnapshot opens a private copy of snapshotAt(v).
-func openSnapshot(t *testing.T, v int) *DB {
-	t.Helper()
 	dst := filepath.Join(t.TempDir(), "test.db")
-	copyFile(t, snapshotAt(t, v), dst)
+	if err := os.WriteFile(dst, snapshot, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	db, err := openAt(dst)
 	if err != nil {
 		t.Fatal(err)
@@ -93,32 +61,53 @@ func openSnapshot(t *testing.T, v int) *DB {
 	return db
 }
 
-// newTestDBAt opens a temp database migrated only through version v.
-func newTestDBAt(t *testing.T, v int) *DB {
+func execAll(t *testing.T, db *DB, stmts ...string) {
 	t.Helper()
-	return openSnapshot(t, v)
-}
-
-func newTestDB(t *testing.T) *DB {
-	t.Helper()
-	db := openSnapshot(t, math.MaxInt)
-	// A no-op at the version the snapshot already carries; kept so this
-	// test path still matches how production opens an existing database.
-	if err := db.Migrate(context.Background()); err != nil {
-		t.Fatal(err)
+	for _, s := range stmts {
+		if _, err := db.db.ExecContext(context.Background(), s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
 	}
-	return db
 }
 
-func copyFile(t *testing.T, src, dst string) {
+// queryStrings reads every row of q as its columns joined by "|".
+func queryStrings(t *testing.T, db *DB, q string) []string {
 	t.Helper()
-	data, err := os.ReadFile(src)
+	rows, err := db.db.Query(q)
+	if err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(dst, data, 0o600); err != nil {
+	var out []string
+	for rows.Next() {
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			t.Fatal(err)
+		}
+		line := ""
+		for i, v := range vals {
+			if i > 0 {
+				line += "|"
+			}
+			if b, ok := v.([]byte); ok {
+				v = string(b)
+			}
+			line += fmt.Sprint(v)
+		}
+		out = append(out, line)
+	}
+	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
+	return out
 }
 
 func TestOpenViaRegistry(t *testing.T) {

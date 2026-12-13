@@ -165,7 +165,7 @@ func syncDashboards(ctx context.Context, tx *sql.Tx, dashboards []store.SystemDa
 		}
 
 		// A manifest dashboard with GroupID 0 is its own group, same as
-		// insertDashboardRow's rule. Migration 022's trigger only covers
+		// insertDashboardRow's rule. The dashboards_own_group trigger only covers
 		// the insert; the ON CONFLICT update would write the 0 as given,
 		// so it's resolved here, before the statement (the id is the
 		// manifest's own, known up front).
@@ -221,7 +221,7 @@ func syncDashboards(ctx context.Context, tx *sql.Tx, dashboards []store.SystemDa
 
 	// D6: system group names are the release's: drop every one, then
 	// write those the founders' fixtures give. A dropped system
-	// dashboard's group loses its name by migration 031's triggers too.
+	// dashboard's group loses its name by the group-name triggers too.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM dashboard_groups
 		WHERE group_id IN (SELECT group_id FROM dashboards WHERE owner=?)`, store.OwnerSystem); err != nil {
 		return 0, 0, fmt.Errorf("reporting sync: clear system group names: %w", err)

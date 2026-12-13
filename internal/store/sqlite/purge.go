@@ -1,9 +1,7 @@
 // Purge of archived projects, dashboards, widgets, widget shares, forms
-// and submissions past RETENTION_ARCHIVED_DAYS (spec 2026-09-25, migration
-// 021 onward; shares from migration 032, spec 2026-10-05; forms from
-// migration 035; submissions from migration 043). Run by
-// the daily pass (internal/jobs), never by a request handler: there is no
-// tool or route for it.
+// and submissions past RETENTION_ARCHIVED_DAYS. Run by the daily pass
+// (internal/jobs), never by a request handler: there is no tool or route
+// for it.
 package sqlite
 
 import (

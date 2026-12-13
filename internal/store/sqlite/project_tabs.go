@@ -1,4 +1,4 @@
-// Project tab rows (migration 032, spec 2026-10-05 D2): which dashboards
+// Project tab rows (spec 2026-10-05 D2): which dashboards
 // a project page shows, and the placement flags on dashboards. Writes
 // use audit, not auditAndBump: they are not managed-config.
 package sqlite

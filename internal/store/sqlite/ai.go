@@ -10,7 +10,7 @@ import (
 	"github.com/dmtrkzntsv/twillingate/internal/store"
 )
 
-// The cloud AI connection (migration 054, spec §6.1). Every write that the
+// The cloud AI connection (spec §6.1). Every write that the
 // console and the checker process can race on is conditional on the
 // connection's generation, which only an install moves.
 

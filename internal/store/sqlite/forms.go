@@ -226,7 +226,7 @@ func (d *DB) WriteSubmission(ctx context.Context, n store.NewSubmission) (store.
 }
 
 // pendingSubmissionsSQL is PendingSubmissions' query: its spam terms
-// match the submissions_pending partial index's WHERE (migration 053), so
+// match the submissions_pending partial index's WHERE, so
 // the index serves it and spam rows holding their event are not walked.
 const pendingSubmissionsSQL = `SELECT project_id, id, received_at, pending_event, pending_write, pending_connection
 	FROM submissions WHERE pending_event IS NOT NULL AND spam_at IS NULL AND spam_check IS NOT 'pending'

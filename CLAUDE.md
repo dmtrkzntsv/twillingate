@@ -163,15 +163,11 @@ columns fails `make check`. A query built at run time cannot be read from
 the source, so its function goes in that package's `dynamic` list with the
 reason; prefer constants, locals and `placeholders(n)`, which it resolves.
 An entry covers its whole function, so keep functions that build SQL small.
-A Go migration step runs against its own version's schema, so its file goes
-in `migrationSteps` instead.
 
-Migrations own the schema except the objects in `processOwned`
-(`internal/store/sqlite/migrate.go`): today only `v_events_flat`, which the
-process built before the events left SQLite and nothing builds now. An old
-database may still hold it, and the migrations through 041 rebuild `events`
-under it, so the migrator drops it before every pending migration; a
-migration never names it, and a test refuses one that does.
+`internal/store/sqlite/migrations/054_v1.sql` is the whole v1 schema; it
+keeps v0's last version number, so a v0.29 database has nothing pending,
+and the migrator refuses an older v0 one. `testdata/v0.29.sql` holds it to
+v0.29's schema. A schema change is a new file from `055_`, in SQL.
 
 ## Documentation
 

@@ -22,11 +22,8 @@ import (
 
 // ReservedKeyColumns are the reserved keys read from a typed column of
 // the event files, by key: an attributes query's with reserved, and
-// internal/api's breakdowns' and product_attributes' (the nine
-// v_product_attrs and v_measures_attrs always had, and the nine a project
-// could declare there, migration 040's mapping). On the files every one
-// breaks down, declared or not; any other key reads its attr_<key>
-// column.
+// internal/api's breakdowns' and product_attributes'. Every one breaks
+// down, declared or not; any other key reads its attr_<key> column.
 var ReservedKeyColumns = map[string]string{
 	"$platform": "platform", "$os": "os", "$app_version": "app_version", "$app_locale": "app_locale",
 	"$kind": "kind", "$browser": "browser", "$device": "device", "$browser_locale": "browser_locale",
