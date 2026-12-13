@@ -15,7 +15,7 @@ import (
 )
 
 // The aggregation runs per worker into partials, merged once the scan is
-// done (the design of scripts/native-bench, step 1b):
+// done:
 //
 //   - a cell is a group (a breakdown's tuple of dimension values, a
 //     trend's series value, the one group of a stat), and in a trend a day
