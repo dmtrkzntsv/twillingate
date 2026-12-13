@@ -31,9 +31,10 @@ What else changes in v1, on the day:
 
 - **Old variable names are ignored**, not refused, so their setting falls
   back to the default. Rename what `twillingate.env` still holds:
-  `LISTEN_ADDR` → `INGEST_ADDR`, `PUBLIC_URL` → `INGEST_URL`, `API_*` →
-  `CONSOLE_*`, `CONSOLE_DB_PATH` → `CONSOLE_DATABASE_DSN`
-  (`sqlite://<path>`), `CONSOLE_QUERY_MAX_ROWS` → `CONSOLE_QUERY_ROWS_MAX`,
+  `LISTEN_ADDR` → `INGEST_ADDR`, `PUBLIC_URL` → `INGEST_URL`,
+  `CONSOLE_DB_PATH` and `API_DB_PATH` → `CONSOLE_DATABASE_DSN`
+  (`sqlite://<path>`), `CONSOLE_QUERY_MAX_ROWS` and `API_QUERY_MAX_ROWS` →
+  `CONSOLE_QUERY_ROWS_MAX`, the other `API_*` → `CONSOLE_*`,
   `FORMS_DRAFT_DAYS` → `RETENTION_FORMS_DRAFT_DAYS`,
   `REPORTING_CACHE_SECONDS` / `REPORTING_REFRESH_SECONDS` →
   `REPORTING_CACHE_MAX_AGE` / `REPORTING_REFRESH_MAX_AGE` (durations),
