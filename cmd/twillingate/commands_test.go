@@ -119,23 +119,6 @@ func TestServeRejectsRemovedMCPFlag(t *testing.T) {
 	}
 }
 
-// -api was renamed to -console; a leftover one in a unit or compose file
-// must name its replacement rather than read as an unknown flag.
-func TestRenamedAPIFlagNamesConsole(t *testing.T) {
-	withDB(t)
-	for _, args := range [][]string{
-		{"serve", "-api"}, {"serve", "-ingest", "--api"}, {"serve", "-api=true"}, {"keygen", "-api"},
-	} {
-		var out bytes.Buffer
-		if code := run(args, &out); code != 2 {
-			t.Errorf("%v: exit %d, want 2: %s", args, code, out.String())
-		}
-		if !strings.Contains(out.String(), "-api was renamed to -console") {
-			t.Errorf("%v: output %q, want it to name -console", args, out.String())
-		}
-	}
-}
-
 func TestMigrateRejectsBadDSN(t *testing.T) {
 	setEnv(t, "unused.db")
 	t.Setenv("DATABASE_DSN", "bogus://nope")

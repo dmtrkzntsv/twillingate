@@ -34,9 +34,6 @@ func cmdServe(args []string, stdout io.Writer) int {
 	fs.SetOutput(stdout)
 	ingest := fs.Bool("ingest", false, "run only the ingest surface (events and the SDK)")
 	console := fs.Bool("console", false, "run only the console surface (MCP, REST, login and dashboards)")
-	if renamedFlag(args, "api", "console", stdout) {
-		return 2
-	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
