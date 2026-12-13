@@ -8,67 +8,133 @@ import (
 	"time"
 )
 
-func TestCheckRefusesReadsOfMetaAndSQLiteInternals(t *testing.T) {
-	for _, q := range []string{
-		`SELECT * FROM meta`,
-		`select * from "meta"`,
-		"select * from `meta`",
-		`select * from [meta]`,
-		`select * from main.meta`,
-		`SELECT * FROM META`,
-		`select * from sqlite_master`,
-		`select * from sqlite_schema`,
-		`select * from sqlite_sequence`,
-		`select * from sqlite_stat1`,
-		`select * from sqlite_dbpage`,
-		`select * from pragma_table_info('events')`,
-		`select * from dbstat`,
+// TestCheckRefuses: Check answers each of these with ErrRefused. A group
+// is one way to reach what a caller may not read, or one way Check and
+// SQLite could disagree about what the statement is.
+func TestCheckRefuses(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		queries []string
+	}{
+		{"reads of meta and SQLite internals", []string{
+			`SELECT * FROM meta`,
+			`select * from "meta"`,
+			"select * from `meta`",
+			`select * from [meta]`,
+			`select * from main.meta`,
+			`SELECT * FROM META`,
+			`select * from sqlite_master`,
+			`select * from sqlite_schema`,
+			`select * from sqlite_sequence`,
+			`select * from sqlite_stat1`,
+			`select * from sqlite_dbpage`,
+			`select * from pragma_table_info('events')`,
+			`select * from dbstat`,
+		}},
+		{"attach", []string{
+			`ATTACH 'x.db' AS y`,
+			`select 1; attach 'x' as y`,
+		}},
+		// Pins the fix for the finding that
+		// Check did not track parens or statement boundaries: a stray ')' with
+		// no earlier matching '(' would close QueryLimit's own wrapping paren early,
+		// and a ';' was never treated as ending the statement, so anything after
+		// it — a second statement — rode along on the same call (the driver runs
+		// every statement it is handed). An unterminated /* is refused for the
+		// same reason: concatenated with QueryLimit's own trailing "\n) LIMIT n", it
+		// would swallow that suffix.
+		{"escapes from the wrap", []string{
+			`select 1); select 2`,
+			`select 1); select 2; select * from (select 3`,
+			`select 1 where 0); PRAGMA query_only=0; VACUUM INTO 'x.db'; select * from (select 1`,
+			`select 1); CREATE TEMP VIEW v AS SELECT 1; select * from (select 1`,
+			`select 1 /* unterminated`,
+		}},
+		// Pins the fix requiring paren depth
+		// to be exactly 0 at the end: an unclosed '(' would need the wrap's own
+		// closing ')' to balance, changing what that ')' actually closes.
+		{"an unbalanced open paren", []string{
+			`select * from (select 1`,
+			`select (1`,
+		}},
+		// Pins the fix for the finding that Check, which
+		// walks a Go string with no notion of a string terminator, would happily
+		// validate text past a NUL byte that SQLite's C-string-based tokenizer
+		// would never even see, letting the two disagree about what the
+		// statement even is.
+		{"a NUL byte", []string{
+			"select 1\x00; drop table x",
+			"select '\x00' as x",
+			"select 1 -- \x00",
+		}},
+		// Pins the fix for the finding that
+		// SQLite's tokenizer folds a following "(...)" or "::NAME2" into the
+		// same variable token for :, @ and $ (a Tcl-variable compatibility
+		// form), consuming any ')' or quote inside as part of the name rather
+		// than as SQL — which Check has no matching rule for and would desync
+		// on. The # sigil (the same family) is refused unconditionally.
+		{"Tcl variable forms", []string{
+			`select $x(1)`,
+			`select :x(1)`,
+			`select @x(1)`,
+			`select $x(')') as y`,
+			`select $x::y`,
+			`select :x::y`,
+			`select @x::y`,
+			`select #x`,
+		}},
+		// Pins the fix for a second
+		// Check/SQLite desync class, closed by refusing any non-ASCII byte
+		// outright rather than modeling SQLite's whitespace rules: SQLite's
+		// tokenizer treats a leading UTF-8 BOM (EF BB BF) as whitespace before a
+		// token, so "select * from \ufeffmeta" reads the plain word "meta" once
+		// the BOM is skipped, while Check used to fold the BOM's bytes into the
+		// identifier it was reading — "\ufeffmeta", distinct from "meta" — and
+		// never refuse it. Six shapes from the finding: a bare name, one inside
+		// parens, one schema-qualified, and the other two refused names plus a
+		// pragma view.
+		{"a BOM before a reserved name", []string{
+			"select * from \ufeffmeta",
+			"select * from (\ufeffmeta)",
+			"select * from main.\ufeffmeta",
+			"select * from \ufeffsqlite_master",
+			"select * from \ufeffdbstat",
+			"select * from \ufeffpragma_table_info('events')",
+		}},
+		// Pins the general rule
+		// the BOM group above is one instance of: an
+		// unquoted identifier is refused the moment it contains a non-ASCII
+		// byte, whether or not the resulting name happens to be a reserved one.
+		{"unquoted non-ASCII identifiers", []string{
+			`select 1 as méta`,
+			`select визиты from events`,
+		}},
+		// Pins the fix for the
+		// finding that SQLite's grammar accepts a STRING wherever a NAME is
+		// expected (nm ::= STRING), so a single-quoted string exactly naming a
+		// refused table reads it just as an unquoted or double-quoted name
+		// would — Check used to treat '...' purely as an opaque string literal
+		// and never asked checkName about its content. The seven shapes from
+		// the finding: a bare string table name, one schema-qualified, one
+		// parenthesized, three more refused names as strings, and a
+		// string-quoted pragma view called like a function.
+		{"string literals naming refused tables", []string{
+			`select * from 'meta'`,
+			`select * from main.'meta'`,
+			`select * from (select * from 'meta')`,
+			`select * from 'sqlite_master'`,
+			`select * from 'sqlite_schema'`,
+			`select * from 'dbstat'`,
+			`select * from 'pragma_table_info'('events')`,
+		}},
 	} {
-		t.Run(q, func(t *testing.T) {
-			_, err := Check(q)
-			if !errors.Is(err, ErrRefused) {
-				t.Fatalf("Check(%q) = %v, want ErrRefused", q, err)
-			}
-		})
-	}
-}
-
-func TestCheckRefusesAttach(t *testing.T) {
-	for _, q := range []string{
-		`ATTACH 'x.db' AS y`,
-		`select 1; attach 'x' as y`,
-	} {
-		t.Run(q, func(t *testing.T) {
-			_, err := Check(q)
-			if !errors.Is(err, ErrRefused) {
-				t.Fatalf("Check(%q) = %v, want ErrRefused", q, err)
-			}
-		})
-	}
-}
-
-// TestCheckRefusesEscapesFromTheWrap pins the fix for the finding that
-// Check did not track parens or statement boundaries: a stray ')' with
-// no earlier matching '(' would close QueryLimit's own wrapping paren early,
-// and a ';' was never treated as ending the statement, so anything after
-// it — a second statement — rode along on the same call (the driver runs
-// every statement it is handed). An unterminated /* is refused for the
-// same reason: concatenated with QueryLimit's own trailing "\n) LIMIT n", it
-// would swallow that suffix.
-func TestCheckRefusesEscapesFromTheWrap(t *testing.T) {
-	for _, q := range []string{
-		`select 1); select 2`,
-		`select 1); select 2; select * from (select 3`,
-		`select 1 where 0); PRAGMA query_only=0; VACUUM INTO 'x.db'; select * from (select 1`,
-		`select 1); CREATE TEMP VIEW v AS SELECT 1; select * from (select 1`,
-		`select 1 /* unterminated`,
-	} {
-		t.Run(q, func(t *testing.T) {
-			_, err := Check(q)
-			if !errors.Is(err, ErrRefused) {
-				t.Fatalf("Check(%q) = %v, want ErrRefused", q, err)
-			}
-		})
+		for _, q := range c.queries {
+			t.Run(c.name+"/"+q, func(t *testing.T) {
+				if _, err := Check(q); !errors.Is(err, ErrRefused) {
+					t.Fatalf("Check(%q) = %v, want ErrRefused", q, err)
+				}
+			})
+		}
 	}
 }
 
@@ -115,69 +181,6 @@ func TestCheckRefusesCommentAfterSemicolon(t *testing.T) {
 	}
 }
 
-// TestCheckRefusesUnbalancedOpenParen pins the fix requiring paren depth
-// to be exactly 0 at the end: an unclosed '(' would need the wrap's own
-// closing ')' to balance, changing what that ')' actually closes.
-func TestCheckRefusesUnbalancedOpenParen(t *testing.T) {
-	for _, q := range []string{
-		`select * from (select 1`,
-		`select (1`,
-	} {
-		t.Run(q, func(t *testing.T) {
-			_, err := Check(q)
-			if !errors.Is(err, ErrRefused) {
-				t.Fatalf("Check(%q) = %v, want ErrRefused", q, err)
-			}
-		})
-	}
-}
-
-// TestCheckRefusesNULByte pins the fix for the finding that Check, which
-// walks a Go string with no notion of a string terminator, would happily
-// validate text past a NUL byte that SQLite's C-string-based tokenizer
-// would never even see, letting the two disagree about what the
-// statement even is.
-func TestCheckRefusesNULByte(t *testing.T) {
-	for _, q := range []string{
-		"select 1\x00; drop table x",
-		"select '\x00' as x",
-		"select 1 -- \x00",
-	} {
-		t.Run(q, func(t *testing.T) {
-			_, err := Check(q)
-			if !errors.Is(err, ErrRefused) {
-				t.Fatalf("Check(%q) = %v, want ErrRefused", q, err)
-			}
-		})
-	}
-}
-
-// TestCheckRefusesTclVariableForms pins the fix for the finding that
-// SQLite's tokenizer folds a following "(...)" or "::NAME2" into the
-// same variable token for :, @ and $ (a Tcl-variable compatibility
-// form), consuming any ')' or quote inside as part of the name rather
-// than as SQL — which Check has no matching rule for and would desync
-// on. The # sigil (the same family) is refused unconditionally.
-func TestCheckRefusesTclVariableForms(t *testing.T) {
-	for _, q := range []string{
-		`select $x(1)`,
-		`select :x(1)`,
-		`select @x(1)`,
-		`select $x(')') as y`,
-		`select $x::y`,
-		`select :x::y`,
-		`select @x::y`,
-		`select #x`,
-	} {
-		t.Run(q, func(t *testing.T) {
-			_, err := Check(q)
-			if !errors.Is(err, ErrRefused) {
-				t.Fatalf("Check(%q) = %v, want ErrRefused", q, err)
-			}
-		})
-	}
-}
-
 func TestCheckMessageNamesTheIdentifier(t *testing.T) {
 	_, err := Check(`select * from meta`)
 	if err == nil || !strings.Contains(err.Error(), "meta") {
@@ -193,7 +196,7 @@ func TestCheckPasses(t *testing.T) {
 		`select "it''s" as ok`,
 		`select x'00'`,
 		// A string literal is only refused on an exact (unescaped)
-		// match against a refused name (see TestCheckRefusesStringLiteralsNamingRefusedTables):
+		// match against a refused name (see that group of TestCheckRefuses):
 		// one that merely contains it, as a substring or a prefix, is
 		// an ordinary value, not a table reference.
 		`select 'metadata' as x`,
@@ -209,77 +212,6 @@ func TestCheckPasses(t *testing.T) {
 		t.Run(q, func(t *testing.T) {
 			if _, err := Check(q); err != nil {
 				t.Fatalf("Check(%q) = %v, want no error", q, err)
-			}
-		})
-	}
-}
-
-// TestCheckRefusesBOMBeforeAReservedName pins the fix for a second
-// Check/SQLite desync class, closed by refusing any non-ASCII byte
-// outright rather than modeling SQLite's whitespace rules: SQLite's
-// tokenizer treats a leading UTF-8 BOM (EF BB BF) as whitespace before a
-// token, so "select * from \ufeffmeta" reads the plain word "meta" once
-// the BOM is skipped, while Check used to fold the BOM's bytes into the
-// identifier it was reading — "\ufeffmeta", distinct from "meta" — and
-// never refuse it. Six shapes from the finding: a bare name, one inside
-// parens, one schema-qualified, and the other two refused names plus a
-// pragma view.
-func TestCheckRefusesBOMBeforeAReservedName(t *testing.T) {
-	for _, q := range []string{
-		"select * from \ufeffmeta",
-		"select * from (\ufeffmeta)",
-		"select * from main.\ufeffmeta",
-		"select * from \ufeffsqlite_master",
-		"select * from \ufeffdbstat",
-		"select * from \ufeffpragma_table_info('events')",
-	} {
-		t.Run(q, func(t *testing.T) {
-			if _, err := Check(q); !errors.Is(err, ErrRefused) {
-				t.Fatalf("Check(%q) = %v, want ErrRefused", q, err)
-			}
-		})
-	}
-}
-
-// TestCheckRefusesUnquotedNonASCIIIdentifiers pins the general rule
-// TestCheckRefusesBOMBeforeAReservedName is one instance of: an
-// unquoted identifier is refused the moment it contains a non-ASCII
-// byte, whether or not the resulting name happens to be a reserved one.
-func TestCheckRefusesUnquotedNonASCIIIdentifiers(t *testing.T) {
-	for _, q := range []string{
-		`select 1 as méta`,
-		`select визиты from events`,
-	} {
-		t.Run(q, func(t *testing.T) {
-			if _, err := Check(q); !errors.Is(err, ErrRefused) {
-				t.Fatalf("Check(%q) = %v, want ErrRefused", q, err)
-			}
-		})
-	}
-}
-
-// TestCheckRefusesStringLiteralsNamingRefusedTables pins the fix for the
-// finding that SQLite's grammar accepts a STRING wherever a NAME is
-// expected (nm ::= STRING), so a single-quoted string exactly naming a
-// refused table reads it just as an unquoted or double-quoted name
-// would — Check used to treat '...' purely as an opaque string literal
-// and never asked checkName about its content. The seven shapes from
-// the finding: a bare string table name, one schema-qualified, one
-// parenthesized, three more refused names as strings, and a
-// string-quoted pragma view called like a function.
-func TestCheckRefusesStringLiteralsNamingRefusedTables(t *testing.T) {
-	for _, q := range []string{
-		`select * from 'meta'`,
-		`select * from main.'meta'`,
-		`select * from (select * from 'meta')`,
-		`select * from 'sqlite_master'`,
-		`select * from 'sqlite_schema'`,
-		`select * from 'dbstat'`,
-		`select * from 'pragma_table_info'('events')`,
-	} {
-		t.Run(q, func(t *testing.T) {
-			if _, err := Check(q); !errors.Is(err, ErrRefused) {
-				t.Fatalf("Check(%q) = %v, want ErrRefused", q, err)
 			}
 		})
 	}
