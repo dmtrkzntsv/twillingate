@@ -68,8 +68,10 @@ Every CLI command on a systemd host needs the unit's environment, as above.
 
 ### Behind a reverse proxy
 
-The service binds to loopback, so put TLS in front of `127.0.0.1:8080`:
-Caddy, nginx or a Cloudflare tunnel. Any number of hostnames can proxy to it:
+Put TLS in front of port 8080: Caddy, nginx or a Cloudflare tunnel. The
+systemd install binds to loopback; the compose file publishes `8080` on every
+interface, so with a proxy on the same host publish `127.0.0.1:8080:8080`
+instead. Any number of hostnames can proxy to it:
 `/js/twillingate.js` is rendered per request for the origin it was asked on
 (the `Host` header plus the forwarded scheme).
 
@@ -663,7 +665,8 @@ owned by the service user, delete any `twillingate.db-wal` and
 `twillingate.db-shm`, and start the service. Restore both from the same
 backup, before the first start: the daily pass deletes the `data/` directory
 of any project the database does not know. A database from an earlier v1
-release migrates on start.
+release migrates on start; one from v0 follows
+[UPGRADES.md](https://github.com/dmtrkzntsv/twillingate/blob/main/deploy/UPGRADES.md).
 
 Two things do not survive: the visitor salt (rotated daily anyway, so at
 most a day of continuity) and whatever arrived after the copy was taken.

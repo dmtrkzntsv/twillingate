@@ -366,11 +366,11 @@ is specific to a widget:
   `identities.first_seen` is a TIMESTAMP: compare `first_seen::DATE`.
 - **Numbers:** `/` divides as DOUBLE (`5 / 2` is 2.5, `5 // 2` is 2). Write
   `x::DOUBLE / y` for a share: a literal `1.0` is a DECIMAL.
-- **Visitors.** The system dashboards count visitors and active users as
+- **Visitors.** The system dashboards count visitors as
   `count(DISTINCT actor_id)` per day, then sum the days: a person on three
-  days counts three times. The same count over the whole range counts each
-  person once; `user_id` counts signed-in people only. Choose one and say
-  which in the title when it matters.
+  days counts three times. Active users are distinct `user_id` over the whole
+  range: signed-in people, each once. Choose one and say which in the title
+  when it matters.
 - **Cost.** Filter on `day`: the files are kept per project and per day or
   month, and a query without a `day` condition reads the project's whole
   history. `count(DISTINCT …)` over a long range keeps every value in
@@ -610,7 +610,7 @@ and `retention`, and a numeric `x` plots to scale:
 
 ```json
 {
-  "query": {"kind": "retention", "output": "curve", "identified_by": "user", "offsets": 30},
+  "query": {"kind": "retention", "output": "curve", "identified_by": "user", "offsets": 14},
   "rename": {"offset": "x", "retention": "y"}
 }
 ```

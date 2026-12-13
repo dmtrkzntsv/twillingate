@@ -24,7 +24,7 @@ curl -fsSLO https://raw.githubusercontent.com/dmtrkzntsv/twillingate/main/deploy
 docker compose up -d
 curl -s localhost:8080/healthz     # {"status":"ok"}
 # Optional, your agent can do both: a project and its ingest key (prints the snippet to paste)
-docker compose exec twillingate twillingate project create -name myapp
+docker compose exec twillingate twillingate project create -name myapp -origin https://myapp.com
 docker compose exec twillingate twillingate key issue -project-id 1 -label web
 ```
 
