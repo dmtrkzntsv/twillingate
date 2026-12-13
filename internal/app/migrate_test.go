@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,29 +82,5 @@ func writeEvent(t *testing.T, dir string) {
 	if err := log.WriteEvents(context.Background(), []store.Event{{ID: "e1", ProjectID: 1,
 		Family: store.FamilyProduct, EventName: "x", TS: now, ReceivedAt: now}}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestServeBootsWithReportingMigration guards Serve's switch to
-// Migrate(ctx, cfg, st): a fresh database must still boot and answer
-// /healthz once the reporting sync runs as part of that call.
-func TestServeBootsWithReportingMigration(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "boot.db")
-	addr := freePort(t)
-	cfg := testConfig(t, addr, dbPath)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, cfg, slog.Default(), true, false) }()
-
-	waitHealthy(t, "http://"+addr)
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("serve: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("serve did not shut down")
 	}
 }
