@@ -144,7 +144,7 @@ The stream sends a keepalive every 15 seconds, well inside Cloudflare's
 | `INGEST_DISABLED` | `true` (or `1`) stops ingest completely while the console keeps running: `POST /ingest/events`, the legacy `POST /api/events` and `POST /ingest/forms/{name}` refuse every request with `429`, `ingest is disabled` and `Retry-After: 3600`, before the body is read or the key looked up, so nothing is written. The SDK drops a batch refused with a 4xx rather than queueing it. Preflights, the SDK scripts and `/healthz` answer as usual; `limits` reports `ingest_disabled` and the console's Projects page says so. For a migration, a restore or an abuse incident. When the ingest and console surfaces run as separate processes, set it for both: the refusal is the ingest process's setting, while the console's banner and `limits` read the console process's own. Takes `true`/`false`, `1`/`0`; anything else refuses the boot. Default `false`. |
 | `INGEST_URL` | The collector's public base URL (`https://twillingate.example.com`). Embed snippets and MCP integration guidance are built from it. Defaults to `CONSOLE_URL` when one process serves both on one listener (`CONSOLE_ADDR` unset or equal to `INGEST_ADDR`). Otherwise, unset, they carry a placeholder and a note, so set it on a separate console process (`serve -console`); run there, `twillingate key issue` cannot tell and needs it too. Also the default for `CONSOLE_URL`, so one variable is enough on a single hostname. Set both when ingest has a hostname of its own, or snippets name the console. With [several hostnames](#one-collector-several-hostnames), the default one. |
 | `DATABASE_DSN` | Store DSN. Only `sqlite://<path>` today. Required. |
-| `DATA_DIR` | Directory of the event files: a log per project and day, then Parquet day and month files. Default `data/` beside the database's file (`/var/lib/twillingate/data`). Its name before this release is ignored, with a warning at start (see `deploy/UPGRADES.md`). The engine reads and writes everything in it, so it may not hold the database. On a split install, give both processes the same value. It must be on a filesystem that supports `flock` (most local filesystems; not some FUSE or SMB mounts): the ingest process holds `.lock` in it, and refuses to start where it cannot. A second ingest process refuses while one runs. To move it, stop the service, move the directory, set the variable, start. |
+| `DATA_DIR` | Directory of the event files: a log per project and day, then Parquet day and month files. Default `data/` beside the database's file (`/var/lib/twillingate/data`). The engine reads and writes everything in it, so it may not hold the database. On a split install, give both processes the same value. It must be on a filesystem that supports `flock` (most local filesystems; not some FUSE or SMB mounts): the ingest process holds `.lock` in it, and refuses to start where it cannot. A second ingest process refuses while one runs. To move it, stop the service, move the directory, set the variable, start. |
 | `GEO_DSN` | Country lookup: `cloudflare://` (header), `maxmind://<license-key>`, or `none://`. |
 | `LOG_LEVEL` | `debug`, `info`, `warn`, `error`. Default `info`. |
 | `LOG_FORMAT` | `json` or `text`. Default `json`. |
@@ -180,11 +180,8 @@ Day counts end in `_DAYS` and take a whole number; every other time
 (`BUFFER_FLUSH_INTERVAL`, `CONSOLE_QUERY_TIMEOUT`, `REPORTING_*_MAX_AGE`)
 is a duration with a unit: `90s`, `15m`, `1h`.
 
-The old names refuse the boot, naming their replacement: `LISTEN_ADDR`
-(now `INGEST_ADDR`), the six `API_*` names (now `CONSOLE_*`), and
-`PUBLIC_URL`, `FORMS_DRAFT_DAYS`, `CONSOLE_DB_PATH`, `CONSOLE_QUERY_MAX_ROWS`,
-`REPORTING_CACHE_SECONDS` and `REPORTING_REFRESH_SECONDS`. The older `MCP_*` names are no longer checked; a
-leftover one is ignored, so rename any still in `twillingate.env`.
+A variable not in these tables is ignored, a name an earlier release read
+included: after an upgrade, rename any still in `twillingate.env`.
 
 ### AI through twillingate cloud
 

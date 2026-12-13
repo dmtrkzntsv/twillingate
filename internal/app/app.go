@@ -105,10 +105,6 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 	if runConsole && !runIngest {
 		cfg.ConsoleOnly()
 	}
-	// Retired settings still set start nothing: say so once.
-	if w := cfg.IgnoredWarning(); w != "" {
-		logger.Warn(w)
-	}
 	st, err := store.Open(cfg.Database)
 	if err != nil {
 		return err

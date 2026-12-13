@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -94,15 +93,6 @@ type NotifyConfig struct {
 	// the first failed check, short enough for one message instead of down
 	// and up: the down waits that long. 0 to 3600, 60 unset; 0 waits never.
 	Brief time.Duration
-}
-
-// retired are settings twillingate no longer reads, each with why. One
-// still set is ignored, and the start says so once (IgnoredWarning).
-var retired = []struct{ key, why string }{
-	{"ENGINE_MEMORY_LIMIT", "SQL runs in an external SQL engine"},
-	{"ENGINE_MAX_CHILDREN", "SQL runs in an external SQL engine"},
-	{"EVENTS_DIR", "the event files' directory is DATA_DIR"},
-	{"QUOTA_CHECK_RATIO", "availability checks no longer count toward event totals"},
 }
 
 // ConsoleConfig carries the console surface settings (serve -console). Authentication comes from
@@ -217,9 +207,6 @@ type Config struct {
 	Notify             NotifyConfig
 	Console            ConsoleConfig
 	AI                 AIConfig
-	// Ignored lists the retired settings the environment still sets, in
-	// the order of retired.
-	Ignored []string
 }
 
 // Load builds the configuration from the process environment.
@@ -304,9 +291,6 @@ func (e *env) bool(key string, def bool) bool {
 // FromEnv parses the environment via lookup (os.LookupEnv in production,
 // a map lookup in tests).
 func FromEnv(lookup func(string) (string, bool)) (*Config, error) {
-	if err := refuseRenamed(lookup); err != nil {
-		return nil, err
-	}
 	e := &env{lookup: lookup}
 	retentionDays := e.num("RETENTION_DAYS", DefaultRetentionDays)
 	c := &Config{
@@ -378,11 +362,6 @@ func FromEnv(lookup func(string) (string, bool)) (*Config, error) {
 	}
 	c.Console.DBPath = strings.TrimPrefix(c.Console.Database, "sqlite://")
 	c.SQLEngineSocket = e.str("SQL_ENGINE_SOCKET", "")
-	for _, r := range retired {
-		if v, ok := e.lookup(r.key); ok && v != "" {
-			c.Ignored = append(c.Ignored, r.key)
-		}
-	}
 	if c.EventsDir = e.str("DATA_DIR", ""); c.EventsDir == "" {
 		c.EventsDir = filepath.Join(filepath.Dir(strings.TrimPrefix(c.Database, "sqlite://")), "data")
 	}
@@ -535,37 +514,6 @@ func spamFilter(v string, ai bool) (bool, error) {
 		return true, nil
 	}
 	return false, fmt.Errorf("config: SPAM_FILTER must be on or off")
-}
-
-// renamed maps each retired variable to its current name. A set old name
-// refuses the boot, so a leftover one cannot silently stop taking effect.
-// A name retired twice points at the latest, and a replacement that takes
-// its value in another form says so.
-var renamed = []struct{ old, repl string }{
-	{"LISTEN_ADDR", "INGEST_ADDR"},
-	{"PUBLIC_URL", "INGEST_URL"},
-	{"API_ADDR", "CONSOLE_ADDR"},
-	{"API_URL", "CONSOLE_URL"},
-	{"API_AUTH_DSN", "CONSOLE_AUTH_DSN"},
-	{"API_DB_PATH", "CONSOLE_DATABASE_DSN (sqlite://<path>)"},
-	{"CONSOLE_DB_PATH", "CONSOLE_DATABASE_DSN (sqlite://<path>)"},
-	{"API_QUERY_TIMEOUT", "CONSOLE_QUERY_TIMEOUT"},
-	{"API_QUERY_MAX_ROWS", "CONSOLE_QUERY_ROWS_MAX"},
-	{"CONSOLE_QUERY_MAX_ROWS", "CONSOLE_QUERY_ROWS_MAX"},
-	{"FORMS_DRAFT_DAYS", "RETENTION_FORMS_DRAFT_DAYS"},
-	{"REPORTING_CACHE_SECONDS", "REPORTING_CACHE_MAX_AGE (a duration: 900 is 15m)"},
-	{"REPORTING_REFRESH_SECONDS", "REPORTING_REFRESH_MAX_AGE (a duration: 60 is 1m)"},
-}
-
-// refuseRenamed treats an empty value as unset, as env.str does, so a
-// leftover `LISTEN_ADDR=` line does not block the boot.
-func refuseRenamed(lookup func(string) (string, bool)) error {
-	for _, r := range renamed {
-		if v, ok := lookup(r.old); ok && v != "" {
-			return fmt.Errorf("config: %s was renamed to %s", r.old, r.repl)
-		}
-	}
-	return nil
 }
 
 // ConsoleOnly is for a process that serves the console and not ingest. It has
@@ -886,30 +834,4 @@ func (c *Config) ValidateConsole() error {
 		return fmt.Errorf("config: -console requires CONSOLE_AUTH_DSN (token://<token> or oauth://<issuer-host>)")
 	}
 	return m.authErr
-}
-
-// IgnoredWarning is the start's one warning about the retired settings the
-// environment still sets (Ignored), or "" when it sets none: those retired
-// for the same reason in one clause, the clauses joined by "; ".
-func (c *Config) IgnoredWarning() string {
-	var clauses []string
-	for i, r := range retired {
-		if i > 0 && retired[i-1].why == r.why {
-			continue
-		}
-		var keys []string
-		for _, o := range retired[i:] {
-			if o.why == r.why && slices.Contains(c.Ignored, o.key) {
-				keys = append(keys, o.key)
-			}
-		}
-		switch len(keys) {
-		case 0:
-		case 1:
-			clauses = append(clauses, keys[0]+" is ignored: "+r.why)
-		default:
-			clauses = append(clauses, strings.Join(keys[:len(keys)-1], ", ")+" and "+keys[len(keys)-1]+" are ignored: "+r.why)
-		}
-	}
-	return strings.Join(clauses, "; ")
 }
