@@ -497,14 +497,9 @@ export class Twillingate implements Subscriber {
    * $page_view (or $screen_view for a non-web kind), deduped against the
    * previous path. page() records the current page; page("/settings") an
    * explicit path; page({section: "docs"}) the current page with extra
-   * attributes. page(fn) is deprecated: use onPage(fn).
+   * attributes.
    */
-  page(arg?: string | Record<string, unknown> | PageListener | null, attrs?: Record<string, unknown>): void {
-    if (typeof arg === "function") {
-      console.warn("twillingate: page(fn) is deprecated and will be removed; use onPage(fn)");
-      this.onPage(arg);
-      return;
-    }
+  page(arg?: string | Record<string, unknown> | null, attrs?: Record<string, unknown>): void {
     if (!this.ready) return this.hold(() => this.page(arg, attrs));
     if (!this.live()) return;
 

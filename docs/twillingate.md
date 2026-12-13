@@ -548,7 +548,7 @@ twillingate.measure("checkout_api", 340, "time", { endpoint: "/api/checkout" });
 | Call | Meaning |
 | --- | --- |
 | `init(opts)` | Start the instance with the options above. Returns the instance. |
-| `page(arg?, attrs?)` | `$page_view`. No argument records the current page; a string records that path, with no campaign parameters; an object is extra attributes for the current page. `page(fn)` still registers a pageview listener, with a deprecation warning. |
+| `page(arg?, attrs?)` | `$page_view`. No argument records the current page; a string records that path, with no campaign parameters; an object is extra attributes for the current page. |
 | `onPage(fn)` | A pageview listener, automatic pageviews included. See [Listeners](#listeners). |
 | `onEvent(fn)` | Runs for every event, after `onPage` has finished with a pageview. Receives `{ name, attributes }`; return attributes to merge, `false` to drop the event, anything else to observe. A listener that throws drops the event with a warning. |
 | `screen(name, attrs?)` | An explicit `$screen_view`, on any kind. |
