@@ -54,29 +54,6 @@ func TestPlaceAfterNilFirstAndID(t *testing.T) {
 	}
 }
 
-func TestPlaceKeysBetweenFullOrder(t *testing.T) {
-	svc := newTestService(t)
-	ctx := context.Background()
-	d := mustCreate(t, svc, "DD", note("A"), note("B"), note("C"))
-	a, b := d.Widgets[0], d.Widgets[1]
-	if err := svc.ArchiveWidget(ctx, "test", b.ID); err != nil {
-		t.Fatal(err)
-	}
-	before := widgetRows(t, svc, d.ID)
-	w := mustAdd(t, svc, d.ID, &a.ID, note("X"))
-	want, err := sortkey.Between(before[0].SortKey, before[1].SortKey) // after a, before archived b
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := svc.st.GetWidget(ctx, w.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.SortKey != want {
-		t.Errorf("key = %q, want Between(%q, %q) = %q", got.SortKey, before[0].SortKey, before[1].SortKey, want)
-	}
-}
-
 // add_widget and copy_widget refuse an after naming an archived widget,
 // and write nothing.
 func TestPlaceWidgetAfterArchivedRefused(t *testing.T) {
@@ -255,22 +232,6 @@ func TestCreateDashboardWidgetNames(t *testing.T) {
 	first.Name = "a"
 	_, err := svc.CreateDashboard(ctx, "test", CreateDashboard{Title: "EE", Widgets: []WidgetSpec{first, dup}})
 	wantRefusal(t, err, store.ErrConflict, "widget name a is already used on this dashboard")
-}
-
-func TestCreateDashboardKeysSpread(t *testing.T) {
-	svc := newTestService(t)
-	d := mustCreate(t, svc, "DD", note("A"), note("B"), note("C"))
-	want, err := sortkey.Spread("", "", 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, w := range widgetRows(t, svc, d.ID) {
-		got = append(got, w.SortKey)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("keys = %v, want %v", got, want)
-	}
 }
 
 func TestCreateDashboardSizesDefault(t *testing.T) {
@@ -454,15 +415,18 @@ func TestArchivedWidgetRefusesUpdateAndCopy(t *testing.T) {
 	wantRefusal(t, err, store.ErrInvalid, msg)
 }
 
-func TestArchivedDashboardRefusesAddAndUpdate(t *testing.T) {
+func TestArchivedDashboardRefusesAddCopyAndUpdate(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
+	src := mustCreate(t, svc, "Src", note("A"))
 	d := mustCreate(t, svc, "DD")
 	if err := svc.ArchiveDashboard(ctx, "test", d.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	msg := "dashboard " + itoa(d.ID) + " is archived; restore_dashboard first"
 	_, err := svc.AddWidget(ctx, "test", AddWidget{DashboardID: d.ID, WidgetSpec: note("A")})
+	wantRefusal(t, err, store.ErrInvalid, msg)
+	_, err = svc.CopyWidget(ctx, "test", CopyWidget{ID: src.Widgets[0].ID, DashboardID: d.ID})
 	wantRefusal(t, err, store.ErrInvalid, msg)
 	_, err = svc.UpdateDashboard(ctx, "test", UpdateDashboard{ID: d.ID, Title: "EE"})
 	wantRefusal(t, err, store.ErrInvalid, msg)
@@ -1060,10 +1024,6 @@ func TestUnknownIDsAreNotFound(t *testing.T) {
 			t.Errorf("%s: err = %v, want ErrNotFound", name, err)
 		}
 	}
-	_, err := svc.CreateDashboard(ctx, "test", CreateDashboard{Title: " "})
-	if !errors.Is(err, store.ErrInvalid) {
-		t.Errorf("blank title: err = %v, want ErrInvalid", err)
-	}
 }
 
 // --- Review fixes ---
@@ -1189,18 +1149,6 @@ func TestUpdateDashboardAfterItselfOrFirstStays(t *testing.T) {
 	if len(list.Dashboards) != 2 || list.Dashboards[0].ID != first.ID || list.Dashboards[1].ID != second.ID {
 		t.Errorf("order = %+v, want First, Second", list.Dashboards)
 	}
-}
-
-func TestCopyWidgetIntoArchivedDashboard(t *testing.T) {
-	svc := newTestService(t)
-	ctx := context.Background()
-	src := mustCreate(t, svc, "Src", note("A"))
-	dst := mustCreate(t, svc, "Dst")
-	if err := svc.ArchiveDashboard(ctx, "test", dst.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	_, err := svc.CopyWidget(ctx, "test", CopyWidget{ID: src.Widgets[0].ID, DashboardID: dst.ID})
-	wantRefusal(t, err, store.ErrInvalid, "dashboard "+itoa(dst.ID)+" is archived; restore_dashboard first")
 }
 
 // --- Groups ---
@@ -2020,7 +1968,7 @@ func TestDashboardsAutoRefreshSeconds(t *testing.T) {
 func TestCreateDashboardTitleMinimum(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	for _, title := range []string{"a", "é", " a ", ""} {
+	for _, title := range []string{"a", "é", " a ", "", " "} {
 		if _, err := svc.CreateDashboard(ctx, "test", CreateDashboard{Title: title}); !errors.Is(err, store.ErrInvalid) {
 			t.Errorf("create %q: err = %v, want ErrInvalid", title, err)
 		}

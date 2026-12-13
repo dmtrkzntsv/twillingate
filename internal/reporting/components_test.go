@@ -35,63 +35,27 @@ func TestParseManifestLoadsComponents(t *testing.T) {
 	}
 }
 
-func TestParseManifestRefusesUnregisteredAcceptsType(t *testing.T) {
-	entry := `{"name":"gauge","description":"d","accepts":["image"],
-		"inputs":{"open":false,"columns":[]},"props":{"type":"object","additionalProperties":false},
-		"default_width":3,"default_height":3}`
-	_, err := ParseManifest([]byte(`{"components":[` + entry + `]}`))
-	if !errors.Is(err, store.ErrInvalid) {
-		t.Fatalf("err = %v, want ErrInvalid", err)
+// TestParseManifestRefusals: a manifest entry the server cannot hold
+// widgets to is ErrInvalid, naming what is wrong where want says so.
+func TestParseManifestRefusals(t *testing.T) {
+	entry := func(accepts, columns, props, width string) string {
+		return `{"name":"gauge","description":"d","accepts":["` + accepts + `"],
+			"inputs":{"open":false,"columns":[` + columns + `]},"props":` + props + `,
+			"default_width":` + width + `,"default_height":3}`
 	}
-	if !strings.Contains(err.Error(), "image") {
-		t.Errorf("err = %v, want it to name image", err)
-	}
-}
-
-func TestParseManifestRefusesOversizedDefault(t *testing.T) {
-	entry := `{"name":"gauge","description":"d","accepts":["sql"],
-		"inputs":{"open":false,"columns":[]},"props":{"type":"object","additionalProperties":false},
-		"default_width":13,"default_height":3}`
-	_, err := ParseManifest([]byte(`{"components":[` + entry + `]}`))
-	if !errors.Is(err, store.ErrInvalid) {
-		t.Fatalf("err = %v, want ErrInvalid", err)
-	}
-}
-
-func TestParseManifestRefusesPropsThatIsNotASchema(t *testing.T) {
-	entry := `{"name":"gauge","description":"d","accepts":["sql"],
-		"inputs":{"open":false,"columns":[]},"props":"not a schema",
-		"default_width":3,"default_height":3}`
-	_, err := ParseManifest([]byte(`{"components":[` + entry + `]}`))
-	if !errors.Is(err, store.ErrInvalid) {
-		t.Fatalf("err = %v, want ErrInvalid", err)
-	}
-}
-
-func TestParseManifestRefusesDuplicateNames(t *testing.T) {
-	entry := `{"name":"gauge","description":"d","accepts":["sql"],
-		"inputs":{"open":false,"columns":[]},"props":{"type":"object","additionalProperties":false},
-		"default_width":3,"default_height":3}`
-	_, err := ParseManifest([]byte(`{"components":[` + entry + `,` + entry + `]}`))
-	if !errors.Is(err, store.ErrInvalid) {
-		t.Fatalf("err = %v, want ErrInvalid", err)
-	}
-	if !strings.Contains(err.Error(), "gauge") {
-		t.Errorf("err = %v, want it to name gauge", err)
-	}
-}
-
-func TestParseManifestRefusesUnknownColumnType(t *testing.T) {
-	entry := `{"name":"gauge","description":"d","accepts":["sql"],
-		"inputs":{"open":false,"columns":[{"name":"x","types":["currency"]}]},
-		"props":{"type":"object","additionalProperties":false},
-		"default_width":3,"default_height":3}`
-	_, err := ParseManifest([]byte(`{"components":[` + entry + `]}`))
-	if !errors.Is(err, store.ErrInvalid) {
-		t.Fatalf("err = %v, want ErrInvalid", err)
-	}
-	if !strings.Contains(err.Error(), "currency") {
-		t.Errorf("err = %v, want it to name currency", err)
+	const schema = `{"type":"object","additionalProperties":false}`
+	ok := entry("sql", "", schema, "3")
+	for name, c := range map[string]struct{ entries, want string }{
+		"an accepts type that is not registered": {entry("image", "", schema, "3"), "image"},
+		"an oversized default":                   {entry("sql", "", schema, "13"), ""},
+		"props that is not a schema":             {entry("sql", "", `"not a schema"`, "3"), ""},
+		"duplicate names":                        {ok + "," + ok, "gauge"},
+		"an unknown column type":                 {entry("sql", `{"name":"x","types":["currency"]}`, schema, "3"), "currency"},
+	} {
+		_, err := ParseManifest([]byte(`{"components":[` + c.entries + `]}`))
+		if !errors.Is(err, store.ErrInvalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want ErrInvalid naming %q", name, err, c.want)
+		}
 	}
 }
 
