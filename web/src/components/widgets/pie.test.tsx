@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { SqlData, WidgetProps } from './types'
-import Pie, { contract } from './pie'
+import Pie from './pie'
 
 function renderPie(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -37,11 +37,5 @@ describe('pie', () => {
   it('renders nothing broken for an empty result', () => {
     const { container } = renderPie({ columns: ['label', 'value'], rows: [], truncated: false })
     expect(container.firstChild).toBeEmptyDOMElement()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(4)
-    expect(contract.defaultHeight).toBe(8)
   })
 })

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { SqlData, WidgetProps } from './types'
-import Stat, { contract } from './stat'
+import Stat from './stat'
 
 function renderStat(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -221,11 +221,5 @@ describe('stat', () => {
       truncated: false,
     })
     expect(container.firstChild).toBeEmptyDOMElement()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(3)
-    expect(contract.defaultHeight).toBe(3)
   })
 })

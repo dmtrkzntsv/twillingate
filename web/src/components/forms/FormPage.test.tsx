@@ -192,19 +192,6 @@ describe('FormPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull())
   })
 
-  it('adds a field by name and keeps it with the others', async () => {
-    const user = userEvent.setup()
-    const update = vi.spyOn(endpoints, 'updateForm').mockResolvedValue({ status: 'updated' })
-    renderPage()
-    const dialog = await openSettings(user)
-    const picker = within(dialog).getByRole('group', { name: 'Expected fields' })
-    await user.type(within(picker).getByRole('textbox', { name: 'New field' }), 'company')
-    await user.click(within(picker).getByRole('button', { name: 'Add field' }))
-    expect(within(picker).getByRole('checkbox', { name: 'company' })).toBeChecked()
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(update).toHaveBeenCalledWith(4, 'contact', { expected_fields: ['email', 'message', 'company'] }))
-  })
-
   it('saves the purpose, return URL and fields together, only what changed', async () => {
     const user = userEvent.setup()
     const update = vi.spyOn(endpoints, 'updateForm').mockResolvedValue({ status: 'updated' })

@@ -117,34 +117,18 @@ describe('authProviderHint', () => {
 })
 
 describe('sanitizeReturnTo', () => {
-  it('accepts an in-app path', () => {
-    expect(sanitizeReturnTo('/dashboards/3')).toBe('/dashboards/3')
-  })
-
-  it('rejects a protocol-relative URL', () => {
-    expect(sanitizeReturnTo('//evil.example')).toBe('/')
-  })
-
-  it('rejects an absolute URL', () => {
-    expect(sanitizeReturnTo('https://evil.example')).toBe('/')
-  })
-
-  it('rejects a path with no leading slash', () => {
-    expect(sanitizeReturnTo('dashboards/3')).toBe('/')
-  })
-
-  it('defaults a missing value to "/"', () => {
-    expect(sanitizeReturnTo(null)).toBe('/')
-    expect(sanitizeReturnTo(undefined)).toBe('/')
-  })
-
-  it('rejects a backslash form a browser may normalize into //evil.com', () => {
-    expect(sanitizeReturnTo('/\\evil.com')).toBe('/')
-    expect(sanitizeReturnTo('/\\/evil.com')).toBe('/')
-  })
-
-  it('rejects a backslash anywhere in the path, not just as the second character', () => {
-    expect(sanitizeReturnTo('/dashboards/\\evil.com')).toBe('/')
+  it.each([
+    ['accepts an in-app path', '/dashboards/3', '/dashboards/3'],
+    ['rejects a protocol-relative URL', '//evil.example', '/'],
+    ['rejects an absolute URL', 'https://evil.example', '/'],
+    ['rejects a path with no leading slash', 'dashboards/3', '/'],
+    ['defaults null to "/"', null, '/'],
+    ['defaults undefined to "/"', undefined, '/'],
+    ['rejects a backslash form a browser may normalize into //evil.com', '/\\evil.com', '/'],
+    ['rejects that form with a slash after the backslash', '/\\/evil.com', '/'],
+    ['rejects a backslash anywhere in the path, not just as the second character', '/dashboards/\\evil.com', '/'],
+  ])('%s', (_name, value, want) => {
+    expect(sanitizeReturnTo(value)).toBe(want)
   })
 })
 
@@ -447,25 +431,15 @@ describe('refreshAccess', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('clears the refresh token and client id on invalid_grant', async () => {
+  it.each(['invalid_grant', 'invalid_client'])('clears the refresh token and client id on %s', async (error) => {
     storeRefreshCredentials()
-    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ error: 'invalid_grant' }, 400))
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ error }, 400))
 
     expect(await refreshAccess()).toBe(false)
 
     expect(sessionStorage.getItem('twillingate.refresh_token')).toBeNull()
     expect(localStorage.getItem('twillingate.client_id')).toBeNull()
     expect(getAuthHeader()).toBeUndefined()
-  })
-
-  it('clears the refresh token and client id on invalid_client', async () => {
-    storeRefreshCredentials()
-    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ error: 'invalid_client' }, 400))
-
-    expect(await refreshAccess()).toBe(false)
-
-    expect(sessionStorage.getItem('twillingate.refresh_token')).toBeNull()
-    expect(localStorage.getItem('twillingate.client_id')).toBeNull()
   })
 
   it('leaves stored credentials alone on a transient server error', async () => {
@@ -613,31 +587,17 @@ describe('the AI handoff in the sign-in', () => {
 })
 
 describe('reportUnauthorized', () => {
-  it('routes to /app/login with the current in-app path as returnTo, by default', () => {
-    window.history.pushState({}, '', '/app/dashboards/7')
+  it.each([
+    ['with the current in-app path as returnTo', '/app/dashboards/7', '%2Fdashboards%2F7'],
+    ['keeping the query string in returnTo', '/app/dashboards/7?project=1&range=30d', '%2Fdashboards%2F7%3Fproject%3D1%26range%3D30d'],
+    ['falling back to "/" outside of /app', '/', '%2F'],
+  ])('routes to /app/login by default, %s', (_name, at, returnTo) => {
+    window.history.pushState({}, '', at)
     const assign = mockNavigate()
 
     reportUnauthorized()
 
-    expect(assign).toHaveBeenCalledWith('/app/login?returnTo=%2Fdashboards%2F7')
-  })
-
-  it('keeps the query string in returnTo', () => {
-    window.history.pushState({}, '', '/app/dashboards/7?project=1&range=30d')
-    const assign = mockNavigate()
-
-    reportUnauthorized()
-
-    expect(assign).toHaveBeenCalledWith('/app/login?returnTo=%2Fdashboards%2F7%3Fproject%3D1%26range%3D30d')
-  })
-
-  it('falls back to "/" outside of /app', () => {
-    window.history.pushState({}, '', '/')
-    const assign = mockNavigate()
-
-    reportUnauthorized()
-
-    expect(assign).toHaveBeenCalledWith('/app/login?returnTo=%2F')
+    expect(assign).toHaveBeenCalledWith('/app/login?returnTo=' + returnTo)
   })
 
   it('lets the app override the default handler', () => {

@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { endpoints, type Project } from '@/lib/api'
 import { writeLastForm } from '@/lib/last-form'
 import { draft, form } from '@/test/forms'
-import { renderWithProviders, testClient } from '@/test/render'
+import { LocationProbe, renderWithProviders, testClient } from '@/test/render'
 import { formsQuery } from '@/lib/queries'
 import FormsLanding from './FormsLanding'
 
@@ -17,11 +17,6 @@ beforeEach(() => {
   vi.spyOn(endpoints, 'keys').mockResolvedValue({ keys: [{ project_id: 4, label: 'web', key: 'ak_web_123', state: 'active' }] })
 })
 
-function Where() {
-  const location = useLocation()
-  return <output data-testid="location">{location.pathname + location.search}</output>
-}
-
 function renderLanding(client = testClient()) {
   return renderWithProviders(
     <MemoryRouter initialEntries={['/projects/1', '/projects/4/forms?range=7d&x=1']} initialIndex={1}>
@@ -29,7 +24,7 @@ function renderLanding(client = testClient()) {
         <Route path="/projects/:id/forms" element={<FormsLanding project={project} />} />
         <Route path="*" element={null} />
       </Routes>
-      <Where />
+      <LocationProbe />
     </MemoryRouter>,
     client
   )

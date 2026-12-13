@@ -1,20 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { endpoints } from '@/lib/api'
 import { alert } from '@/test/alerts'
-import { renderWithProviders } from '@/test/render'
+import { LocationProbe, renderWithProviders } from '@/test/render'
 import AlertTabs from './AlertTabs'
 
 beforeEach(() => {
   vi.restoreAllMocks()
 })
-
-function Where() {
-  const location = useLocation()
-  return <output data-testid="location">{location.pathname + location.search}</output>
-}
 
 function renderTabs(path: string, alertId?: string, search = 'range=7d') {
   return renderWithProviders(
@@ -23,7 +18,7 @@ function renderTabs(path: string, alertId?: string, search = 'range=7d') {
         <Route path="/projects/:id/alerts" element={<AlertTabs projectId={1} search={search} />} />
         <Route path="/projects/:id/alerts/:alertId" element={<AlertTabs projectId={1} alertId={alertId} search={search} />} />
       </Routes>
-      <Where />
+      <LocationProbe />
     </MemoryRouter>
   )
 }

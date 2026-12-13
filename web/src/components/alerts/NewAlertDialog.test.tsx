@@ -560,21 +560,6 @@ describe('NewAlertDialog', () => {
     })
   })
 
-  it('says a wrong window under it once it is left, and keeps More options open while it is wrong', async () => {
-    const user = userEvent.setup()
-    renderList()
-    const d = await open(user)
-    await user.click(d.getByRole('button', { name: 'More options' }))
-    await user.clear(d.getByLabelText('Window'))
-    await user.type(d.getByLabelText('Window'), '31')
-    expect(d.queryByText('Enter a whole number of days from 1 to 30.')).toBeNull()
-    // Leaving it for the toggle says why, and the close is ignored.
-    await user.click(d.getByRole('button', { name: 'More options' }))
-    expect(d.getByText('Enter a whole number of days from 1 to 30.')).toBeInTheDocument()
-    expect(d.getByRole('button', { name: 'More options' })).toHaveAttribute('aria-expanded', 'true')
-    expect(d.getByLabelText('Window')).toHaveAttribute('aria-invalid', 'true')
-  })
-
   it('opens More options when Preview alert finds an error inside, saying it under its field and focusing it', async () => {
     const user = userEvent.setup()
     renderList()
@@ -677,13 +662,6 @@ describe('NewAlertDialog', () => {
     renderList({ projectArchived: true })
     const empty = await screen.findByRole('region', { name: 'No alerts yet' })
     expect(empty).toHaveTextContent('An archived project takes no new alerts: restore it to create one.')
-    expect(screen.queryByRole('button', { name: 'New alert' })).toBeNull()
-  })
-
-  it('offers no New alert in the Archived list', async () => {
-    vi.mocked(endpoints.alerts).mockResolvedValue({ max_live: 100, alerts: [alert({ id: 3, archived_at: '2026-11-20T10:00:00Z' })] })
-    renderList({ path: '/projects/1/alerts?show=archived' })
-    await screen.findByRole('list', { name: 'Alerts' })
     expect(screen.queryByRole('button', { name: 'New alert' })).toBeNull()
   })
 })

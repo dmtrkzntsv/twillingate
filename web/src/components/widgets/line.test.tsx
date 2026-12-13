@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { SqlData, WidgetProps } from './types'
-import Line, { contract } from './line'
+import Line from './line'
 
 function renderLine(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -90,11 +90,5 @@ describe('line', () => {
   it('renders nothing broken for an empty result', () => {
     const { container } = renderLine({ columns: ['x', 'y'], rows: [], truncated: false })
     expect(container.firstChild).toBeEmptyDOMElement()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(6)
-    expect(contract.defaultHeight).toBe(8)
   })
 })

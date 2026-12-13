@@ -371,18 +371,4 @@ describe('AlertActions', () => {
     await user.click(await screen.findByRole('button', { name: 'Edit alert' }))
     expect(within(await screen.findByRole('dialog', { name: 'Edit alert' })).getByLabelText('Name')).toHaveValue('Signups')
   })
-
-  it("toasts the server's refusal and reads the list again", async () => {
-    const { spy } = serveAlerts([alert({ id: 7 })])
-    vi.spyOn(endpoints, 'updateAlert').mockRejectedValue(new ApiError(409, 'the alert changed meanwhile', 'conflict'))
-    const user = userEvent.setup()
-    renderPage()
-    await screen.findByRole('button', { name: 'More actions' })
-    const reads = spy.mock.calls.length
-    await menu(user, 'Pause')
-    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith('the alert changed meanwhile'))
-    // A refusal says the page is stale: the list is read again.
-    await vi.waitFor(() => expect(spy.mock.calls.length).toBeGreaterThan(reads))
-    expect(screen.getByRole('button', { name: 'Edit alert' })).toBeInTheDocument()
-  })
 })

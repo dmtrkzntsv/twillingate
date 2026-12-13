@@ -1,12 +1,12 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import type { DndContextProps } from '@dnd-kit/core'
 import { endpoints, type Project } from '@/lib/api'
 import { readLastForm } from '@/lib/last-form'
 import { draft, form } from '@/test/forms'
-import { renderWithProviders } from '@/test/render'
+import { LocationProbe, renderWithProviders } from '@/test/render'
 import FormTabs from './FormTabs'
 
 // jsdom has no layout for dnd-kit to measure: keep the last DndContext's
@@ -35,11 +35,6 @@ beforeEach(() => {
     forms: [draft('signup', 3, { new_submissions: 2 }), form('contact'), form('survey', { new_submissions: 120 })],
   })
 })
-
-function LocationProbe() {
-  const location = useLocation()
-  return <output data-testid="location">{location.pathname + location.search}</output>
-}
 
 /** Renders the row on form `current`'s tab, or on `/forms` itself with null. */
 function renderTabs(on: string | null = 'contact') {

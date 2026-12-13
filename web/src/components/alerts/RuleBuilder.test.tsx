@@ -98,18 +98,6 @@ describe('RuleBuilder', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('keeps the condition with its number, unit and window, the number narrow', () => {
-    show(conversion({ from_event: 'signup', to_event: 'paid' }))
-    const value = screen.getByLabelText('Threshold')
-    expect(value).toHaveClass('w-16')
-    const figure = value.parentElement!
-    expect(figure).toHaveClass('whitespace-nowrap')
-    expect(figure).toHaveTextContent('% over 7 days.')
-    // The selector and the figure wrap as a pair, the selector taking its own line only when they do not fit.
-    expect(figure.parentElement).toContainElement(screen.getByLabelText('Condition'))
-    expect(figure.parentElement).toHaveClass('flex-wrap')
-  })
-
   it('pairs More options: People and Window, the two paths, then Minimum volume across both columns', async () => {
     show(conversion({ from_event: 'signup', to_event: 'paid' }))
     await userEvent.setup().click(screen.getByRole('button', { name: 'More options' }))

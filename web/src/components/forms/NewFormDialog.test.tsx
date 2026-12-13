@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, useLocation } from 'react-router'
+import { MemoryRouter } from 'react-router'
 import { ApiError, endpoints, type Project } from '@/lib/api'
 import { form } from '@/test/forms'
-import { renderWithProviders } from '@/test/render'
+import { LocationProbe, renderWithProviders } from '@/test/render'
 import NewFormDialog from './NewFormDialog'
 
 const project: Project = { project_id: 4, name: 'shop', allowed_origins: ['https://shop.example'] }
@@ -12,11 +12,6 @@ const project: Project = { project_id: 4, name: 'shop', allowed_origins: ['https
 beforeEach(() => {
   vi.restoreAllMocks()
 })
-
-function LocationProbe() {
-  const location = useLocation()
-  return <output data-testid="location">{location.pathname + location.search}</output>
-}
 
 function renderDialog() {
   const onOpenChange = vi.fn()

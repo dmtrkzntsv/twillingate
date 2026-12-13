@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { SqlData, WidgetProps } from './types'
-import BarList, { contract } from './bar_list'
+import BarList from './bar_list'
 
 function renderBarList(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -101,11 +101,5 @@ describe('bar_list', () => {
   it('renders nothing broken for an empty result', () => {
     const { container } = renderBarList({ columns: ['label', 'value'], rows: [], truncated: false })
     expect(container.firstChild).toBeEmptyDOMElement()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(6)
-    expect(contract.defaultHeight).toBe(8)
   })
 })

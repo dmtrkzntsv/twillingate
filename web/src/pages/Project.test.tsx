@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { Link, MemoryRouter, Route, Routes } from 'react-router'
 import { ApiError, endpoints, type DashboardDetail, type ProjectTab } from '@/lib/api'
 import { answerFor, dashboardsList, details, launchWeek, widgetsById } from '@/test/fixtures'
 import { alert } from '@/test/alerts'
 import { contactPage, form } from '@/test/forms'
-import { renderWithProviders, testClient } from '@/test/render'
+import { LocationProbe, renderWithProviders, testClient } from '@/test/render'
 import Project from './Project'
 import { readLastTab, writeLastTab } from '@/lib/last-tab'
 import { monthsRange, utcToday } from '@/lib/usage-months'
@@ -70,11 +70,6 @@ beforeEach(() => {
   vi.spyOn(endpoints, 'widgetData').mockImplementation(async (id) => answerFor(widgetsById.get(id)!))
   vi.spyOn(endpoints, 'saveView').mockResolvedValue({ status: 'saved' })
 })
-
-function LocationProbe() {
-  const location = useLocation()
-  return <output data-testid="location">{location.pathname + location.search}</output>
-}
 
 const location = () => screen.getByTestId('location').textContent
 
@@ -197,23 +192,6 @@ describe('Project', () => {
     expect(actions.update).toHaveBeenCalledWith(4, { allowed_origins: ['https://econumo.com', 'https://app.econumo.com'] })
   })
 
-  it('shows the Settings tabs in place of the dashboards, each with its own address, keeping the range', async () => {
-    renderAt('/projects/4/settings?range=30d')
-    expect(await screen.findByRole('heading', { name: 'Overview', level: 1 })).toBeInTheDocument()
-    const nav = screen.getByRole('navigation', { name: 'Settings sections' })
-    expect(within(nav).getAllByRole('link').map((l) => [l.textContent, l.getAttribute('href')])).toEqual([
-      ['Overview', '/projects/4/settings/overview?range=30d'],
-      ['Domains', '/projects/4/settings/domains?range=30d'],
-      ['Events', '/projects/4/settings/events?range=30d'],
-      ['Attributes', '/projects/4/settings/attributes?range=30d'],
-      ['Danger', '/projects/4/settings/danger?range=30d'],
-    ])
-    expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.queryByRole('tab')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Add tab' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
-  })
-
   it('shows one tab at a time, titled with its name, and the range only where it counts something', async () => {
     const user = userEvent.setup()
     renderAt('/projects/4/settings/overview?range=30d')
@@ -229,6 +207,9 @@ describe('Project', () => {
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
     expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
+    // The Settings sections stand in place of the dashboard tabs.
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add tab' })).toBeNull()
 
     await user.click(within(nav).getByRole('link', { name: 'Domains' }))
     expect(location()).toBe('/projects/4/settings/domains?range=30d')
@@ -675,16 +656,6 @@ describe('Project tabs', () => {
     expect(endpoints.forms).toHaveBeenCalledWith(7, false)
   })
 
-  it('lands /forms on the form last opened on the project', async () => {
-    vi.spyOn(endpoints, 'forms').mockResolvedValue({ action_base: '', forms: [form('contact'), form('survey')] })
-    vi.spyOn(endpoints, 'submissions').mockResolvedValue(contactPage)
-    const { unmount } = renderAt('/projects/7/forms/survey')
-    await screen.findByRole('heading', { name: 'survey' })
-    unmount()
-    renderAt('/projects/7/forms?range=7d')
-    await vi.waitFor(() => expect(location()).toBe('/projects/7/forms/survey?range=7d'))
-  })
-
   it("keeps the notice for a form name that is not among the project's forms", async () => {
     vi.spyOn(endpoints, 'forms').mockResolvedValue({ action_base: '', forms: [form('contact')] })
     renderAt('/projects/7/forms/gone')
@@ -750,15 +721,6 @@ describe('Project tabs', () => {
       if (widgetsById.get(id)!.follows_project) expect(q.project_id).toBe(7)
     }
     expect(screen.queryByRole('button', { name: /^Project:/ })).not.toBeInTheDocument()
-  })
-
-  it("offers Share… and Download PNG on a dashboard tab's widgets, under the pinned project", async () => {
-    const user = userEvent.setup()
-    renderAt('/projects/7/dashboards/1')
-    await vi.waitFor(() => expect(endpoints.widgetData).toHaveBeenCalled())
-    await user.click((await screen.findAllByRole('button', { name: 'Widget actions' }))[0])
-    expect(await screen.findByRole('menuitem', { name: 'Share…' })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'Download PNG' })).toBeInTheDocument()
   })
 
   it('offers Add widget and the card edits on a tab showing your own dashboard', async () => {

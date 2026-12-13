@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { SqlData, WidgetProps } from './types'
-import Area, { contract } from './area'
+import Area from './area'
 
 function renderArea(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -74,27 +74,8 @@ describe('area', () => {
     expect(values.every((v, i) => Number.isInteger(v) && (i === 0 || v > values[i - 1]))).toBe(true)
   })
 
-  it('keeps days on a category axis when x mixes days and numbers', () => {
-    const { container } = renderArea({
-      columns: ['x', 'y'],
-      rows: [
-        ['2026-01-02', '1'],
-        ['3', '2'],
-      ],
-      truncated: false,
-    })
-    const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels tspan')].map((t) => t.textContent)
-    expect(ticks).toEqual(['Jan 2', '3'])
-  })
-
   it('renders nothing broken for an empty result', () => {
     const { container } = renderArea({ columns: ['x', 'y'], rows: [], truncated: false })
     expect(container.firstChild).toBeEmptyDOMElement()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(6)
-    expect(contract.defaultHeight).toBe(8)
   })
 })

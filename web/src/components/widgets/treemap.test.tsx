@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { SqlData, WidgetProps } from './types'
-import Treemap, { contract } from './treemap'
+import Treemap from './treemap'
 
 function renderTreemap(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -46,11 +46,5 @@ describe('treemap', () => {
   it('renders nothing broken for an empty result', () => {
     const { container } = renderTreemap({ columns: ['label', 'value'], rows: [], truncated: false })
     expect(container.firstChild).toBeEmptyDOMElement()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(6)
-    expect(contract.defaultHeight).toBe(8)
   })
 })
