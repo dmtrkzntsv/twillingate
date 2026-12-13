@@ -130,33 +130,6 @@ ORDER BY day`
 // oldEventNamesSQL is event_names' SQL.
 const oldEventNamesSQL = `SELECT family, event_name, count(*) FROM events WHERE family IN ('product','measures') AND project_id = :project AND day BETWEEN :from AND :to AND event_name NOT LIKE '$%' GROUP BY ALL ORDER BY 3 DESC, 2 LIMIT 200`
 
-// filesTable runs SQL on the event files through the host's SQL engine
-// (runFiles), scoped to in's project, in mode text: q's :project, :from
-// and :to are bound as BIGINT and DATEs, any other :name from vals.
-func (h *host) filesTable(ctx context.Context, in rangeIn, q string, vals map[string]sqlbind.Value) (tableOut, error) {
-	all := map[string]sqlbind.Value{
-		":project": {Type: "BIGINT", Text: strconv.FormatInt(in.ProjectID, 10)},
-		":from":    {Type: "DATE", Text: in.From},
-		":to":      {Type: "DATE", Text: in.To},
-	}
-	for k, v := range vals {
-		all[k] = v
-	}
-	bound, args, err := sqlbind.Bind(q, all)
-	if err != nil {
-		return tableOut{}, err
-	}
-	res, err := h.runFiles(ctx, sqlengine.Request{SQL: bound, Args: args, MaxRows: h.queryRows, Mode: sqlengine.ModeText, Scope: &in.ProjectID})
-	if err != nil {
-		return tableOut{}, err
-	}
-	out := tableOut{Columns: res.Columns, Rows: cellRows(res.Rows), Truncated: res.Truncated}
-	if res.Truncated {
-		out.Note = fmt.Sprintf("truncated to %d rows; results are PARTIAL — narrow the range or raise the limit", h.queryRows)
-	}
-	return out, nil
-}
-
 // runFiles sends req to the external SQL engine (the test engine for the
 // host's files) under CONSOLE_QUERY_TIMEOUT, with a table spec of req's
 // scope (every project when nil) and the registry's rules: a failure

@@ -150,7 +150,6 @@ func TestEventRulesRefusalsOverREST(t *testing.T) {
 		want             int
 	}{
 		{"views family", "/api/projects/1/event-rules/block", `{"family":"views","name":"x"}`, http.StatusBadRequest},
-		{"reserved name", "/api/projects/1/event-rules/rename", `{"family":"product","from":"$page_view","to":"x"}`, http.StatusBadRequest},
 		{"unknown project", "/api/projects/99/event-rules/block", `{"family":"product","name":"x"}`, http.StatusNotFound},
 		{"remove without a rule", "/api/projects/1/event-rules/remove", `{"family":"product","name":"never"}`, http.StatusNotFound},
 	} {

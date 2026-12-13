@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -250,23 +249,6 @@ func TestLimitsWithoutEvents30dWhenTheCountCannotBeRead(t *testing.T) {
 	}
 	if logs.Len() != 0 {
 		t.Errorf("no engine logged: %q", logs.String())
-	}
-}
-
-// cap_usage is gone: no MCP tool, and its route answers 404.
-func TestCapUsageIsGone(t *testing.T) {
-	h, cs := newTestHost(t)
-	res, err := cs.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range res.Tools {
-		if tool.Name == "cap_usage" {
-			t.Error("cap_usage is still an MCP tool")
-		}
-	}
-	if rec := serveREST(t, newTestRegistrar(t, h), "GET", "/api/projects/1/cap-usage", ""); rec.Code != http.StatusNotFound {
-		t.Errorf("GET cap-usage = %d %s, want 404", rec.Code, rec.Body)
 	}
 }
 

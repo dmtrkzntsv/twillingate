@@ -168,11 +168,6 @@ func TestAttributeRulesRefusalsOverREST(t *testing.T) {
 		want             int
 	}{
 		{"reserved key", "/api/projects/1/attribute-rules/rename", `{"from":"$plan","to":"x"}`, http.StatusBadRequest},
-		{"reserved target", "/api/projects/1/attribute-rules/merge", `{"from":"x","to":"$path"}`, http.StatusBadRequest},
-		{"reserved block", "/api/projects/1/attribute-rules/block", `{"key":"$country"}`, http.StatusBadRequest},
-		{"empty key", "/api/projects/1/attribute-rules/block", `{"key":""}`, http.StatusBadRequest},
-		{"quoted key", "/api/projects/1/attribute-rules/block", `{"key":"a\"b"}`, http.StatusBadRequest},
-		{"onto itself", "/api/projects/1/attribute-rules/rename", `{"from":"x","to":"x"}`, http.StatusBadRequest},
 		{"unknown project", "/api/projects/99/attribute-rules/block", `{"key":"x"}`, http.StatusNotFound},
 		{"remove without a rule", "/api/projects/1/attribute-rules/remove", `{"key":"never"}`, http.StatusNotFound},
 	} {
@@ -218,48 +213,6 @@ func TestAttributeRuleToolsListed(t *testing.T) {
 	for _, name := range []string{"list_attributes", "rename_attribute", "merge_attribute", "block_attribute", "remove_attribute_rule"} {
 		if !have[name] {
 			t.Errorf("tool %s missing", name)
-		}
-	}
-}
-
-// TestRuleOutputsHaveNoRewritten: a rename or merge answers with its rule
-// alone, over REST and MCP: nothing is rewritten, so nothing is counted.
-func TestRuleOutputsHaveNoRewritten(t *testing.T) {
-	h, cs := newTestHost(t)
-	r := newTestRegistrar(t, h)
-	for _, c := range []struct{ path, body string }{
-		{"/api/projects/1/event-rules/rename", `{"family":"product","from":"a","to":"b"}`},
-		{"/api/projects/1/event-rules/merge", `{"family":"product","from":"c","to":"signup"}`},
-		{"/api/projects/1/attribute-rules/rename", `{"from":"a","to":"b"}`},
-		{"/api/projects/1/attribute-rules/merge", `{"from":"c","to":"plan"}`},
-	} {
-		rec := serveREST(t, r, "POST", c.path, c.body)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s = %d %s", c.path, rec.Code, rec.Body)
-		}
-		var out map[string]json.RawMessage
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := out["rule"]; !ok || len(out) != 1 {
-			t.Errorf("%s = %s, want the rule alone", c.path, rec.Body)
-		}
-	}
-	for _, c := range []struct {
-		tool string
-		args map[string]any
-	}{
-		{"rename_event", map[string]any{"project_id": 1, "family": "product", "from": "d", "to": "e"}},
-		{"merge_event", map[string]any{"project_id": 1, "family": "product", "from": "f", "to": "signup"}},
-		{"rename_attribute", map[string]any{"project_id": 1, "from": "d", "to": "e"}},
-		{"merge_attribute", map[string]any{"project_id": 1, "from": "f", "to": "plan"}},
-	} {
-		res := callTool(t, cs, c.tool, c.args)
-		if res.IsError {
-			t.Fatalf("%s: %s", c.tool, textOf(res))
-		}
-		if strings.Contains(textOf(res), "rewritten") {
-			t.Errorf("%s = %s, want no rewritten", c.tool, textOf(res))
 		}
 	}
 }

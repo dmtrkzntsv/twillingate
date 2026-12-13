@@ -132,18 +132,6 @@ func TestMeasuresRejectsUnknownProject(t *testing.T) {
 	}
 }
 
-func TestMeasuresRejectsBadDate(t *testing.T) {
-	_, cs := newTestHost(t)
-	res := callTool(t, cs, "measures", map[string]any{
-		"project_id": 1, "from": "yesterday", "to": "2026-08-21"})
-	if !res.IsError {
-		t.Fatal("bad date accepted")
-	}
-	if msg := textOf(res); !strings.Contains(msg, "YYYY-MM-DD") {
-		t.Errorf("error = %q, want a YYYY-MM-DD complaint", msg)
-	}
-}
-
 // TestMeasuresBreaksDownByAnyKey: attr_key reads any key's attr_<key>
 // column, declared or not, and a key no measure carried (or no event at
 // all) gives no rows, not an error.

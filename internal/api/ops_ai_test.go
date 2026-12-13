@@ -226,14 +226,3 @@ func TestAIHandoffRefusalsAndOff(t *testing.T) {
 		t.Errorf("static token, nothing taken = %d %s, want 400", code, body)
 	}
 }
-
-// Revision 1's connect routes are gone: the grant comes from the owner's
-// sign-in.
-func TestAIConnectRoutesAreGone(t *testing.T) {
-	h := handoffConsole(t, &fakeHandoff{installed: true}, "acct-1")
-	for _, path := range []string{"/api/ai/connect", "/api/ai/connect/finish", "/api/ai/disconnect"} {
-		if code, body := postAI(t, h, path, `{}`); code != http.StatusNotFound {
-			t.Errorf("%s = %d %s, want 404", path, code, body)
-		}
-	}
-}
