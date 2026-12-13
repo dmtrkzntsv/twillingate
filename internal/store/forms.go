@@ -128,7 +128,7 @@ const (
 
 // ViewPredicate is the SQL condition for a submission being in view v, over
 // a submissions table known as alias ("" for none). It is the one
-// definition of the views: the SQLite store's viewPredicate must equal it
+// definition of the views: the SQLite store's view constants must equal it
 // (a test binds them), and code that reads submissions through the
 // read-only engine (the activity count, a form's table) builds from it.
 func ViewPredicate(v SubmissionView, alias string) string {

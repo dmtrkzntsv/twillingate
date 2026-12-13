@@ -2147,17 +2147,6 @@ func TestRenameGroupRefusals(t *testing.T) {
 
 // --- Sidebar and project tabs (spec 2026-10-05 D3, D5, D7) ---
 
-// mustAddTab gives project projectID a tab for dashboardID, straight
-// through the store.
-func mustAddTab(t *testing.T, svc *Service, projectID, dashboardID int64) {
-	t.Helper()
-	if err := svc.st.InsertProjectTab(context.Background(),
-		store.ProjectTabRow{ProjectID: projectID, DashboardID: dashboardID, SortKey: "a0"},
-		store.AuditEntry{Actor: "test", Action: "project.tab.add"}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // sidebarOf reads each of ids' sidebar flag from the store, and fails on
 // one that is archived: hiding never archives.
 func sidebarOf(t *testing.T, svc *Service, ids ...int64) []bool {

@@ -296,11 +296,6 @@ func TestLoadFromProcessEnv(t *testing.T) {
 	}
 }
 
-// mapLookup is the FromEnv* seam: a lookup backed by a plain map.
-func mapLookup(vars map[string]string) func(string) (string, bool) {
-	return func(k string) (string, bool) { v, ok := vars[k]; return v, ok }
-}
-
 // load is package config's own FromEnv wrapper (above); configtest cannot be
 // imported here without an import cycle (it imports this package).
 func TestMaxEventAgeDefault(t *testing.T) {

@@ -64,3 +64,26 @@ func migrated(path string) ([]byte, error) {
 	}
 	return os.ReadFile(path)
 }
+
+// NotificationStore is what AddNotification needs of a store.
+type NotificationStore interface {
+	PutNotifyState(ctx context.Context, s store.NotifyState, n *store.NewNotification) error
+	ListNotifications(ctx context.Context, f store.NotificationFilter) ([]store.Notification, error)
+}
+
+// AddNotification adds n the way the tracker does, beside a tracker
+// state of kind "test" for its project and subject, and returns its id.
+// The project must exist: the state is a row of its.
+func AddNotification(t testing.TB, st NotificationStore, n store.NewNotification) int64 {
+	t.Helper()
+	ctx := context.Background()
+	state := store.NotifyState{ProjectID: n.ProjectID, Kind: "test", Subject: n.Subject, Data: "{}"}
+	if err := st.PutNotifyState(ctx, state, &n); err != nil {
+		t.Fatal(err)
+	}
+	ns, err := st.ListNotifications(ctx, store.NotificationFilter{Limit: 1})
+	if err != nil || len(ns) != 1 {
+		t.Fatalf("the notification just added: %v, %v", ns, err)
+	}
+	return ns[0].ID
+}

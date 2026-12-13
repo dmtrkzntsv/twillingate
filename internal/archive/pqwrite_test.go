@@ -925,3 +925,10 @@ func checkWide(t *testing.T, p string, every int) {
 		t.Errorf("attr_k5 statistics: %d nulls, %s to %s; want %d, %s to %s", nulls, lo, hi, rows-set[5], lo5, hi5)
 	}
 }
+
+// A cell's value read back as its type, for the tests.
+func (v value) str() string      { return v.s }
+func (v value) int() int64       { return v.n }
+func (v value) float() float64   { return math.Float64frombits(uint64(v.n)) }
+func (v value) date() int32      { return int32(v.n) }
+func (v value) timestamp() int64 { return v.n }

@@ -7,7 +7,6 @@ package pipeline
 import (
 	"context"
 	"log/slog"
-	"sync/atomic"
 	"time"
 
 	"github.com/dmtrkzntsv/twillingate/internal/config"
@@ -29,15 +28,12 @@ type Buffer struct {
 	// front, and the ring touches every slot within Capacity events, so
 	// all of it stays resident for good. Queued pointers keep only the
 	// events in flight on the heap.
-	ch      chan *store.Event
-	dropped atomic.Uint64
+	ch chan *store.Event
 }
 
 func New(cfg config.BufferConfig, sink Sink, logger *slog.Logger) *Buffer {
 	return &Buffer{cfg: cfg, sink: sink, logger: logger, ch: make(chan *store.Event, cfg.Capacity)}
 }
-
-func (b *Buffer) Dropped() uint64 { return b.dropped.Load() }
 
 func (b *Buffer) Enqueue(e store.Event) {
 	for {
@@ -45,10 +41,9 @@ func (b *Buffer) Enqueue(e store.Event) {
 		case b.ch <- &e:
 			return
 		default:
-			// Full: drop the oldest to make room, count it, retry.
+			// Full: drop the oldest to make room, retry.
 			select {
 			case <-b.ch:
-				b.dropped.Add(1)
 			default:
 			}
 		}

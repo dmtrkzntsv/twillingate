@@ -231,17 +231,6 @@ func (p pqTable) without(names ...string) pqTable {
 	return q
 }
 
-// where is p with only the rows keep says yes to.
-func (p pqTable) where(keep func(row []any) bool) pqTable {
-	q := pqTable{names: p.names, types: p.types}
-	for _, r := range p.rows {
-		if keep(r) {
-			q.rows = append(q.rows, r)
-		}
-	}
-	return q
-}
-
 // texts is each row as fmt.Sprint prints it.
 func texts(rows [][]any) []string {
 	out := make([]string, len(rows))

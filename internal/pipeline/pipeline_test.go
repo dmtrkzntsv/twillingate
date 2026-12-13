@@ -98,8 +98,8 @@ func TestOverflowDropsOldest(t *testing.T) {
 	b.Enqueue(store.Event{Family: store.FamilyViews, ID: "1"})
 	b.Enqueue(store.Event{Family: store.FamilyViews, ID: "2"})
 	b.Enqueue(store.Event{Family: store.FamilyViews, ID: "3"}) // drops "1"
-	if b.Dropped() != 1 {
-		t.Fatalf("Dropped = %d, want 1", b.Dropped())
+	if got := []string{(<-b.ch).ID, (<-b.ch).ID}; got[0] != "2" || got[1] != "3" || len(b.ch) != 0 {
+		t.Fatalf("queued %v and %d more, want 2 and 3", got, len(b.ch))
 	}
 }
 

@@ -116,17 +116,6 @@ func insertNotification(ctx context.Context, tx *sql.Tx, n store.NewNotification
 	return res.LastInsertId()
 }
 
-// AddNotification inserts one notification, pending delivery.
-func (d *DB) AddNotification(ctx context.Context, n store.NewNotification) (int64, error) {
-	var id int64
-	err := d.tx(ctx, func(tx *sql.Tx) error {
-		var err error
-		id, err = insertNotification(ctx, tx, n)
-		return err
-	})
-	return id, err
-}
-
 // ListNotifyStates reads every tracker state, by project, kind and subject.
 func (d *DB) ListNotifyStates(ctx context.Context) ([]store.NotifyState, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT project_id, kind, subject, data FROM notify_states

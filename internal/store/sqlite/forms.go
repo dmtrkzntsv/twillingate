@@ -395,7 +395,7 @@ func nextFormKey(ctx context.Context, tx *sql.Tx, projectID int64) (string, erro
 // ListForms lists the project's active or archived forms by sort key
 // (name breaks a tie, which only a hand-written key leaves), with their
 // inbox, new, archived and spam submission counts (the views are
-// exclusive: viewPredicate).
+// exclusive: the view constants).
 func (d *DB) ListForms(ctx context.Context, projectID int64, archived bool) ([]store.Form, error) {
 	where := `f.archived_at IS NULL`
 	if archived {
@@ -795,21 +795,9 @@ func (d *DB) ExpireDrafts(ctx context.Context, now time.Time) (int, error) {
 	return expired, nil
 }
 
-// viewPredicate is the SQL condition for a submission being in view v,
-// over submissions aliased s: the one place the three views are defined,
-// used by every list, count, selection and export.
-func viewPredicate(v store.SubmissionView) string {
-	switch v {
-	case store.ViewArchived:
-		return viewArchivedSQL
-	case store.ViewSpam:
-		return viewSpamSQL
-	}
-	return viewInboxSQL
-}
-
-// The three views as constants, so internal/sqlcheck can read a query that
-// names one; code that picks a view at run time calls viewPredicate.
+// The three views, each the SQL condition for a submission being in it,
+// over submissions aliased s: constants, so internal/sqlcheck can read a
+// query that names one. They equal store.ViewPredicate (a test binds them).
 const (
 	viewInboxSQL    = `(s.spam_at IS NULL AND s.archived_at IS NULL)`
 	viewArchivedSQL = `(s.spam_at IS NULL AND s.archived_at IS NOT NULL)`

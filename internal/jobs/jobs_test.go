@@ -805,12 +805,8 @@ func TestDailyPassPurgesNotifications(t *testing.T) {
 	now := r.now()
 	var ids []int64
 	for range 3 {
-		id, err := st.AddNotification(ctx, store.NewNotification{Type: store.NotifyUptimeDown, ProjectID: 1,
-			Subject: "https://a.com", Fields: map[string]string{"error": "timeout"}, At: now.Add(-40 * 24 * time.Hour)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, id)
+		ids = append(ids, storetest.AddNotification(t, st, store.NewNotification{Type: store.NotifyUptimeDown, ProjectID: 1,
+			Subject: "https://a.com", Fields: map[string]string{"error": "timeout"}, At: now.Add(-40 * 24 * time.Hour)}))
 	}
 	if _, err := st.SetNotificationsArchived(ctx, ids[:1], false, true, now.Add(-31*24*time.Hour)); err != nil {
 		t.Fatal(err)

@@ -2298,3 +2298,10 @@ func TestAlertsUptimeAtCompletion(t *testing.T) {
 		t.Errorf("Uptime %+v, want one after the start %v", al.uptimes, start)
 	}
 }
+
+// inflight is how many checks and reads are running.
+func (r *Runner) inflight() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.slots) + len(r.manuals) + len(r.reads)
+}

@@ -346,3 +346,11 @@ func TestLoginSourceIgnoresCFConnectingIP(t *testing.T) {
 		t.Errorf("guesser with a new CF-Connecting-IP: %d, want 429", rec.Code)
 	}
 }
+
+// retryAfter is wait under the limiter's lock.
+func (l *loginLimiter) retryAfter(now time.Time, source string, known bool) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	wait, _ := l.wait(now, source, known)
+	return wait
+}

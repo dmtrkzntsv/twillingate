@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dmtrkzntsv/twillingate/internal/store"
+	"github.com/dmtrkzntsv/twillingate/internal/store/storetest"
 )
 
 type listedNotification struct {
@@ -39,14 +39,10 @@ func seedNotification(t *testing.T, h *host, origin string) int64 {
 	if !ok {
 		t.Fatal("host store is not a store.Store")
 	}
-	id, err := st.AddNotification(context.Background(), store.NewNotification{Type: store.NotifyUptimeDown,
+	return storetest.AddNotification(t, st, store.NewNotification{Type: store.NotifyUptimeDown,
 		ProjectID: 1, Subject: origin,
 		Fields: map[string]string{"since": "2026-11-07T10:00:00Z", "reason": "timeout"},
 		At:     time.Date(2026, 11, 7, 10, 1, 0, 0, time.UTC)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id
 }
 
 func getNotifications(t *testing.T, r *registrar, query string) notificationsPage {

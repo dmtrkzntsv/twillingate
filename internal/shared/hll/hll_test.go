@@ -183,3 +183,12 @@ func TestFingerprint(t *testing.T) {
 		t.Fatalf("%d fingerprints for 1000 strings", len(seen))
 	}
 }
+
+// Exact reports whether the sketch still holds the exact set of ids, so
+// Count is not an estimate.
+func (s *Sketch) Exact() bool {
+	if s.regs == nil {
+		s.compact()
+	}
+	return s.regs == nil
+}

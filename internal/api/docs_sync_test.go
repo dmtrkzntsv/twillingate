@@ -610,11 +610,14 @@ func TestDocumentMatchesAlertVocabularies(t *testing.T) {
 		}
 		return out
 	}
-	if got := firstCells("### Alert states"); !slices.Equal(got, store.AlertStates) {
-		t.Errorf("the alert states table lists\n%v\nstore.AlertStates is\n%v", got, store.AlertStates)
+	// Every state an alert shows, and every outcome an evaluation records.
+	states := []string{store.AlertPending, store.AlertOK, store.AlertBreached, store.AlertNoData, store.AlertBroken, store.AlertPaused, store.AlertSnoozed}
+	outcomes := []string{store.AlertOK, store.AlertBreached, store.AlertNoData, store.AlertBroken, store.AlertError}
+	if got := firstCells("### Alert states"); !slices.Equal(got, states) {
+		t.Errorf("the alert states table lists\n%v\nthe store's states are\n%v", got, states)
 	}
-	if got := firstCells("### Evaluation outcomes"); !slices.Equal(got, store.AlertOutcomes) {
-		t.Errorf("the evaluation outcomes table lists\n%v\nstore.AlertOutcomes is\n%v", got, store.AlertOutcomes)
+	if got := firstCells("### Evaluation outcomes"); !slices.Equal(got, outcomes) {
+		t.Errorf("the evaluation outcomes table lists\n%v\nthe store's outcomes are\n%v", got, outcomes)
 	}
 }
 

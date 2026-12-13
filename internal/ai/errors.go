@@ -25,12 +25,6 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("ai: endpoint returned HTTP %d (%s)", e.Status, e.Type)
 }
 
-// IsUnauthorized reports a 401: the key or token was refused.
-func IsUnauthorized(err error) bool {
-	var he *HTTPError
-	return errors.As(err, &he) && he.Status == http.StatusUnauthorized
-}
-
 // IsQuota reports a spent budget: a 429 insufficient_quota (the cloud, an
 // OpenAI-style endpoint) or OpenRouter's 402 (insufficient credits). A plain
 // 429 rate limit is not one; read Status for that.

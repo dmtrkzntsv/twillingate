@@ -142,15 +142,6 @@ func (l *loginLimiter) takeBack(now time.Time, a admission) {
 	}
 }
 
-// retryAfter is how long a refused caller should wait: 0 means the
-// submission may go on to the password check. It counts nothing (admit).
-func (l *loginLimiter) retryAfter(now time.Time, source string, known bool) time.Duration {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	wait, _ := l.wait(now, source, known)
-	return wait
-}
-
 // fail counts one wrong password.
 func (l *loginLimiter) fail(now time.Time, source string, known bool) {
 	l.mu.Lock()
@@ -158,8 +149,9 @@ func (l *loginLimiter) fail(now time.Time, source string, known bool) {
 	l.record(now, source, known)
 }
 
-// wait is retryAfter with mu held, and reports whether the source's hour
-// is the budget spent.
+// wait is how long a refused caller should wait, with mu held: 0 means
+// the submission may go on to the password check. It counts nothing, and
+// reports whether the source's hour is the budget spent.
 func (l *loginLimiter) wait(now time.Time, source string, known bool) (time.Duration, bool) {
 	if s := l.sources[l.key(source, known)]; s != nil {
 		if s.hour.count(now, time.Hour) >= sourceFailuresPerHour {

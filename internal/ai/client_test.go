@@ -418,3 +418,9 @@ func TestPlainHTTPOnlyToLoopbackOrInsecure(t *testing.T) {
 		t.Errorf("requests = %d, want 2", u.n.Load())
 	}
 }
+
+// IsUnauthorized reports a 401: the key or token was refused.
+func IsUnauthorized(err error) bool {
+	var he *HTTPError
+	return errors.As(err, &he) && he.Status == http.StatusUnauthorized
+}

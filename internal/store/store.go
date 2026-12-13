@@ -561,12 +561,10 @@ type Store interface {
 	// dashboards (with their widgets) match s in one transaction.
 	ReportingHash(ctx context.Context) (string, error)
 	SyncReporting(ctx context.Context, s ReportingSync) error
-	// AddNotification inserts one notification, pending delivery, with
-	// Fields["project"] the project's name when ProjectID != 0 and the
-	// caller set none; ErrNotFound for an unknown project.
-	AddNotification(ctx context.Context, n NewNotification) (int64, error)
 	// ListNotifyStates reads every tracker state. PutNotifyState upserts
-	// s and, when n is not nil, inserts n, in one transaction.
+	// s and, when n is not nil, inserts n, in one transaction: pending
+	// delivery, with Fields["project"] the project's name when ProjectID
+	// != 0 and the caller set none; ErrNotFound for an unknown project.
 	// DeleteNotifyState deletes one; an absent one is not an error.
 	ListNotifyStates(ctx context.Context) ([]NotifyState, error)
 	PutNotifyState(ctx context.Context, s NotifyState, n *NewNotification) error

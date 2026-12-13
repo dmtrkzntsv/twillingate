@@ -56,11 +56,6 @@ func floatValue(f float64) value    { return value{n: int64(math.Float64bits(f))
 func dateValue(days int32) value    { return value{n: int64(days), ok: true, k: colDate} }
 func timestampValue(us int64) value { return value{n: us, ok: true, k: colTimestamp} }
 func (v value) null() bool          { return !v.ok }
-func (v value) str() string         { return v.s }
-func (v value) int() int64          { return v.n }
-func (v value) float() float64      { return math.Float64frombits(uint64(v.n)) }
-func (v value) date() int32         { return int32(v.n) }
-func (v value) timestamp() int64    { return v.n }
 
 // maxGroupRows bounds a row group: a group is cut after this many rows
 // whatever cut says.
