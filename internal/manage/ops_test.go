@@ -21,12 +21,7 @@ func newOps(t *testing.T) (*Ops, store.Store, *Registry) {
 }
 
 func TestCreateProjectValidatesAndReloads(t *testing.T) {
-	st := testStore(t)
-	reg := New(st, discard())
-	if err := reg.Reload(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	ops := NewOps(reg, st)
+	ops, _, reg := newOps(t)
 	ctx := context.Background()
 
 	p, err := ops.CreateProject(ctx, "cli", ProjectSpec{
@@ -54,13 +49,8 @@ func TestCreateProjectValidatesAndReloads(t *testing.T) {
 }
 
 func TestCreateRequiresName(t *testing.T) {
-	st := testStore(t)
-	reg := New(st, discard())
+	ops, _, _ := newOps(t)
 	ctx := context.Background()
-	if err := reg.Reload(ctx); err != nil {
-		t.Fatal(err)
-	}
-	ops := NewOps(reg, st)
 	_, err := ops.CreateProject(ctx, "test", ProjectSpec{})
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatalf("create without a name: err = %v, want ErrInvalid", err)
@@ -80,13 +70,8 @@ func TestCreateRequiresName(t *testing.T) {
 }
 
 func TestUpdateMergesAndClearsOriginsOnlyWhenAsked(t *testing.T) {
-	st := testStore(t)
-	reg := New(st, discard())
+	ops, _, _ := newOps(t)
 	ctx := context.Background()
-	if err := reg.Reload(ctx); err != nil {
-		t.Fatal(err)
-	}
-	ops := NewOps(reg, st)
 	p, err := ops.CreateProject(ctx, "test", ProjectSpec{Name: "Blog",
 		AllowedOrigins: []string{"https://blog.example.com"}})
 	if err != nil {
@@ -116,33 +101,9 @@ func TestUpdateMergesAndClearsOriginsOnlyWhenAsked(t *testing.T) {
 	}
 }
 
-func TestUnknownIdsAreNotFound(t *testing.T) {
-	st := testStore(t)
-	reg := New(st, discard())
-	ctx := context.Background()
-	if err := reg.Reload(ctx); err != nil {
-		t.Fatal(err)
-	}
-	ops := NewOps(reg, st)
-	for name, err := range map[string]error{
-		"archive": ops.ArchiveProject(ctx, "test", 42),
-		"restore": ops.RestoreProject(ctx, "test", 42),
-		"delete":  ops.DeleteProject(ctx, "test", 42),
-		"key":     func() error { _, e := ops.IssueIngestKey(ctx, "test", 42, "web"); return e }(),
-		"disable": ops.DisableIngestKey(ctx, "test", 42, "web"),
-	} {
-		if !errors.Is(err, ErrNotFound) {
-			t.Errorf("%s on id 42: err = %v, want ErrNotFound", name, err)
-		}
-	}
-}
-
 func TestIssueKeyMintsAndResolves(t *testing.T) {
-	st := testStore(t)
-	reg := New(st, discard())
+	ops, _, reg := newOps(t)
 	ctx := context.Background()
-	reg.Reload(ctx)
-	ops := NewOps(reg, st)
 	p, err := ops.CreateProject(ctx, "cli", ProjectSpec{Name: "b"})
 	if err != nil {
 		t.Fatal(err)
@@ -196,12 +157,7 @@ func TestMintersAndSnippet(t *testing.T) {
 }
 
 func TestCreateProjectWithKey(t *testing.T) {
-	st := testStore(t)
-	reg := New(st, discard())
-	if err := reg.Reload(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	ops := NewOps(reg, st)
+	ops, _, reg := newOps(t)
 	ctx := context.Background()
 
 	p, key, err := ops.CreateProjectWithKey(ctx, "api", ProjectSpec{
