@@ -2,7 +2,7 @@ import type { UsageDay } from './api'
 import { eventCount } from './units'
 
 /** How many calendar months the Overview's monthly chart shows, the current one included. */
-export const MONTHS = 6
+const MONTHS = 6
 
 /** One calendar month of a project's usage, its days added up (UTC, as usage is). */
 export interface MonthTotals {

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 /** A dialog opened on a target: `show(t)` opens it, and the target is kept once it closes. */
-export interface ClosingTarget<T> {
+interface ClosingTarget<T> {
   /** The last target shown; undefined until the first. */
   target: T | undefined
   open: boolean

@@ -59,7 +59,7 @@ function useFormView(key: string): [TableView, (next: TableView) => void] {
 export type Shown = 'active' | 'archived' | 'spam'
 
 /** The view the URL names (`?view=archived` or `?view=spam`); the inbox otherwise. */
-export function parseShown(v: string | null): Shown {
+function parseShown(v: string | null): Shown {
   return v === 'archived' || v === 'spam' ? v : 'active'
 }
 

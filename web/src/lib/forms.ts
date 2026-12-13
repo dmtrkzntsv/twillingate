@@ -154,7 +154,7 @@ export function archiveSpamDescription(n: number): string {
 }
 
 /** A form's name as the ingest path takes it (create_form's rule). */
-export const FORM_NAME = /^[a-z0-9_-]{1,64}$/
+const FORM_NAME = /^[a-z0-9_-]{1,64}$/
 
 /** Why `name` cannot be a new form's name, `''` when it can or is still empty. */
 export function formNameProblem(name: string): string {

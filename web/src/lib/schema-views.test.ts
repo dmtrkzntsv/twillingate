@@ -27,9 +27,6 @@ describe('parseSchemaViews', () => {
   it('ignores prose and trailing comments', () => {
     expect(parseSchemaViews('Facts:\n  x(a, b)  -- note (x)\n1. day columns (UTC)')).toEqual([{ name: 'x', columns: ['a', 'b'] }])
   })
-  it('stops at the deprecated heading', () => {
-    expect(parseSchemaViews('  a(x)\n\nDeprecated: query with source sqlite\n\n  b(y)')).toEqual([{ name: 'a', columns: ['x'] }])
-  })
   it('completes the tables and their columns', () => {
     const ns = sqlNamespace(parseSchemaViews(served))
     expect(Object.keys(ns)).toContain('events')

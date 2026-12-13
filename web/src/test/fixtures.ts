@@ -112,7 +112,7 @@ export const empty = detail(info(12, 'Scratch', 'user', 0), [])
 
 // Archived, lone user dashboard (tabs D17, D18): still fetchable by id,
 // just gone from the sidebar.
-export const oldExperiment = detail(list[6], [], { tabs: [{ dashboard_id: 11, title: 'Old experiment' }] })
+const oldExperiment = detail(list[6], [], { tabs: [{ dashboard_id: 11, title: 'Old experiment' }] })
 
 export const marketing = detail(list[7], [widget(13, 'stat', 'Leads', 3, 3)], { tabs: marketingTabs })
 export const funnel = detail(list[8], [widget(14, 'stat', 'Conversions', 3, 3)], { tabs: marketingTabs })
