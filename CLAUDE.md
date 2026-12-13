@@ -69,9 +69,11 @@ change. Scopes follow the tree (`store`, `server`, `api`, `reporting`, `web`,
 `sdk`, `deploy`, `ci`, ...); omit for repo-wide changes.
 
 Releases are cut by hand: `gh workflow run release.yml` (optional `version`,
-blank means next patch; `dry_run` stops before publishing). Semver: breaking
+blank means next patch; `dry_run` stops before tagging and publishing, though
+the image job still pushes an untagged digest). Semver: breaking
 changes bump the major. Notes are never hand-edited. Every push to `main`
-moves the `edge` ship channel (`.github/workflows/edge.yml`), nothing else.
+(except one touching only `docs/superpowers/` or `.claude/`) moves the `edge`
+ship channel (`.github/workflows/edge.yml`), nothing else.
 
 ## Checks
 
@@ -82,8 +84,9 @@ moves the `edge` ship channel (`.github/workflows/edge.yml`), nothing else.
 - `make build` is static, no cgo; `archtest` refuses cgo and DuckDB imports.
 - `make ui` (Node 22) builds `web/` into `internal/reporting/ui/`; only
   `components.json` there is committed: commit it after changing a widget
-  contract. `internal/server/twillingate.js` is committed: run `npm run build`
-  in `sdk/` after changing it. CI checks both for drift.
+  contract. The SDK bundles (`internal/server/twillingate.js`) are committed:
+  after a change in `sdk/`, run `npm run build` there and commit the result.
+  CI checks both for drift.
 - `make vuln`: govulncheck and npm audit (`audit-allow.json` accepts an
   advisory with a reason). A stdlib finding means bumping `go.mod` and the
   Dockerfile's `golang:` tag together.
@@ -103,8 +106,8 @@ is a new SQL file from `055_`.
 
 `docs/twillingate.md` (using it), `docs/reporting.md` (dashboards) and
 `docs/deployment.md` (running it) are the contract, served over MCP. Besides
-them `docs/` holds only `litestream.md` and `plausible/README.md`; add no
-files. Upgrade runbooks go in `deploy/UPGRADES.md`.
+them it holds `litestream.md`, `plausible/` (bound to the shim the collector
+serves) and `superpowers/` (plans and specs); add no other pages. Upgrade runbooks go in `deploy/UPGRADES.md`.
 
 Update in the **same commit**:
 
@@ -117,7 +120,7 @@ Update in the **same commit**:
 | reporting tools and routes (`internal/api/ops_reporting.go`) | `docs/reporting.md` |
 | components (`web/src/components/widgets/`) | component table and examples in `docs/reporting.md` |
 | event file tables (`internal/archive/`) | `docs/twillingate.md`, `schemaFiles` in `internal/api/resources.go`, and the system widgets |
-| a migration visible on upgrade day | `deploy/UPGRADES.md` |
+| a migration with pre-checks or a visible change on upgrade day | `deploy/UPGRADES.md` |
 | environment variables (`internal/config/`) | `docs/deployment.md` and both env examples |
 | install, upgrade, backup, restore (`deploy/`, `Makefile`) | `docs/deployment.md` (and `docs/litestream.md` for data dir, user or image) |
 | API auth or client setup (`internal/api/auth.go`, `oauth*.go`) | `docs/deployment.md` |
