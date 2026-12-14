@@ -1,0 +1,101 @@
+[
+  {
+    "name": "telegram, a group and a channel",
+    "service": "telegram",
+    "fields": {"bot_token": "123456789:AAH-x_yz", "chat_ids": " -1001234567890, @my_channel "},
+    "url": "telegram://123456789:AAH-x_yz@telegram?chats=-1001234567890,%40my_channel",
+    "display": {"chat_ids": "-1001234567890, @my_channel"},
+    "host": "",
+    "meaning": {"token": "123456789:AAH-x_yz", "chats": "-1001234567890,@my_channel"}
+  },
+  {
+    "name": "slack incoming webhook",
+    "service": "slack",
+    "fields": {"webhook_url": "https://hooks.slack.com/services/T0001ABC/B0002DEF/XXXXabcd1234"},
+    "url": "slack://hook:T0001ABC-B0002DEF-XXXXabcd1234@webhook",
+    "display": {},
+    "host": "",
+    "meaning": {"path": "T0001ABC/B0002DEF/XXXXabcd1234"}
+  },
+  {
+    "name": "discord webhook",
+    "service": "discord",
+    "fields": {"webhook_url": "https://discord.com/api/webhooks/123456789012345678/abc_DEF-123"},
+    "url": "discord://abc_DEF-123@123456789012345678",
+    "display": {},
+    "host": "",
+    "meaning": {"id": "123456789012345678", "token": "abc_DEF-123"}
+  },
+  {
+    "name": "discord webhook on discordapp.com",
+    "service": "discord",
+    "fields": {"webhook_url": "https://discordapp.com/api/webhooks/42/tok"},
+    "url": "discord://tok@42",
+    "display": {},
+    "host": "",
+    "meaning": {"id": "42", "token": "tok"}
+  },
+  {
+    "name": "ntfy.sh by default",
+    "service": "ntfy",
+    "fields": {"topic": "alerts_42"},
+    "url": "ntfy://ntfy.sh/alerts_42",
+    "display": {"server": "https://ntfy.sh"},
+    "host": "ntfy.sh",
+    "meaning": {"base": "https://ntfy.sh", "topic": "alerts_42", "user": "", "pass": ""}
+  },
+  {
+    "name": "ntfy self-hosted over http with a port and a token",
+    "service": "ntfy",
+    "fields": {"server": "http://ntfy.example.com:8080/", "topic": "ops-alerts", "access_token": "tk_abc123XYZ"},
+    "url": "ntfy://:tk_abc123XYZ@ntfy.example.com:8080/ops-alerts?scheme=http",
+    "display": {"server": "http://ntfy.example.com:8080"},
+    "host": "ntfy.example.com",
+    "meaning": {"base": "http://ntfy.example.com:8080", "topic": "ops-alerts", "user": "", "pass": "tk_abc123XYZ"}
+  },
+  {
+    "name": "smtp with STARTTLS on the default port",
+    "service": "smtp",
+    "fields": {"host": "smtp.example.com", "username": "alerts@example.com", "password": "p@ss:w/rd?#1", "from": "Alerts <alerts+ops@example.com>", "to": "a@example.com, b+x@example.org"},
+    "url": "smtp://alerts%40example.com:p%40ss%3Aw%2Frd%3F%231@smtp.example.com:587/?from=alerts%2Bops%40example.com&to=a%40example.com,b%2Bx%40example.org",
+    "display": {"host": "smtp.example.com", "port": "587", "from": "alerts+ops@example.com", "to": "a@example.com, b+x@example.org"},
+    "host": "smtp.example.com",
+    "meaning": {"host": "smtp.example.com", "port": "587", "user": "alerts@example.com", "pass": "p@ss:w/rd?#1", "from": "alerts+ops@example.com", "to": "a@example.com,b+x@example.org", "starttls": "true"}
+  },
+  {
+    "name": "smtp without TLS or auth on an IPv6 address",
+    "service": "smtp",
+    "fields": {"host": "2606:4700:4700::1111", "port": "25", "from": "x@example.com", "to": "y@example.com", "tls": "none"},
+    "url": "smtp://[2606:4700:4700::1111]:25/?from=x%40example.com&to=y%40example.com&starttls=no",
+    "display": {"host": "2606:4700:4700::1111", "port": "25", "from": "x@example.com", "to": "y@example.com"},
+    "host": "2606:4700:4700::1111",
+    "meaning": {"host": "2606:4700:4700::1111", "port": "25", "user": "", "pass": "", "from": "x@example.com", "to": "y@example.com", "starttls": "false"}
+  },
+  {
+    "name": "smtp over implicit TLS",
+    "service": "smtp",
+    "fields": {"host": "mail.example.org", "port": "465", "username": "u", "password": "secret", "from": "u@example.org", "to": "ops@example.org", "tls": "starttls"},
+    "url": "smtp://u:secret@mail.example.org:465/?from=u%40example.org&to=ops%40example.org",
+    "display": {"host": "mail.example.org", "port": "465", "from": "u@example.org", "to": "ops@example.org"},
+    "host": "mail.example.org",
+    "meaning": {"host": "mail.example.org", "port": "465", "user": "u", "pass": "secret", "from": "u@example.org", "to": "ops@example.org", "starttls": "true"}
+  },
+  {
+    "name": "webhook over https with a port and a query",
+    "service": "webhook",
+    "fields": {"url": "https://hooks.example.com:8443/notify/x?token=abc&b=2"},
+    "url": "generic://hooks.example.com:8443/notify/x?token=abc&b=2",
+    "display": {"host": "hooks.example.com"},
+    "host": "hooks.example.com",
+    "meaning": {"base": "https://hooks.example.com:8443", "path": "/notify/x", "query": "token=abc&b=2"}
+  },
+  {
+    "name": "webhook over http",
+    "service": "webhook",
+    "fields": {"url": "http://example.net/hook"},
+    "url": "generic+http://example.net/hook",
+    "display": {"host": "example.net"},
+    "host": "example.net",
+    "meaning": {"base": "http://example.net", "path": "/hook", "query": ""}
+  }
+]

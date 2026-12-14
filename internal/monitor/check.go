@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dmtrkzntsv/twillingate/internal/manage"
+	"github.com/dmtrkzntsv/twillingate/internal/shared/egress"
 	"github.com/dmtrkzntsv/twillingate/internal/shared/version"
 	"github.com/dmtrkzntsv/twillingate/internal/store"
 )
@@ -218,7 +219,7 @@ const (
 // TLS says of its certificate and handshake.
 func failure(ctx context.Context, err error) Result {
 	var (
-		be  *blockedError
+		be  *egress.BlockedError
 		re  *redirectError
 		dns *net.DNSError
 		ne  net.Error

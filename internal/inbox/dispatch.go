@@ -130,6 +130,10 @@ func (d *Dispatcher) deliver(ctx context.Context, now time.Time, n store.Notific
 	err := d.sender.Send(sctx, Outgoing(n, d.consoleURL))
 	cancel()
 	attempts := n.Attempts + 1
+	// What is stored and logged is the service and the category: a
+	// destination's own error text can echo its URL, a token or the host.
+	f := notify.Classify(err)
+	errText := d.sender.Service() + ": " + f.String()
 	switch {
 	case err == nil:
 		d.recordSent(ctx, n.ID, attempts)
@@ -138,14 +142,15 @@ func (d *Dispatcher) deliver(ctx context.Context, now time.Time, n store.Notific
 	case errors.Is(err, notify.ErrTemporary) && now.Sub(n.CreatedAt) <= giveUpAfter:
 		next := now.Add(retryAfter(attempts))
 		d.logger.Warn("notifications: send failed, will retry", "id", n.ID, "service", d.sender.Service(),
-			"attempts", attempts, "next", next, "err", err)
-		d.set(ctx, n.ID, store.DeliveryPending, err.Error(), attempts, &next)
+			"attempts", attempts, "next", next, "failure", f.Category, "code", f.Code)
+		d.set(ctx, n.ID, store.DeliveryPending, errText, attempts, &next)
 	default:
-		// ErrPermanent, a temporary failure past giveUpAfter, or an error
-		// a Sender did not classify: retrying is not worth it.
+		// ErrPermanent (a blocked destination included), a temporary failure
+		// past giveUpAfter, or an error a Sender did not classify: retrying
+		// is not worth it.
 		d.logger.Error("notifications: send failed", "id", n.ID, "service", d.sender.Service(),
-			"attempts", attempts, "err", err)
-		d.set(ctx, n.ID, store.DeliveryFailed, err.Error(), attempts, nil)
+			"attempts", attempts, "failure", f.Category, "code", f.Code)
+		d.set(ctx, n.ID, store.DeliveryFailed, errText, attempts, nil)
 	}
 }
 

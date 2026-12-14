@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/net/idna"
 
+	"github.com/dmtrkzntsv/twillingate/internal/shared/egress"
 	"github.com/dmtrkzntsv/twillingate/internal/store"
 )
 
@@ -20,7 +21,7 @@ import (
 // issuer whatever happens, and whether it verifies for the host against
 // roots (nil: the system's). A handshake that fails leaves ExpiresAt
 // empty and says why in Error.
-func checkCert(ctx context.Context, g *guard, roots *x509.CertPool, origin string, now time.Time) store.CertState {
+func checkCert(ctx context.Context, g *egress.Guard, roots *x509.CertPool, origin string, now time.Time) store.CertState {
 	st := store.CertState{CheckedAt: now.UTC().Format(time.RFC3339)}
 	u, err := url.Parse(origin)
 	if err != nil || u.Hostname() == "" {

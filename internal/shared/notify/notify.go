@@ -1,15 +1,17 @@
 // Package notify sends one text message to one channel named by a URL.
 // The URL formats are shoutrrr's: telegram, ntfy, slack, discord, generic
-// (a JSON webhook) and smtp. Errors never contain the URL or any part of it
-// that is a secret; they name the service, the host and the status only.
+// (a JSON webhook) and smtp. A send's error names the service and a category
+// (Classify) only: never the URL, the host or an underlying error's text,
+// which can echo either. A refusal is a *StatusError with the HTTP status or
+// the SMTP reply code.
 package notify
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -40,27 +42,31 @@ type Sender interface {
 	Service() string
 }
 
-var (
-	// ErrInvalidURL marks a URL Parse cannot use.
-	ErrInvalidURL = errors.New("invalid notification url")
-	// ErrPermanent marks a send that retrying will not fix: a 4xx other than
-	// 408 and 429, an authentication failure, an SMTP 5xx.
-	ErrPermanent = errors.New("permanent notification failure")
-	// ErrTemporary marks a send worth retrying: a network error, a timeout, a
-	// 5xx, 408, 429 or an SMTP 4xx.
-	ErrTemporary = errors.New("temporary notification failure")
-)
-
 const timeout = 15 * time.Second
+
+// Options are what a Sender connects with.
+type Options struct {
+	// HTTPClient sends for the HTTP-based services (nil: one with a 15s
+	// timeout).
+	HTTPClient *http.Client
+	// Dial connects to the SMTP server (nil: a net.Dialer); it is given 15s.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+}
 
 // Parse turns a notification URL into a Sender.
 func Parse(raw string) (Sender, error) {
-	return ParseWith(raw, &http.Client{Timeout: timeout})
+	return ParseWithOptions(raw, Options{})
 }
 
 // ParseWith is Parse with the HTTP client the HTTP-based senders use; a nil
 // client means one with a 15s timeout.
 func ParseWith(raw string, c *http.Client) (Sender, error) {
+	return ParseWithOptions(raw, Options{HTTPClient: c})
+}
+
+// ParseWithOptions is Parse with the HTTP client and the SMTP dialer o names.
+func ParseWithOptions(raw string, o Options) (Sender, error) {
+	c := o.HTTPClient
 	if c == nil {
 		c = &http.Client{Timeout: timeout}
 	}
@@ -84,7 +90,7 @@ func ParseWith(raw string, c *http.Client) (Sender, error) {
 	case "generic", "generic+http":
 		return parseGeneric(u, c)
 	case "smtp":
-		return parseSMTP(u)
+		return parseSMTP(u, o.Dial)
 	case "":
 		return nil, invalid("", "scheme is missing")
 	}
@@ -106,11 +112,11 @@ func invalid(service, problem string) error {
 }
 
 // post sends body to rawURL and classifies the outcome. The error names the
-// service and host, never the URL: paths and queries carry tokens.
+// service and the status or category only: paths and queries carry tokens.
 func post(ctx context.Context, c *http.Client, service, rawURL string, header http.Header, user, pass string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("%w: %s: bad request", ErrPermanent, service)
+		return fmt.Errorf("%w: %s: %w", ErrPermanent, service, errBadRequest)
 	}
 	for k, v := range header {
 		req.Header[k] = v
@@ -118,30 +124,21 @@ func post(ctx context.Context, c *http.Client, service, rawURL string, header ht
 	if user != "" || pass != "" {
 		req.SetBasicAuth(user, pass)
 	}
-	host := req.URL.Host
 	resp, err := c.Do(req)
 	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return fmt.Errorf("%w: %s: request to %s failed: %v", ErrTemporary, service, host, err)
+		return failed(service, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
 	}
-	kind := ErrPermanent
-	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests {
-		kind = ErrTemporary
-	}
-	return fmt.Errorf("%w: %s: %s answered %d", kind, service, host, resp.StatusCode)
+	return &StatusError{Service: service, Status: resp.StatusCode}
 }
 
 func postJSON(ctx context.Context, c *http.Client, service, rawURL string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Errorf("%w: %s: encode body", ErrPermanent, service)
+		return fmt.Errorf("%w: %s: %w", ErrPermanent, service, errBadRequest)
 	}
 	h := http.Header{"Content-Type": {"application/json"}}
 	return post(ctx, c, service, rawURL, h, "", "", b)

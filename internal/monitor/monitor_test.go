@@ -625,8 +625,8 @@ func TestRunFlushesPendingOnStop(t *testing.T) {
 }
 
 func TestRunnerUsesTheConfiguredTimeout(t *testing.T) {
-	if r := New(&fakeStore{}, allowAll{}, &fakeLog{}, 10*time.Second, 7*time.Second, quietLogger()); r.timeout != 7*time.Second || r.guard.budget != 7*time.Second {
-		t.Errorf("timeout %v, dial budget %v, want 7s both", r.timeout, r.guard.budget)
+	if r := New(&fakeStore{}, allowAll{}, &fakeLog{}, 10*time.Second, 7*time.Second, quietLogger()); r.timeout != 7*time.Second || r.guard.Budget != 7*time.Second {
+		t.Errorf("timeout %v, dial budget %v, want 7s both", r.timeout, r.guard.Budget)
 	}
 }
 

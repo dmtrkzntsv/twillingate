@@ -945,6 +945,27 @@ func TestNotifyBriefOutage(t *testing.T) {
 	}
 }
 
+// TestNotifyPublicOnly: NOTIFY_PUBLIC_ONLY is on or off (any case), off
+// unset; anything else refuses the boot, naming the variable.
+func TestNotifyPublicOnly(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "off": false, "on": true, "ON": true, " Off ": false} {
+		vars := map[string]string{}
+		if v != "" {
+			vars["NOTIFY_PUBLIC_ONLY"] = v
+		}
+		c, err := load(t, vars)
+		if err != nil || c.Notify.PublicOnly != want {
+			t.Errorf("NOTIFY_PUBLIC_ONLY=%q: %v, %v; want %v", v, c.Notify.PublicOnly, err, want)
+		}
+	}
+	for _, v := range []string{"maybe", "true", "1"} {
+		_, err := load(t, map[string]string{"NOTIFY_PUBLIC_ONLY": v})
+		if err == nil || !strings.Contains(err.Error(), "NOTIFY_PUBLIC_ONLY") {
+			t.Errorf("NOTIFY_PUBLIC_ONLY=%s: err = %v, want one naming the variable", v, err)
+		}
+	}
+}
+
 // TRUSTED_PROXIES defaults to the local ranges, takes a list or "none",
 // and refuses the boot on anything else rather than trust the wrong peers.
 func TestTrustedProxies(t *testing.T) {
