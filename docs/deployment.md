@@ -283,7 +283,7 @@ self-chosen token must not contain `?`.
 ### Connect a client
 
 The console shows these steps with the server's own `/mcp` address under
-**Connect agent** in the sidebar (`/app/connect`), and on the Projects page
+**MCP** in the sidebar (`/app/mcp`), and on the Projects page
 until the first project exists.
 
 - **claude.ai, Claude Desktop:** Settings → Connectors → **Add custom
@@ -295,7 +295,9 @@ until the first project exists.
 - **Claude Code:**
   `claude mcp add --transport http twillingate https://twillingate.example.com/mcp`,
   then `/mcp` → *Authenticate*.
-- **Codex:** add the URL as an MCP server and authenticate.
+- **Codex:**
+  `codex mcp add twillingate --url https://twillingate.example.com/mcp`,
+  then `codex mcp login twillingate`.
 - **Any other MCP client** uses the same URL. If its login stops at "The
   redirect URI's host is not allowed", the page and the
   `mcp login: redirect rejected` log line name the URI; add its host as

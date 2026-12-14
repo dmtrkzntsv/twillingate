@@ -9,13 +9,13 @@ import { useOnline } from '@/hooks/use-online'
 import { currentAppPath, onUnauthorized } from '@/lib/auth'
 import Archive from '@/pages/Archive'
 import Callback from '@/pages/Callback'
-import Connect from '@/pages/Connect'
 import Dashboard from '@/pages/Dashboard'
 import ComponentsGallery from '@/pages/gallery/ComponentsGallery'
 import DashboardsGallery from '@/pages/gallery/DashboardsGallery'
 import Home from '@/pages/Home'
 import Inbox from '@/pages/Inbox'
 import Login from '@/pages/Login'
+import Mcp from '@/pages/Mcp'
 import NoSuchPage from '@/pages/NoSuchPage'
 import Project from '@/pages/Project'
 import Projects from '@/pages/Projects'
@@ -172,10 +172,10 @@ function App() {
             }
           />
           <Route
-            path="/connect"
+            path="/mcp"
             element={
               <OnlineOnly>
-                <Connect />
+                <Mcp />
               </OnlineOnly>
             }
           />

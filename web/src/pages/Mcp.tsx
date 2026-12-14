@@ -6,18 +6,18 @@ import LoadError from '@/components/projects/LoadError'
 import { dashboardsQuery } from '@/lib/queries'
 
 /**
- * `/connect`: how to connect an AI agent to this server's MCP address, at
+ * `/mcp`: how to connect an AI agent to this server's MCP address, at
  * any time; the Projects page shows the same steps only while it has no
  * project. The address waits for CONSOLE_URL rather than flash this page's,
  * and a failed load says so rather than fall back to this page's address.
  */
-export default function Connect() {
+export default function Mcp() {
   const dashQ = useQuery(dashboardsQuery)
   const dash = dashQ.data
   return (
     <AppShell dashboards={dash?.dashboards ?? []} currentId={0}>
       <TopBar>
-        <Crumbs items={[{ label: 'Connect agent' }]} />
+        <Crumbs items={[{ label: 'MCP' }]} />
       </TopBar>
       <div className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-6 p-3 sm:p-4 lg:p-6">
         <header className="flex flex-col gap-1">

@@ -43,8 +43,8 @@ interface Props {
  * `SidebarProjects`) first, then "Dashboards": one entry per
  * dashboard group in the sidebar (`sidebar`, tabs D20), the system groups first with a "Built-in"
  * badge, then the user's. At the bottom, Inbox (with its active count,
- * polled every minute, hidden at 0), Shares, Connect agent (how to reach the
- * MCP endpoint, `/connect`),
+ * polled every minute, hidden at 0), Shares, MCP (how to connect an agent to
+ * the MCP endpoint, `/mcp`),
  * Gallery (a menu of the components playground and the Dashboards gallery
  * of templates, D17, see `SidebarGallery`), then Archive (every user group
  * with an archived dashboard, D17a), above Log out. Each entry links to its group's first live
@@ -218,10 +218,10 @@ export default function AppSidebar({ dashboards, currentId }: Props) {
             </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild isActive={pathname === '/connect'} tooltip="Connect agent" className={item}>
-              <Link to="/connect" onClick={close}>
+            <SidebarMenuButton asChild isActive={pathname === '/mcp'} tooltip="MCP" className={item}>
+              <Link to="/mcp" onClick={close}>
                 <PlugIcon />
-                <span>Connect agent</span>
+                <span>MCP</span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>

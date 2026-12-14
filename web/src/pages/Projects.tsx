@@ -27,7 +27,7 @@ const MONTH = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC'
  * `/projects`: every live project as a card with its last 30 days, the
  * server's events by month, and New project. Cards drag to a new order, the one every project
  * list shows; archived projects keep their place in it and are listed on
- * the Archive page. With none, how to connect an AI agent (always on `/connect`).
+ * the Archive page. With none, how to connect an AI agent (always on `/mcp`).
  */
 export default function Projects() {
   const { data: dash, isPending: dashPending } = useQuery(dashboardsQuery)
