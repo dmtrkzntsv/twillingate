@@ -15,12 +15,6 @@ const (
 	AlertError    = "error" // an evaluation outcome only: a runtime failure that is retried
 )
 
-// AlertStates is every state an alert shows.
-var AlertStates = []string{AlertPending, AlertOK, AlertBreached, AlertNoData, AlertBroken, AlertPaused, AlertSnoozed}
-
-// AlertOutcomes is every outcome an evaluation records.
-var AlertOutcomes = []string{AlertOK, AlertBreached, AlertNoData, AlertBroken, AlertError}
-
 // AlertEvaluationDays is how many days of evaluations an alert keeps.
 const AlertEvaluationDays = 400
 
@@ -62,7 +56,7 @@ type Alert struct {
 	Paused                                                      bool
 	SnoozedUntil                                                string // RFC 3339 UTC, "" none
 	Revision                                                    int64
-	State                                                       string // one of AlertStates but paused and snoozed (those are derived)
+	State                                                       string // an alert state but paused and snoozed (those are derived)
 	Reason                                                      string
 	LastValue                                                   *float64
 	LastEvaluatedAt, LastDay                                    string

@@ -612,12 +612,6 @@ func (r *Runner) flush(ctx context.Context) {
 	}
 }
 
-func (r *Runner) inflight() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.slots) + len(r.manuals) + len(r.reads)
-}
-
 // offset is a fixed place within the interval, in whole ticks: a monitor's for
 // its daily reads, a project's (no origin) for its availability check.
 func offset(projectID int64, origin string, interval time.Duration) time.Duration {

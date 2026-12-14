@@ -39,7 +39,7 @@ const SENTENCE_NUMBERS: Record<string, string> = { value: 'a threshold', percent
 const EVENT_KEYS = new Set(Object.values(REQUIRED_EVENTS).flat())
 
 /** Whether an input is one of the rule's sentence (an event or its number), whose issues read as one line under it, rather than one of More options, whose issues read under their field. */
-export function inSentence(key: string): boolean {
+function inSentence(key: string): boolean {
   return EVENT_KEYS.has(key) || key in SENTENCE_NUMBERS
 }
 

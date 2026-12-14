@@ -1685,7 +1685,7 @@ func spamDB(t *testing.T, ids ...string) *DB {
 func submissionIDs(t *testing.T, db *DB, v store.SubmissionView) []string {
 	t.Helper()
 	ids, err := queryColumn[string](context.Background(), db.db,
-		`SELECT s.id FROM submissions s WHERE s.project_id=1 AND `+viewPredicate(v)+` ORDER BY s.id`)
+		`SELECT s.id FROM submissions s WHERE s.project_id=1 AND `+store.ViewPredicate(v, "s")+` ORDER BY s.id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1727,8 +1727,9 @@ func TestSubmissionViewsAreExclusive(t *testing.T) {
 // The SQL views are defined once in store.ViewPredicate; the SQLite
 // constants (which sqlcheck can read) must not drift from it.
 func TestViewPredicateMatchesStore(t *testing.T) {
-	for _, v := range []store.SubmissionView{store.ViewInbox, store.ViewArchived, store.ViewSpam} {
-		if got, want := viewPredicate(v), store.ViewPredicate(v, "s"); got != want {
+	for v, got := range map[store.SubmissionView]string{
+		store.ViewInbox: viewInboxSQL, store.ViewArchived: viewArchivedSQL, store.ViewSpam: viewSpamSQL} {
+		if want := store.ViewPredicate(v, "s"); got != want {
 			t.Errorf("view %s: sqlite %q != store %q", v, got, want)
 		}
 	}

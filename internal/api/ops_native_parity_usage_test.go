@@ -426,10 +426,6 @@ func TestAnalyticsToolsShareOneDeadline(t *testing.T) {
 	}
 }
 
-// oldEventsSQL is limits' events_30d count before the native engine,
-// whose answer the golden keeps.
-const oldEventsSQL = `SELECT count(*) FROM events WHERE day >= CAST($from AS DATE)`
-
 // events_30d counts what the old SQL counted: every family and project
 // with files (the archived one too), rules applied (a blocked event left
 // out, a renamed one kept), from the 30th day back on, today included.

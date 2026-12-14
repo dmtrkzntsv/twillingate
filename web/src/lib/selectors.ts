@@ -65,7 +65,7 @@ export function selectionLabel(label: string, values: string[] | undefined): str
 }
 
 /** The most projects one selector values request reads (the route refuses more). */
-export const VALUE_PROJECTS_MAX = 10
+const VALUE_PROJECTS_MAX = 10
 
 /** The most values the server takes picked for one selector. */
 export const PICKS_MAX = 100

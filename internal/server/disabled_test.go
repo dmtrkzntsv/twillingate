@@ -39,7 +39,7 @@ func disabledServer(t *testing.T, value string) (*fakeQueue, *fakeForms, *Server
 }
 
 // ingestRoutes are every route that takes events or form submissions.
-var ingestRoutes = []string{"/ingest/events", "/api/events", "/ingest/forms/contact?key=" + testKey}
+var ingestRoutes = []string{"/ingest/events", "/ingest/forms/contact?key=" + testKey}
 
 // Every ingest route refuses with 429, "ingest is disabled" and an hour's
 // Retry-After, before reading the body or resolving the key, so nothing is

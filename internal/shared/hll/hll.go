@@ -111,15 +111,6 @@ func (s *Sketch) Merge(o *Sketch) {
 	}
 }
 
-// Exact reports whether the sketch still holds the exact set of ids, so
-// Count is not an estimate.
-func (s *Sketch) Exact() bool {
-	if s.regs == nil {
-		s.compact()
-	}
-	return s.regs == nil
-}
-
 // Fingerprint returns the 32-bit id of a string: FNV-1a over its bytes,
 // with the 64-bit hash folded to 32 bits, and never 0xFFFFFFFF, which
 // callers may keep for "no value".

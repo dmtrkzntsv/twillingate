@@ -2,8 +2,7 @@
 // login and a token pasted by hand. Both live in sessionStorage, so they
 // last as long as the browser session: closing the browser forgets them,
 // unless it restores its last session, which brings sessionStorage back
-// with the tabs. (They used to live in localStorage, which is kept until
-// someone clears it; `credential` moves a value found there.)
+// with the tabs.
 //
 // sessionStorage is per tab, so the tabs of one browser hand the values to
 // each other over a BroadcastChannel, which only pages of this origin can
@@ -72,12 +71,18 @@ export function markLoggedOut(): void {
   }
 }
 
+// A build from before sessionStorage kept the credentials in localStorage,
+// where one would outlive the session. Nothing reads them there: every
+// read and write here deletes what is left, unread.
+function dropLeftovers(): void {
+  for (const k of KEYS) localStorage.removeItem(k)
+}
+
 // Stores value (null forgets it) as of epoch at. Anything from an epoch a
 // logout has ended is refused, a forgetting included: a late one must not
 // end a login made since. Reports whether it was applied.
 function store(key: Key, value: string | null, at: string = logoutEpoch()): boolean {
-  // Never both: a value in localStorage would outlive the session.
-  localStorage.removeItem(key)
+  dropLeftovers()
   if (at !== logoutEpoch()) return false
   dropStale()
   if (value === null) {
@@ -131,15 +136,11 @@ function open(): BroadcastChannel | null {
 
 /**
  * A stored credential, or null. One stored before the latest logout, in
- * any tab, is forgotten. One left in localStorage by an older build moves
- * to the session.
+ * any tab, is forgotten. One an older build left in localStorage is
+ * deleted, never read.
  */
 export function credential(key: Key): string | null {
-  const legacy = localStorage.getItem(key)
-  if (legacy !== null) {
-    if (sessionStorage.getItem(key) === null) store(key, legacy)
-    localStorage.removeItem(key)
-  }
+  dropLeftovers()
   dropStale()
   return sessionStorage.getItem(key)
 }

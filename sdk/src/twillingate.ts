@@ -145,7 +145,7 @@ export function validRate(v: unknown): v is number {
 // Names the server stores as views. track() with one of them would go out
 // as a product event, which the server rejects: page() and screen() send
 // views.
-const VIEW_NAMES = ["$page_view", "$pageview", "$screen_view"];
+const VIEW_NAMES = ["$page_view", "$screen_view"];
 
 /** The reserved metric each Web Vital is sent as, with its one kind. */
 const VITALS: Record<string, { metric: string; measure: MeasureKind }> = {
@@ -280,7 +280,7 @@ const BATCH_KEYS = new Set([
  * explicit value still beats an earlier family null. A key the same layer
  * sets explicitly keeps its value; custom keys never expand.
  */
-export function expandNulls(layer: Record<string, unknown> | undefined | null): Record<string, unknown> {
+function expandNulls(layer: Record<string, unknown> | undefined | null): Record<string, unknown> {
   if (!layer) return {};
   const out: Record<string, unknown> = { ...layer };
   for (const [key, value] of Object.entries(layer)) {
@@ -497,14 +497,9 @@ export class Twillingate implements Subscriber {
    * $page_view (or $screen_view for a non-web kind), deduped against the
    * previous path. page() records the current page; page("/settings") an
    * explicit path; page({section: "docs"}) the current page with extra
-   * attributes. page(fn) is deprecated: use onPage(fn).
+   * attributes.
    */
-  page(arg?: string | Record<string, unknown> | PageListener | null, attrs?: Record<string, unknown>): void {
-    if (typeof arg === "function") {
-      console.warn("twillingate: page(fn) is deprecated and will be removed; use onPage(fn)");
-      this.onPage(arg);
-      return;
-    }
+  page(arg?: string | Record<string, unknown> | null, attrs?: Record<string, unknown>): void {
     if (!this.ready) return this.hold(() => this.page(arg, attrs));
     if (!this.live()) return;
 

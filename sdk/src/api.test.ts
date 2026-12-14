@@ -218,16 +218,6 @@ describe("page() overloads", () => {
     expect(seen).toContain("/second");
   });
 
-  it("page(fn) still registers a listener, with a deprecation warning", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const t = tg();
-    t.page(() => ({ legacy: true }));
-    expect(warn.mock.calls.flat().join(" ")).toContain("deprecated");
-    t.page("/a");
-    t.flush();
-    await drain();
-    expect((lastEvent().attributes as Record<string, unknown>).legacy).toBe(true);
-  });
 });
 
 describe("precedence: derived < attrs() defaults < call < listeners", () => {

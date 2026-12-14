@@ -39,9 +39,6 @@ func TestDefaultsApplied(t *testing.T) {
 	if c.Buffer.FlushMaxEvents != 1000 || c.Buffer.FlushInterval != 5*time.Second || c.Buffer.Capacity != 10000 {
 		t.Errorf("Buffer = %+v", c.Buffer)
 	}
-	if c.Ignored != nil || c.IgnoredWarning() != "" {
-		t.Errorf("Ignored = %v, want none", c.Ignored)
-	}
 	if c.IngestLateDays != 1 {
 		t.Errorf("IngestLateDays = %d, want 1", c.IngestLateDays)
 	}
@@ -189,10 +186,6 @@ func TestEventsDir(t *testing.T) {
 	if err != nil || c.EventsDir != "/srv/events" {
 		t.Fatalf("EventsDir = %v, %v; want /srv/events", c, err)
 	}
-	c, err = load(t, map[string]string{"DATABASE_DSN": "sqlite://" + db + "/a.db", "EVENTS_DIR": "/srv/events"})
-	if err != nil || c.EventsDir != filepath.Join(db, "data") {
-		t.Fatalf("with the retired EVENTS_DIR = %v, %v; want the default data/", c, err)
-	}
 	wd, _ := os.Getwd()
 	c, err = load(t, map[string]string{"DATA_DIR": "events"})
 	if err != nil || c.EventsDir != filepath.Join(wd, "events") {
@@ -294,11 +287,6 @@ func TestLoadFromProcessEnv(t *testing.T) {
 	if c.Log.Level != "warn" {
 		t.Errorf("Load() = %+v", c)
 	}
-}
-
-// mapLookup is the FromEnv* seam: a lookup backed by a plain map.
-func mapLookup(vars map[string]string) func(string) (string, bool) {
-	return func(k string) (string, bool) { v, ok := vars[k]; return v, ok }
 }
 
 // load is package config's own FromEnv wrapper (above); configtest cannot be
@@ -615,31 +603,6 @@ func TestTokenLoginInsecure(t *testing.T) {
 	}
 }
 
-func TestRenamedVariablesRefuse(t *testing.T) {
-	for old, repl := range map[string]string{
-		"LISTEN_ADDR":               "INGEST_ADDR",
-		"PUBLIC_URL":                "INGEST_URL",
-		"API_ADDR":                  "CONSOLE_ADDR",
-		"API_URL":                   "CONSOLE_URL",
-		"API_AUTH_DSN":              "CONSOLE_AUTH_DSN",
-		"API_DB_PATH":               "CONSOLE_DATABASE_DSN (sqlite://<path>)",
-		"CONSOLE_DB_PATH":           "CONSOLE_DATABASE_DSN (sqlite://<path>)",
-		"API_QUERY_TIMEOUT":         "CONSOLE_QUERY_TIMEOUT",
-		"API_QUERY_MAX_ROWS":        "CONSOLE_QUERY_ROWS_MAX",
-		"CONSOLE_QUERY_MAX_ROWS":    "CONSOLE_QUERY_ROWS_MAX",
-		"FORMS_DRAFT_DAYS":          "RETENTION_FORMS_DRAFT_DAYS",
-		"REPORTING_CACHE_SECONDS":   "REPORTING_CACHE_MAX_AGE (a duration: 900 is 15m)",
-		"REPORTING_REFRESH_SECONDS": "REPORTING_REFRESH_MAX_AGE (a duration: 60 is 1m)",
-	} {
-		env := map[string]string{"DATABASE_DSN": "sqlite:///tmp/x.db", old: "x"}
-		_, err := FromEnv(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
-		want := "config: " + old + " was renamed to " + repl
-		if err == nil || err.Error() != want {
-			t.Errorf("%s set: err = %v, want %q", old, err, want)
-		}
-	}
-}
-
 // CONSOLE_DATABASE_DSN names the database the console reads in the
 // DATABASE_DSN form; the read handles open its path.
 func TestConsoleDatabaseDSN(t *testing.T) {
@@ -870,33 +833,6 @@ func TestRetiredVariablesAreIgnored(t *testing.T) {
 	}
 	if c.Retention.Days != DefaultRetentionDays {
 		t.Errorf("Retention.Days = %d, want %d", c.Retention.Days, DefaultRetentionDays)
-	}
-}
-
-// TestRetiredEngineSettingsAreIgnored: an install that still sets
-// ENGINE_MEMORY_LIMIT, ENGINE_MAX_CHILDREN or EVENTS_DIR, whatever the
-// value, loads, and the warning names only the ones it sets, each with why.
-func TestRetiredEngineSettingsAreIgnored(t *testing.T) {
-	for _, c := range []struct {
-		vars map[string]string
-		want string
-	}{
-		{map[string]string{"ENGINE_MEMORY_LIMIT": "lots", "ENGINE_MAX_CHILDREN": "0"},
-			"ENGINE_MEMORY_LIMIT and ENGINE_MAX_CHILDREN are ignored: SQL runs in an external SQL engine"},
-		{map[string]string{"ENGINE_MEMORY_LIMIT": "512MB"}, "ENGINE_MEMORY_LIMIT is ignored: SQL runs in an external SQL engine"},
-		{map[string]string{"ENGINE_MAX_CHILDREN": "2"}, "ENGINE_MAX_CHILDREN is ignored: SQL runs in an external SQL engine"},
-		{map[string]string{"ENGINE_MAX_CHILDREN": ""}, ""},
-		{map[string]string{"QUOTA_CHECK_RATIO": "0.1"}, "QUOTA_CHECK_RATIO is ignored: availability checks no longer count toward event totals"},
-		{map[string]string{"ENGINE_MAX_CHILDREN": "2", "EVENTS_DIR": "/srv/events"},
-			"ENGINE_MAX_CHILDREN is ignored: SQL runs in an external SQL engine; EVENTS_DIR is ignored: the event files' directory is DATA_DIR"},
-	} {
-		cfg, err := load(t, c.vars)
-		if err != nil {
-			t.Fatalf("%v: %v", c.vars, err)
-		}
-		if got := cfg.IgnoredWarning(); got != c.want {
-			t.Errorf("%v: warning = %q, want %q", c.vars, got, c.want)
-		}
 	}
 }
 

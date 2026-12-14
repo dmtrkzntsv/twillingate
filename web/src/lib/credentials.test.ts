@@ -46,15 +46,15 @@ describe('credentials', () => {
     }
   })
 
-  it('moves a credential an older build left in localStorage into the session', () => {
+  it('deletes a credential an older build left in localStorage, without adopting it', () => {
     localStorage.setItem(REFRESH_TOKEN_KEY, 'old-refresh')
     localStorage.setItem(PASTED_TOKEN_KEY, 'old-token')
 
-    expect(currentAuthState()).toEqual({ kind: 'oauth' })
-    expect(credential(PASTED_TOKEN_KEY)).toBe('old-token')
+    expect(credential(PASTED_TOKEN_KEY)).toBeNull()
     expect(localStorage.getItem(REFRESH_TOKEN_KEY)).toBeNull()
     expect(localStorage.getItem(PASTED_TOKEN_KEY)).toBeNull()
-    expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBe('old-refresh')
+    expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBeNull()
+    expect(currentAuthState()).toEqual({ kind: 'none' })
   })
 
   it('a new tab adopts the credentials of a tab that is logged in', async () => {

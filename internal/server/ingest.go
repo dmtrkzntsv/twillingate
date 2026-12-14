@@ -18,10 +18,9 @@ import (
 const maxNotices = 10
 
 // Reserved event names. Both are views; the name only supplies the default
-// kind. $pageview is the pre-views spelling every deployed tag still sends,
-// accepted silently and never documented. The namespace is open but
-// reserved: `$` belongs to the server, but an unrecognized `$` name is
-// stored as an ordinary custom event rather than rejected. Rejecting would
+// kind. The namespace is open but reserved: `$` belongs to the server, but
+// an unrecognized `$` name is stored as an ordinary custom event rather
+// than rejected. Rejecting would
 // mean a client shipping a future reserved name against a not-yet-upgraded
 // server receives a 4xx, which clients treat as a poison batch to drop —
 // permanent data loss in exactly the window forward compatibility matters.
@@ -30,7 +29,6 @@ const maxNotices = 10
 const (
 	namePageView   = "$page_view"
 	nameScreenView = "$screen_view"
-	aliasPageview  = "$pageview"
 )
 
 // kindPattern bounds a client-declared $kind so a typo cannot mint a
@@ -40,21 +38,12 @@ var kindPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,15}$`)
 // viewName reports whether name is a view and its default kind.
 func viewName(name string) (kind string, ok bool) {
 	switch name {
-	case namePageView, aliasPageview:
+	case namePageView:
 		return "web", true
 	case nameScreenView:
 		return "app", true
 	}
 	return "", false
-}
-
-// canonicalViewName is the name a view is stored under: the legacy
-// $pageview spelling is stored as $page_view, so one view is one name.
-func canonicalViewName(name string) string {
-	if name == aliasPageview {
-		return namePageView
-	}
-	return name
 }
 
 type envelope struct {
@@ -382,7 +371,7 @@ func resolveFamily(ev rawEvent) (family store.Family, name, warn, reject string)
 	switch fam {
 	case "":
 		if isView {
-			return store.FamilyViews, canonicalViewName(ev.Name), "", ""
+			return store.FamilyViews, ev.Name, "", ""
 		}
 		if strings.HasPrefix(ev.Name, "$") {
 			warn = fmt.Sprintf("unknown reserved name %s, stored as a custom event", ev.Name)
@@ -392,7 +381,7 @@ func resolveFamily(ev rawEvent) (family store.Family, name, warn, reject string)
 		if !isView {
 			return "", "", "", fmt.Sprintf("family views requires %s or %s", namePageView, nameScreenView)
 		}
-		return store.FamilyViews, canonicalViewName(ev.Name), "", ""
+		return store.FamilyViews, ev.Name, "", ""
 	case string(store.FamilyProduct):
 		if isView {
 			return "", "", "", fmt.Sprintf("%s is a view: send family views or omit family", ev.Name)

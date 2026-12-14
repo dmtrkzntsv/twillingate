@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dmtrkzntsv/twillingate/internal/store"
+	"github.com/dmtrkzntsv/twillingate/internal/store/storetest"
 )
 
 func newNotificationOps(t *testing.T) (*Ops, store.Store, int64) {
@@ -30,13 +31,9 @@ func addNotifications(t *testing.T, st store.Store, projectID int64, n int) []in
 	t.Helper()
 	var ids []int64
 	for i := range n {
-		id, err := st.AddNotification(context.Background(), store.NewNotification{Type: store.NotifyUptimeDown,
+		ids = append(ids, storetest.AddNotification(t, st, store.NewNotification{Type: store.NotifyUptimeDown,
 			ProjectID: projectID, Subject: "https://blog.example.com", Fields: map[string]string{"error": "timeout"},
-			At: time.Date(2026, 11, 7, 10, i, 0, 0, time.UTC)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, id)
+			At: time.Date(2026, 11, 7, 10, i, 0, 0, time.UTC)}))
 	}
 	return ids
 }

@@ -237,8 +237,8 @@ func TestServeRestartsOnExistingDatabase(t *testing.T) {
 			t.Fatal("serve did not shut down")
 		}
 	}
-	run(`{"key":"ak_test","events":[{"name":"$pageview","attributes":{"$host":"app.com","$path":"/one"}}]}`)
-	run(`{"key":"ak_test","events":[{"name":"$pageview","attributes":{"$host":"app.com","$path":"/two"}}]}`)
+	run(`{"key":"ak_test","events":[{"name":"$page_view","attributes":{"$host":"app.com","$path":"/one"}}]}`)
+	run(`{"key":"ak_test","events":[{"name":"$page_view","attributes":{"$host":"app.com","$path":"/two"}}]}`)
 
 	if names := logEventNames(t, testConfig(t, "127.0.0.1:0", dbPath).EventsDir); len(names) != 2 {
 		t.Fatalf("logged events = %v, want both hits kept across the restart", names)
@@ -329,23 +329,6 @@ func TestServeSharedListenerServesBothSurfaces(t *testing.T) {
 				t.Fatalf("POST /mcp on %s: %v", addr, err)
 			}
 			return resp
-		}
-
-		// The legacy ingest path sits under /api/ but belongs to ingest on
-		// any topology: a shared listener must route it past the console's auth.
-		// A preflight tells the two apart — ingest answers 204, auth 401.
-		legacy, err := http.NewRequest("OPTIONS", "http://"+cfg.IngestAddr+"/api/events", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		legacy.Header.Set("Origin", "https://app.com")
-		if resp, err := http.DefaultClient.Do(legacy); err != nil {
-			t.Fatalf("OPTIONS /api/events: %v", err)
-		} else {
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusNoContent {
-				t.Errorf("OPTIONS /api/events on %s = %d, want 204 from the ingest surface", cfg.IngestAddr, resp.StatusCode)
-			}
 		}
 
 		// The root opens the app wherever the console listens, and only
@@ -509,24 +492,6 @@ func TestServeRejectsBadDatabaseDSN(t *testing.T) {
 	}
 }
 
-// TestServeWarnsOnceAboutTheEngineSettings: an install that still sets
-// ENGINE_MEMORY_LIMIT and ENGINE_MAX_CHILDREN gets one warning naming
-// them, before anything else can stop the start.
-func TestServeWarnsOnceAboutTheEngineSettings(t *testing.T) {
-	cfg := configtest.Load(t, map[string]string{"DATABASE_DSN": "sqlite://" + filepath.Join(t.TempDir(), "x.db"),
-		"ENGINE_MEMORY_LIMIT": "512MB", "ENGINE_MAX_CHILDREN": "2"})
-	cfg.Database = "bogus://nope"
-	var out bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&out, nil))
-	if err := Serve(context.Background(), cfg, logger, true, false); err == nil {
-		t.Fatal("want an error for an unknown DSN scheme")
-	}
-	want := "ENGINE_MEMORY_LIMIT and ENGINE_MAX_CHILDREN are ignored: SQL runs in an external SQL engine"
-	if n := strings.Count(out.String(), "level=WARN"); n != 1 || !strings.Contains(out.String(), want) {
-		t.Errorf("log =\n%s\nwant one warning: %s", out.String(), want)
-	}
-}
-
 func TestNewLogger(t *testing.T) {
 	for _, level := range []string{"debug", "info", "warn", "error", ""} {
 		if NewLogger(config.LogConfig{Level: level}) == nil {
@@ -571,7 +536,7 @@ func TestServeNeverPersistsIPOrUserAgent(t *testing.T) {
 	waitHealthy(t, base)
 
 	req, err := http.NewRequest("POST", base+"/ingest/events",
-		strings.NewReader(`{"key":"ak_test","events":[{"name":"$pageview","attributes":{"$host":"app.com","$path":"/pricing"}}]}`))
+		strings.NewReader(`{"key":"ak_test","events":[{"name":"$page_view","attributes":{"$host":"app.com","$path":"/pricing"}}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}

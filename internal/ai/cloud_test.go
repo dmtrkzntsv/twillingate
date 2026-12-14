@@ -333,12 +333,6 @@ func (f *fakeIssuer) setProxy(fn func(http.ResponseWriter, string)) {
 	f.mu.Unlock()
 }
 
-func (f *fakeIssuer) setSign(key *ecdsa.PrivateKey, hmac bool) {
-	f.mu.Lock()
-	f.signKey, f.hmac = key, hmac
-	f.mu.Unlock()
-}
-
 // ---- an in-memory ConnStore with the sqlite store's semantics ----
 
 type memStore struct {

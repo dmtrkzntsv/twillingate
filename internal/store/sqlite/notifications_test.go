@@ -413,3 +413,15 @@ func TestReleaseDoesNotAnnounceADraftNoLongerDraft(t *testing.T) {
 		})
 	}
 }
+
+// AddNotification inserts one notification, pending delivery, as the
+// store's own operations do within theirs.
+func (d *DB) AddNotification(ctx context.Context, n store.NewNotification) (int64, error) {
+	var id int64
+	err := d.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		id, err = insertNotification(ctx, tx, n)
+		return err
+	})
+	return id, err
+}

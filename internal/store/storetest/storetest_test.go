@@ -44,6 +44,28 @@ func TestOpenGivesIndependentMigratedCopies(t *testing.T) {
 	}
 }
 
+// AddNotification returns the id of the notification it added, the newest,
+// and fails its test on a project the store does not have.
+func TestAddNotification(t *testing.T) {
+	st := Open(t, filepath.Join(t.TempDir(), "a.db"))
+	id, err := st.CreateProject(context.Background(), store.RegistryProject{Name: "blog", AllowedOrigins: "[]"},
+		store.AuditEntry{Actor: "test", Action: "project.create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := AddNotification(t, st, store.NewNotification{Type: store.NotifyUptimeDown, ProjectID: id, Subject: "https://a.com"})
+	second := AddNotification(t, st, store.NewNotification{Type: store.NotifyUptimeDown, ProjectID: id, Subject: "https://b.com"})
+	ns, err := st.ListNotifications(context.Background(), store.NotificationFilter{})
+	if err != nil || len(ns) != 2 || ns[0].ID != second || ns[1].ID != first || ns[0].Subject != "https://b.com" {
+		t.Fatalf("notifications = %+v, %v; want ids %d then %d", ns, err, second, first)
+	}
+	if msg := fatalOf(t, func(tb testing.TB) {
+		AddNotification(tb, st, store.NewNotification{Type: store.NotifyUptimeDown, ProjectID: id + 1, Subject: "x"})
+	}); msg == "" {
+		t.Error("a notification for an unknown project did not fail the test")
+	}
+}
+
 // fatalTB records a Fatal and stops the calling goroutine, as testing.T
 // does, so a test can watch a helper fail without failing itself.
 type fatalTB struct {

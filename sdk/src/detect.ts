@@ -88,7 +88,7 @@ export function resetPlatformVersion(): void {
 }
 
 /** Every signal, read from the ambient navigator. */
-export function ambientSignals(): ClientSignals {
+function ambientSignals(): ClientSignals {
   if (typeof navigator === "undefined") return {};
   const n = navigator as NavigatorUA;
   const s: ClientSignals = {

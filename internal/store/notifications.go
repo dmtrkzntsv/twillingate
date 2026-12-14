@@ -71,8 +71,7 @@ type Notification struct {
 	NextAttemptAt *time.Time
 }
 
-// NewNotification is what a caller hands AddNotification (and
-// PutNotifyState): the store fills Fields["project"] from the project's
+// NewNotification is what a caller hands PutNotifyState: the store fills Fields["project"] from the project's
 // name when ProjectID != 0 and it is not set. At is the creation time.
 type NewNotification struct {
 	Type      string

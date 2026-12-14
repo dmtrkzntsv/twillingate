@@ -25,9 +25,6 @@ func runKeygen(args []string, stdout io.Writer) int {
 	fs.SetOutput(stdout)
 	n := fs.Int("n", 1, "number of keys to generate")
 	console := fs.Bool("console", false, "mint the console access token instead")
-	if renamedFlag(args, "api", "console", stdout) {
-		return 2
-	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

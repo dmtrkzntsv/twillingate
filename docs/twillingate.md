@@ -548,11 +548,11 @@ twillingate.measure("checkout_api", 340, "time", { endpoint: "/api/checkout" });
 | Call | Meaning |
 | --- | --- |
 | `init(opts)` | Start the instance with the options above. Returns the instance. |
-| `page(arg?, attrs?)` | `$page_view`. No argument records the current page; a string records that path, with no campaign parameters; an object is extra attributes for the current page. `page(fn)` still registers a pageview listener, with a deprecation warning. |
+| `page(arg?, attrs?)` | `$page_view`. No argument records the current page; a string records that path, with no campaign parameters; an object is extra attributes for the current page. |
 | `onPage(fn)` | A pageview listener, automatic pageviews included. See [Listeners](#listeners). |
 | `onEvent(fn)` | Runs for every event, after `onPage` has finished with a pageview. Receives `{ name, attributes }`; return attributes to merge, `false` to drop the event, anything else to observe. A listener that throws drops the event with a warning. |
 | `screen(name, attrs?)` | An explicit `$screen_view`, on any kind. |
-| `track(name, attrs?)` | An opt-in product event. Don't `$`-prefix your own names. A view name (`$page_view`, `$pageview`, `$screen_view`) sends nothing (logged with `debug`): views go through `page()` and `screen()`. |
+| `track(name, attrs?)` | An opt-in product event. Don't `$`-prefix your own names. A view name (`$page_view`, `$screen_view`) sends nothing (logged with `debug`): views go through `page()` and `screen()`. |
 | `measure(name, value, measure, attrs?)` | Records a measure: `value` is a number from 0 to 1e15, `measure` is `"time"` (ms), `"size"` (bytes) or `"number"`; invalid calls are dropped (logged with `debug`). |
 | `attrs(obj)` | Default attributes under every event. Successive calls merge; `attrs(null)` clears. |
 | `identify(user, name?)` | Sets `$user_id` and the optional `$user_name`. Inert on an anonymous instance, with one warning; persisted on an identified instance with consent. Events already sent stay unattributed. |
@@ -1789,8 +1789,8 @@ window.
 | 429 | The server's ingest is disabled (`INGEST_DISABLED`) | Drop |
 | 5xx | Server fault | Retry with backoff |
 
-A server run with `INGEST_DISABLED` refuses every request to `POST /ingest/events`,
-the legacy `POST /api/events` and `POST /ingest/forms/{name}` with `429`, the body
+A server run with `INGEST_DISABLED` refuses every request to `POST /ingest/events`
+and `POST /ingest/forms/{name}` with `429`, the body
 `ingest is disabled` and `Retry-After: 3600`, before it reads the body or looks
 up the key: nothing is stored, and a bad key gets the `429` too. An `Origin` any
 project allows gets the CORS headers, as a preflight does, so a browser can

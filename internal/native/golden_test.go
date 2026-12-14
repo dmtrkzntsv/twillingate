@@ -64,16 +64,6 @@ func expect[T any](t testing.TB, key string, got T) T {
 	return golden.Get(t, s, key, got)
 }
 
-// frozen is expect, failing t unless got equals the golden exactly.
-func frozen[T any](t testing.TB, key string, got T) T {
-	t.Helper()
-	want := expect(t, key, got)
-	if d := golden.Diff(got, want); d != "" {
-		t.Fatalf("%s: the answer differs from its golden at %s", key, d)
-	}
-	return want
-}
-
 // asked counts, per (sub)test, the times each query was asked.
 var asked struct {
 	sync.Mutex

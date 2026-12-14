@@ -24,7 +24,7 @@ export interface Subscriber {
 }
 
 const TAG_ATTR = "data-twillingate-event";
-export const FORM_ATTR = "data-twillingate-form";
+const FORM_ATTR = "data-twillingate-form";
 
 type Listener = [EventTarget, string, EventListener, boolean];
 
