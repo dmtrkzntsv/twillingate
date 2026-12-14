@@ -25,7 +25,7 @@ describe('Mcp', () => {
     expect(within(guide).getByText('https://acme.twillingate.app/mcp')).toBeInTheDocument()
     expect(within(guide).getByText(/Add custom connector/)).toBeInTheDocument()
     expect(within(guide).getByText('claude mcp add --transport http twillingate https://acme.twillingate.app/mcp')).toBeInTheDocument()
-    expect(within(guide).getByText('codex mcp add twillingate --url https://acme.twillingate.app/mcp && codex mcp login twillingate')).toBeInTheDocument()
+    expect(within(guide).getByText('codex mcp add twillingate --url https://acme.twillingate.app/mcp')).toBeInTheDocument()
     expect(within(guide).queryByRole('note')).not.toBeInTheDocument()
     // The page's heading says it; the card does not repeat it, nor point at New project.
     expect(within(guide).queryByRole('heading', { name: 'Connect your AI agent' })).not.toBeInTheDocument()

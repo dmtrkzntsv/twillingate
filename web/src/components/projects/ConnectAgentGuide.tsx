@@ -59,8 +59,8 @@ export default function ConnectAgentGuide({ consoleURL, titled = true, children 
               </li>
               <li>
                 <div className="flex flex-col gap-2">
-                  <span><strong className="font-medium text-foreground">Codex:</strong> run this; it opens the sign-in.</span>
-                  <CodeBlock value={`codex mcp add twillingate --url ${url} && codex mcp login twillingate`} label="Copy Codex command" />
+                  <span><strong className="font-medium text-foreground">Codex:</strong> run this. If it opens no sign-in, run <code className="font-mono text-xs">codex mcp login twillingate</code>.</span>
+                  <CodeBlock value={`codex mcp add twillingate --url ${url}`} label="Copy Codex command" />
                 </div>
               </li>
               <li><strong className="font-medium text-foreground">Others:</strong> add it as an MCP server, then authenticate.</li>

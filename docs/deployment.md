@@ -297,7 +297,7 @@ until the first project exists.
   then `/mcp` → *Authenticate*.
 - **Codex:**
   `codex mcp add twillingate --url https://twillingate.example.com/mcp`,
-  then `codex mcp login twillingate`.
+  which opens the sign-in (else `codex mcp login twillingate`).
 - **Any other MCP client** uses the same URL. If its login stops at "The
   redirect URI's host is not allowed", the page and the
   `mcp login: redirect rejected` log line name the URI; add its host as
