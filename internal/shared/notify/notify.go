@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -42,17 +41,6 @@ type Sender interface {
 	// Service is the URL scheme name, for display ("telegram").
 	Service() string
 }
-
-var (
-	// ErrInvalidURL marks a URL Parse cannot use.
-	ErrInvalidURL = errors.New("invalid notification url")
-	// ErrPermanent marks a send that retrying will not fix: a 4xx other than
-	// 408 and 429, an authentication failure, an SMTP 5xx.
-	ErrPermanent = errors.New("permanent notification failure")
-	// ErrTemporary marks a send worth retrying: a network error, a timeout, a
-	// 5xx, 408, 429 or an SMTP 4xx.
-	ErrTemporary = errors.New("temporary notification failure")
-)
 
 const timeout = 15 * time.Second
 

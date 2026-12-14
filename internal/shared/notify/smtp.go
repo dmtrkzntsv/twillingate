@@ -63,11 +63,6 @@ func (s *smtpSender) Send(ctx context.Context, m Message) error {
 	return smtpFailure(s.send(ctx, m))
 }
 
-var (
-	errNoSTARTTLS = errors.New("the server does not offer STARTTLS (add starttls=no to allow plain text)")
-	errAuth       = errors.New("authentication failed")
-)
-
 // smtpFailure is err as Send returns it. Server text and library errors can
 // echo the user, the host or the address; keep the class and the SMTP code
 // only.
