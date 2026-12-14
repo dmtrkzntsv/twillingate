@@ -3,9 +3,10 @@
 // are in the second describe block, added in Task 2.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveConsent } from "./consent";
-import { Twillingate, type InitOptions } from "./twillingate";
+import { Twillingate } from "./twillingate";
 import { TwillingateGlobal } from "./factory";
 import { runtime } from "./runtime";
+import { type Sent, tg, drain } from "./test-helpers";
 
 vi.mock("./origin", () => ({
   ORIGIN: "https://collector.example.com",
@@ -85,10 +86,6 @@ describe("resolveConsent", () => {
   });
 });
 
-interface Sent {
-  body: { key: string; attributes: Record<string, unknown>; events: Array<Record<string, unknown>> };
-}
-
 let sent: Sent[];
 let fetchImpl: (url: string, init: { body: string }) => Promise<{ status: number }>;
 
@@ -98,17 +95,6 @@ function okFetch(_url: string, init: { body: string }): Promise<{ status: number
 }
 
 const failFetch = (): Promise<{ status: number }> => Promise.reject(new TypeError("network down"));
-
-function tg(opts: Partial<InitOptions> = {}): Twillingate {
-  const t = new Twillingate();
-  t.init({ key: "ak_test", flushInterval: 0, autoPageviews: false, ...opts });
-  return t;
-}
-
-async function drain(): Promise<void> {
-  await vi.runAllTimersAsync();
-  await vi.waitFor(() => {});
-}
 
 async function lastAttributes(t: Twillingate): Promise<Record<string, unknown>> {
   t.track("probe");

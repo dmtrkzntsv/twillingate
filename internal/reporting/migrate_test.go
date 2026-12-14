@@ -606,63 +606,19 @@ func TestMigrateFromGroupNamingMissingIDFails(t *testing.T) {
 	}
 }
 
-// TestMigrateFromGroupNamingATabFails: a group must name a dashboard that
-// is not itself in another group (D16: "a group names its first
-// dashboard, which is not itself in another group").
-func TestMigrateFromGroupNamingATabFails(t *testing.T) {
-	st, files := newTestStoreAndFiles(t, 1000)
-	ctx := context.Background()
-	system, dir := systemFSCopy(t)
-
-	// overview (id 2) joins retention's group (id 1)...
-	if err := os.WriteFile(filepath.Join(dir, "overview", "dashboard.json"),
-		[]byte(`{"id":2,"title":"Overview","sidebar":true,"project_tab":true,"group":1,"layout":[{"widget":"note"}]}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// ...and retention (id 1) tries to join overview's group instead of
-	// naming its own: retention is no longer a valid group name.
-	if err := os.WriteFile(filepath.Join(dir, "retention", "dashboard.json"),
-		[]byte(`{"id":1,"title":"Retention","sidebar":true,"project_tab":true,"group":2,"layout":[{"widget":"users"}]}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	err := migrateFrom(ctx, st, files, files.options(Options{}), system, testManifest(t))
-	if err == nil {
-		t.Fatal("want error: group names a dashboard that is itself in another group")
-	}
-	if !strings.Contains(err.Error(), "is itself in another group") {
-		t.Errorf("error = %q, want it to say the group is itself in another group", err)
-	}
-}
-
-// TestMigrateFromNonContiguousGroupFails is D16/the spec's "Keys stay
-// sortkey.Spread in file order... check that order puts each group's
-// members together": a third dashboard between two members of group 1
-// breaks it up, and migrateFrom refuses rather than silently splitting
-// the group's tabs apart in sort key order.
-func TestMigrateFromNonContiguousGroupFails(t *testing.T) {
-	st, files := newTestStoreAndFiles(t, 1000)
-	ctx := context.Background()
-	system, dir := systemFSCopy(t)
-
-	// retention (id 1) is its own group (1); overview (id 2) is its own
-	// group (2); a new dashboard (id 3) joins group 1, landing after
-	// group 2 in id order: 1, 2, 1 — not contiguous.
-	third := filepath.Join(dir, "third")
-	if err := os.MkdirAll(third, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(third, "dashboard.json"),
-		[]byte(`{"id":3,"title":"Third","sidebar":true,"project_tab":true,"group":1,"layout":[]}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	err := migrateFrom(ctx, st, files, files.options(Options{}), system, testManifest(t))
-	if err == nil {
-		t.Fatal("want error: group 1 is not contiguous")
-	}
-	if !strings.Contains(err.Error(), "group 1 is not contiguous") {
-		t.Errorf("error = %q, want it to say group 1 is not contiguous", err)
+// TestCheckGroupsRefusesBrokenGroups: a group names a dashboard that is
+// not itself in another group (D16), and file order keeps each group's
+// members together, since the sort keys are spread in that order.
+func TestCheckGroupsRefusesBrokenGroups(t *testing.T) {
+	for want, fds := range map[string][]fileDashboard{
+		// 2 joins the group of 1 while 1 joins the group of 2: neither names a group.
+		"group 2 is itself in another group": {{ID: 1, Group: 2}, {ID: 2, Group: 1}},
+		// 3 joins group 1 after group 2: 1, 2, 1.
+		"group 1 is not contiguous": {{ID: 1}, {ID: 2}, {ID: 3, Group: 1}},
+	} {
+		if err := checkGroups(fds); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
 	}
 }
 

@@ -444,6 +444,10 @@ func TestFormClosed(t *testing.T) {
 	h := formServer(t, forms, slog.Default())
 	w := postURLEncoded(h, "contact", url.Values{"email": {"a"}}, map[string]string{"Referer": "https://app.com/contact"})
 	wantRedirect(t, w, "https://app.com/back#twillingate-form-error-contact")
+	// The submission's own allowed $redirect comes before the form's.
+	w = postURLEncoded(h, "contact", url.Values{"email": {"a"}, "$redirect": {"https://app.com/thanks"}},
+		map[string]string{"Referer": "https://app.com/contact"})
+	wantRedirect(t, w, "https://app.com/thanks#twillingate-form-error-contact")
 	// No allowed target at all: the plain refusal.
 	w = postURLEncoded(h, "contact2", url.Values{"email": {"a"}}, nil)
 	wantPlain(t, w, http.StatusConflict)
@@ -709,18 +713,6 @@ func TestFormBareStarRedirectsOnlyToTheRequestOrigin(t *testing.T) {
 	if len(forms.subs) != 2 {
 		t.Errorf("stored %d, want both stored (the target only decides the answer)", len(forms.subs))
 	}
-}
-
-// A closed form's error fragment goes to $redirect first, before the
-// form's return_url, in the same order as a success.
-func TestFormClosedPrefersRedirect(t *testing.T) {
-	forms := newFakeForms()
-	forms.closed = true
-	forms.forms["contact"] = store.Form{ProjectID: 1, Name: "contact", Status: store.FormApproved, ReturnURL: "https://app.com/back"}
-	h := formServer(t, forms, slog.Default())
-	w := postURLEncoded(h, "contact", url.Values{"email": {"a"}, "$redirect": {"https://app.com/thanks"}},
-		map[string]string{"Referer": "https://app.com/contact"})
-	wantRedirect(t, w, "https://app.com/thanks#twillingate-form-error-contact")
 }
 
 // fakeWaker counts the checker's wakes.

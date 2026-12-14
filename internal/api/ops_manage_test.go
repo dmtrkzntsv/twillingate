@@ -291,52 +291,6 @@ func TestUpdateProjectEmptyOriginsClears(t *testing.T) {
 	}
 }
 
-// TestCreateProjectHasNoAttributes: breakdowns are not declared any more,
-// so a project's JSON carries no attributes field, on create or in the list.
-func TestCreateProjectHasNoAttributes(t *testing.T) {
-	_, cs := newTestHost(t)
-	created := callTool(t, cs, "create_project", map[string]any{"name": "shop"})
-	if created.IsError {
-		t.Fatalf("create: %s", textOf(created))
-	}
-	var one map[string]any
-	if err := json.Unmarshal([]byte(textOf(created)), &one); err != nil {
-		t.Fatal(err)
-	}
-	listed := callTool(t, cs, "list_projects", map[string]any{})
-	var all struct {
-		Projects []map[string]any `json:"projects"`
-	}
-	if err := json.Unmarshal([]byte(textOf(listed)), &all); err != nil {
-		t.Fatal(err)
-	}
-	if len(all.Projects) == 0 {
-		t.Fatal("no projects listed")
-	}
-	if _, ok := one["attributes"]; ok {
-		t.Errorf("create_project output has attributes: %v", one)
-	}
-	for _, p := range all.Projects {
-		if _, ok := p["attributes"]; ok {
-			t.Errorf("list_projects has attributes: %v", p)
-		}
-	}
-}
-
-// TestUpdateProjectUnknownId checks the tool names the bad id and lists
-// the valid ones rather than surfacing a nil-pointer or an opaque error.
-func TestUpdateProjectUnknownId(t *testing.T) {
-	_, cs := newTestHost(t)
-	res := callTool(t, cs, "update_project", map[string]any{
-		"project_id": 42, "name": "x"})
-	if !res.IsError {
-		t.Fatalf("expected error for unknown id")
-	}
-	if msg := textOf(res); !strings.Contains(msg, "unknown project 42; valid projects: 1 (blog), 2 (docs)") {
-		t.Errorf("error does not name the id and the valid ones: %s", msg)
-	}
-}
-
 // A project with no keys lists as an empty array: the console calls
 // .keys.filter on the response and a null crashed its projects page.
 func TestListKeysEmptyIsAnArray(t *testing.T) {

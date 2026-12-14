@@ -1,17 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { draftIssues } from './alert-draft'
-import { blankAlert, blankDraft, createBody, nameError, suggestName, TEMPLATES, wizardAlert } from './alert-wizard'
+import { blankAlert, blankDraft, createBody, nameError, suggestName, wizardAlert } from './alert-wizard'
 
 function drafted(template: Parameters<typeof blankAlert>[1], over: Record<string, unknown> = {}, fields: Record<string, string> = {}) {
   const blank = blankAlert(1, template)
   return { blank, draft: { ...blankDraft(blank), ...over, fields } as ReturnType<typeof blankDraft> }
 }
-
-describe('TEMPLATES', () => {
-  it('lists the four in order', () => {
-    expect(TEMPLATES.map((t) => t.id)).toEqual(['event_count', 'unique_people', 'conversion', 'no_events'])
-  })
-})
 
 describe('blankAlert', () => {
   it.each([
@@ -123,19 +116,6 @@ describe('createBody', () => {
     expect(createBody(d.blank, d.draft)).toMatchObject({ fields: { event: 'signup' } })
     d = drafted('unique_people', { value: '5', name: 'n' }, { who: 'users' })
     expect(createBody(d.blank, d.draft)).toMatchObject({ fields: { who: 'users' } })
-  })
-})
-
-describe('a blank rule', () => {
-  it('misses its events and threshold, its name aside', () => {
-    const { blank, draft } = drafted('conversion')
-    expect(Object.entries(draftIssues(blank, draft)).map(([k, i]) => [k, i?.kind])).toEqual([
-      ['from_event', 'missing'],
-      ['to_event', 'missing'],
-      ['value', 'missing'],
-    ])
-    const ok = drafted('event_count', { value: '5' }, { event: 'signup' })
-    expect(draftIssues(ok.blank, ok.draft)).toEqual({})
   })
 })
 

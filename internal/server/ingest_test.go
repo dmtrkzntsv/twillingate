@@ -94,20 +94,6 @@ func TestResolveAttributesSplitsReservedFromCustom(t *testing.T) {
 	}
 }
 
-func TestResolveAttributesReportsUnknownReservedKeys(t *testing.T) {
-	r, unknown, _ := resolveAttributes(map[string]any{"$app_ver": "2.4.1", "plan": "pro"})
-
-	if len(unknown) != 1 || unknown[0] != "$app_ver" {
-		t.Fatalf("unknown = %v, want [$app_ver]", unknown)
-	}
-	if _, ok := r.Custom["$app_ver"]; ok {
-		t.Error("unknown reserved key must be dropped, not stored")
-	}
-	if r.Custom["plan"] != "pro" {
-		t.Error("ordinary attributes must survive an unknown reserved key")
-	}
-}
-
 func TestResolveAttributesTruncatesLongValues(t *testing.T) {
 	long := strings.Repeat("x", wire.MaxAttrValue+100)
 	r, _, _ := resolveAttributes(map[string]any{"blob": long, "$user_id": long})

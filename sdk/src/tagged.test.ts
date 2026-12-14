@@ -1,29 +1,15 @@
 // Tagged elements reach every instance with taggedEvents on, through the
 // one listener set the runtime owns; the event carries its name and path.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Twillingate, type InitOptions } from "./twillingate";
 import { runtime } from "./runtime";
+import { type Sent, tg, drain } from "./test-helpers";
 
 vi.mock("./origin", () => ({
   ORIGIN: "https://collector.example.com",
   collectorOrigin: () => "https://collector.example.com",
 }));
 
-interface Sent {
-  body: { key: string; attributes: Record<string, unknown>; events: Array<Record<string, unknown>> };
-}
 let sent: Sent[];
-
-function tg(opts: Partial<InitOptions> = {}, name?: string): Twillingate {
-  const t = new Twillingate(name);
-  t.init({ key: "ak_test", flushInterval: 0, autoPageviews: false, ...opts });
-  return t;
-}
-
-async function drain(): Promise<void> {
-  await vi.runAllTimersAsync();
-  await vi.waitFor(() => {});
-}
 
 function click(id: string): void {
   document.getElementById(id)!.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }));

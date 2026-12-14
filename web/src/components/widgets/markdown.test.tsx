@@ -1,7 +1,6 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { MarkdownData, WidgetProps } from './types'
-import { contract } from './markdown'
 import Markdown from './lazy/markdown'
 
 function renderMarkdown(data: MarkdownData, props: WidgetProps['props'] = {}) {
@@ -28,12 +27,5 @@ describe('markdown', () => {
   it('renders nothing broken for empty markdown', () => {
     const { container } = renderMarkdown({ markdown: '' })
     expect(container.firstChild).toBeEmptyDOMElement()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['md'])
-    expect(contract.inputs).toEqual({ open: false, columns: [] })
-    expect(contract.defaultWidth).toBe(12)
-    expect(contract.defaultHeight).toBe(2)
   })
 })

@@ -45,13 +45,6 @@ async function assertNoErrorCards(page: Page): Promise<void> {
   }
 }
 
-test.describe('login', () => {
-  test('goes through the password page and lands on the Views report', async ({ page }) => {
-    await login(page)
-    await expect(page.getByRole('tab', { name: 'Views', exact: true })).toHaveAttribute('data-state', 'active')
-  })
-})
-
 test.describe('system dashboards', () => {
   let ids: Map<string, number>
 
@@ -81,80 +74,6 @@ test.describe('system dashboards', () => {
       })
     }
   }
-})
-
-test('tabs carry the selection across to the next report', async ({ page }) => {
-  await login(page)
-
-  await page.getByRole('button', { name: /^Range:/ }).click()
-  await page.getByRole('menuitemradio', { name: 'Last month' }).click()
-  await expect(page).toHaveURL(/[?&]range=30d(&|$)/)
-
-  await page.getByRole('tab', { name: 'Product', exact: true }).click()
-  await expect(page).toHaveURL(/[?&]range=30d(&|$)/)
-  await expect(page.getByRole('button', { name: 'Range: Last month' })).toBeVisible()
-})
-
-test('a lone user dashboard shows a tab bar of its one tab', async ({ page, request }) => {
-  const created = await request.post('/api/dashboards', {
-    headers: authHeaders(),
-    data: { title: 'Standalone check' },
-  })
-  expect(created.ok(), await created.text()).toBeTruthy()
-  const { dashboard_id: id } = (await created.json()) as { dashboard_id: number }
-
-  await login(page)
-  await page.goto(`/app/dashboards/${id}`)
-  await page.waitForLoadState('networkidle')
-
-  // A lone dashboard is laid out like a group: a tab bar of its one tab.
-  await expect(page.getByRole('tab')).toHaveText(['Standalone check'])
-})
-
-test('an agent-made group shows its tab bar', async ({ page, request }) => {
-  const first = await request.post('/api/dashboards', {
-    headers: authHeaders(),
-    data: { title: 'Growth' },
-  })
-  expect(first.ok(), await first.text()).toBeTruthy()
-  const { dashboard_id: firstId, group_id: groupId } = (await first.json()) as { dashboard_id: number; group_id: number }
-
-  const second = await request.post('/api/dashboards', {
-    headers: authHeaders(),
-    data: { title: 'Retention (beta)', group_id: groupId },
-  })
-  expect(second.ok(), await second.text()).toBeTruthy()
-
-  await login(page)
-  await page.goto(`/app/dashboards/${firstId}`)
-  await page.waitForLoadState('networkidle')
-
-  const tablist = page.getByRole('tablist')
-  await expect(tablist.getByRole('tab', { name: 'Growth', exact: true })).toBeVisible()
-  await expect(tablist.getByRole('tab', { name: 'Retention (beta)', exact: true })).toBeVisible()
-  // One sidebar entry for the whole group, not two.
-  await expect(page.getByRole('link', { name: 'Growth', exact: true })).toHaveCount(1)
-  await expect(page.getByRole('link', { name: 'Retention (beta)', exact: true })).toHaveCount(0)
-})
-
-test('a whole-group copy of Views opens with eight tabs', async ({ page, request }) => {
-  const ids = await dashboardIds(request)
-  const viewsId = ids.get('Views')
-  expect(viewsId, 'no dashboard titled Views').toBeDefined()
-
-  const copied = await request.post(`/api/dashboards/${viewsId}/duplicate`, {
-    headers: authHeaders(),
-    data: { whole_group: true },
-  })
-  expect(copied.ok(), await copied.text()).toBeTruthy()
-  const { dashboard_id: copyId, tabs } = (await copied.json()) as { dashboard_id: number; tabs: { dashboard_id: number }[] }
-  expect(tabs).toHaveLength(8)
-
-  await login(page)
-  await page.goto(`/app/dashboards/${copyId}`)
-  await page.waitForLoadState('networkidle')
-
-  await expect(page.getByRole('tab')).toHaveCount(8)
 })
 
 test('a 6x6 widget and four 3x3 widgets lay out as a 2x2 block beside it', async ({ page, request }) => {

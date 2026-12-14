@@ -68,10 +68,16 @@ func TestSystemDashboards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Views (id 1) names no group of its own, so it is group 1, and gives
+	// it its name (D6); every other system dashboard names "group": 1 in
+	// its dashboard.json (D16), so the eight are one sidebar entry.
 	var titles []string
 	for _, d := range ds.Dashboards {
 		if d.Owner == store.OwnerSystem {
 			titles = append(titles, fmt.Sprintf("%d %s", d.ID, d.Title))
+			if d.GroupID != 1 || d.GroupTitle != "Reports" {
+				t.Errorf("%s is in group %d %q, want 1 \"Reports\"", d.Title, d.GroupID, d.GroupTitle)
+			}
 		}
 	}
 	want := "1 Views, 2 Product, 3 Users, 4 Groups, 5 Retention, 6 Web Vitals, 7 Measures, 8 Availability"
@@ -184,55 +190,6 @@ func TestSystemViewsSelectors(t *testing.T) {
 		} else if len(fd.Selectors) != 0 {
 			t.Errorf("dashboard %d (%s) has selectors %+v, want none", fd.ID, fd.Title, fd.Selectors)
 		}
-	}
-}
-
-// TestSystemDashboardGroups is D16: Views (id 1) names no group of its
-// own, so it is group 1; every other system dashboard (ids 2-8) names
-// "group": 1 in its dashboard.json, so the system dashboards are one
-// sidebar entry. This release's
-// embedded system definition (loaded by the real Migrate, not a test
-// fixture) must give each dashboard exactly that GroupID.
-func TestSystemDashboardGroups(t *testing.T) {
-	ctx := context.Background()
-	f := newSystemFixture(t)
-
-	ds, err := f.svc.Dashboards(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[int64]int64{}
-	for _, d := range ds.Dashboards {
-		if d.Owner == store.OwnerSystem {
-			got[d.ID] = d.GroupID
-		}
-	}
-	want := map[int64]int64{1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("system dashboard GroupIDs = %v, want %v", got, want)
-	}
-}
-
-// TestSystemGroupNames: Views (id 1) founds the Reports group and gives
-// it its name (D6); the eight system dashboards are one group, so all of
-// them read it.
-func TestSystemGroupNames(t *testing.T) {
-	ctx := context.Background()
-	f := newSystemFixture(t)
-
-	ds, err := f.svc.Dashboards(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[int64]string{}
-	for _, d := range ds.Dashboards {
-		if d.Owner == store.OwnerSystem {
-			got[d.ID] = d.GroupTitle
-		}
-	}
-	want := map[int64]string{1: "Reports", 2: "Reports", 3: "Reports", 4: "Reports", 5: "Reports", 6: "Reports", 7: "Reports", 8: "Reports"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("system dashboard group titles = %v, want %v", got, want)
 	}
 }
 

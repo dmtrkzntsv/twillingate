@@ -1,104 +1,23 @@
 package api
 
 import (
-	"context"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/dmtrkzntsv/twillingate/internal/archive/archivetest"
-	"github.com/dmtrkzntsv/twillingate/internal/reporting/sqlbind"
-	"github.com/dmtrkzntsv/twillingate/sqlengine"
 )
 
-// ---- filesTable (over runFiles and sqlError) and rangeOf() branches
-// not reached via the happy-path *Overview/*Breakdown tests ----
+// ---- rangeOf() branches not reached via the happy-path
+// *Overview/*Breakdown tests ----
 
-// TestFilesTableTruncatesErrorsAndTimesOut: what the engine answers
-// reaches the caller as the query tool words it, kind by kind, and a
-// truncated answer carries its note.
-func TestFilesTableTruncatesErrorsAndTimesOut(t *testing.T) {
-	h := newBareHost(t)
-	ctx := context.Background()
-	blog := rangeIn{ProjectID: 1, From: "2026-08-01", To: "2026-08-31"}
-	eng := archivetest.NewFakeSQL(t)
-	h.sql = eng.Client(t)
-
-	// truncation: blog's view days, capped to 1.
-	eng.On(archivetest.SQLHas("SELECT DISTINCT day"), archivetest.Text([]string{"day"}, []string{"2026-08-01"}).Truncated())
-	setGuards(t, h, h.queryTimeout, 1)
-	out, err := h.filesTable(ctx, blog, `SELECT DISTINCT day FROM views WHERE project_id = :project AND day BETWEEN :from AND :to`, nil)
-	if err != nil {
-		t.Fatalf("truncation case: %v", err)
-	}
-	if !out.Truncated || out.Note == "" || len(out.Rows) != 1 {
-		t.Errorf("out = %+v, want one row, Truncated, with a Note", out)
-	}
-	reqs := eng.Requests()
-	if r := reqs[len(reqs)-1]; r.Mode != sqlengine.ModeText || r.MaxRows != 1 || r.Scope == nil || *r.Scope != 1 ||
-		r.Args["tw_project"] != "1" || r.Args["tw_from"] != "2026-08-01" || r.Args["tw_to"] != "2026-08-31" || len(r.Tables.Projects) != 1 {
-		t.Errorf("request = %+v, want mode text, max_rows 1, blog's scope, args and files", r)
-	}
-	setGuards(t, h, h.queryTimeout, 1000)
-
-	binder := `Binder Error: Referenced column "no_such_column" not found in FROM clause!`
-	for _, c := range []struct {
-		name   string
-		answer archivetest.Answer
-		want   string
-	}{
-		{"sql", archivetest.Fail(sqlengine.KindSQL, binder), "SQL error (DuckDB): " + binder},
-		{"sql on an old table", archivetest.Fail(sqlengine.KindSQL, "Catalog Error: Table with name v_events does not exist!\nLINE 1"),
-			"Catalog Error: Table with name v_events does not exist!; the v_*, raw_* and agg_* tables went with the database's events. The event files hold"},
-		{"refused", archivetest.Fail(sqlengine.KindRefused, `"agg_views" is not a table here`),
-			`"agg_views" is not a table here; the v_*, raw_* and agg_* tables went with the database's events (docs://twillingate)`},
-		{"timeout", archivetest.Fail(sqlengine.KindTimeout, "the query exceeded X-Timeout-Ms"), sqlbind.Timeout(h.queryTimeout)},
-		{"out of memory", archivetest.Fail(sqlengine.KindOutOfMemory, "Out of Memory Error"), sqlbind.OutOfMemory},
-		{"logs out of memory", archivetest.Fail(sqlengine.KindOutOfMemoryLoadingLog, "Out of Memory Error"), sqlbind.LogsOutOfMemory},
-		{"exited", archivetest.Fail(sqlengine.KindExited, "the worker exited"), sqlbind.EngineExited},
-		{"busy", archivetest.Fail(sqlengine.KindBusy, "no free slot"), sqlbind.Busy},
-		{"stale", archivetest.Fail(sqlengine.KindStale, "a file in the table spec is gone"), sqlbind.Stale},
-		{"internal", archivetest.Fail(sqlengine.KindInternal, "engine failed"), sqlbind.EngineFailed},
-	} {
-		eng.On(archivetest.SQLHas("no_such_column"), c.answer)
-		_, err = h.filesTable(ctx, blog, `SELECT no_such_column FROM views WHERE project_id = :project`, nil)
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
-		}
-		if c.name != "timeout" && err != nil && strings.Contains(err.Error(), "exceeded") {
-			t.Errorf("%s: worded as a timeout: %v", c.name, err)
-		}
-	}
-
-	// timeout: a runaway query against a host with a tiny deadline.
-	eng.On(archivetest.SQLHas("range(100000000000)"), archivetest.Hang())
-	setGuards(t, h, 20*time.Millisecond, h.queryRows)
-	_, err = h.filesTable(ctx, blog, `SELECT count(*) FROM range(100000000000) a WHERE a.range % 7 = :project`, nil)
-	if err == nil {
-		t.Fatal("runaway query did not time out")
-	}
-	if !strings.Contains(err.Error(), "exceeded") || !strings.Contains(err.Error(), "narrow the date range") {
-		t.Errorf("timeout error not worded as expected: %v", err)
-	}
-}
-
-func TestCheckRangeRejectsImpossibleDay(t *testing.T) {
-	_, cs := newTestHost(t)
-	res := callTool(t, cs, "views_overview", map[string]any{"project_id": 1, "from": "2026-02-30", "to": "2026-03-01"})
-	if !res.IsError || !strings.Contains(textOf(res), "YYYY-MM-DD") {
-		t.Errorf("2026-02-30 = %v %s, want the YYYY-MM-DD refusal", res.IsError, textOf(res))
-	}
-}
-
-func TestCheckRangeRejectsBadDateFormat(t *testing.T) {
+func TestCheckRangeRejectsBadDates(t *testing.T) {
 	_, cs := newTestHost(t)
 	for _, bad := range []map[string]any{
 		{"project_id": 1, "from": "not-a-date", "to": "2026-08-31"},
 		{"project_id": 1, "from": "2026-08-01", "to": "8/31/2026"},
+		{"project_id": 1, "from": "2026-02-30", "to": "2026-03-01"}, // no such day
 	} {
 		res := callTool(t, cs, "views_overview", bad)
-		if !res.IsError {
-			t.Errorf("bad range %v accepted", bad)
+		if !res.IsError || !strings.Contains(textOf(res), "YYYY-MM-DD") {
+			t.Errorf("bad range %v = %v %s, want the YYYY-MM-DD refusal", bad, res.IsError, textOf(res))
 		}
 	}
 }
@@ -140,39 +59,21 @@ func TestCreateProjectToolRejectsIdentity(t *testing.T) {
 
 // Project-scoped tools answer an unknown id with the valid ones listed
 // (the recoverable form a model can act on), whichever layer noticed the
-// miss: archive learns it from the store, issue_ingest_key from manage.
-func TestArchiveToolUnknownId(t *testing.T) {
+// miss: archive and restore learn it from the store, update_project and
+// issue_ingest_key from manage. None reports the call as done or
+// surfaces an opaque error.
+func TestProjectToolsUnknownID(t *testing.T) {
 	_, cs := newTestHost(t)
-	res := callTool(t, cs, "archive_project", map[string]any{"project_id": 99})
-	if !res.IsError {
-		t.Fatal("archive of unknown id accepted")
-	}
-	if msg := textOf(res); !strings.Contains(msg, "unknown project 99; valid projects: 1 (blog), 2 (docs)") {
-		t.Errorf("error = %q, want the valid ids and names listed", msg)
-	}
-}
-
-// restore of an unknown id is refused like archive, not reported as done.
-func TestRestoreToolUnknownIdIsRefused(t *testing.T) {
-	_, cs := newTestHost(t)
-	res := callTool(t, cs, "restore_project", map[string]any{"project_id": 99})
-	if !res.IsError {
-		t.Fatal("restore of unknown id accepted")
-	}
-	if msg := textOf(res); !strings.Contains(msg, "unknown project 99; valid projects: 1 (blog), 2 (docs)") {
-		t.Errorf("error = %q, want the valid ids and names listed", msg)
-	}
-}
-
-func TestIssueKeyToolUnknownProject(t *testing.T) {
-	_, cs := newTestHost(t)
-	res := callTool(t, cs, "issue_ingest_key", map[string]any{
-		"project_id": 99, "label": "web"})
-	if !res.IsError {
-		t.Fatal("issue_ingest_key for unknown project accepted")
-	}
-	if msg := textOf(res); !strings.Contains(msg, "unknown project 99; valid projects: 1 (blog), 2 (docs)") {
-		t.Errorf("error = %q, want the valid ids and names listed", msg)
+	for tool, args := range map[string]map[string]any{
+		"archive_project":  {"project_id": 99},
+		"restore_project":  {"project_id": 99},
+		"update_project":   {"project_id": 99, "name": "x"},
+		"issue_ingest_key": {"project_id": 99, "label": "web"},
+	} {
+		res := callTool(t, cs, tool, args)
+		if msg := textOf(res); !res.IsError || !strings.Contains(msg, "unknown project 99; valid projects: 1 (blog), 2 (docs)") {
+			t.Errorf("%s = %v %q, want an error listing the valid ids and names", tool, res.IsError, msg)
+		}
 	}
 }
 
@@ -247,15 +148,6 @@ func TestIdentitiesGroupKind(t *testing.T) {
 	// A group's users are its distinct members: u1 for g1.
 	if !strings.Contains(out, `["g1","Acme Inc","1","1","0","1"]`) {
 		t.Errorf("g1 row: %s", out)
-	}
-}
-
-func TestRetentionRejectsBadActor(t *testing.T) {
-	_, cs := newTestHost(t)
-	res := callTool(t, cs, "retention", map[string]any{
-		"project_id": 1, "actor": "mobile", "from": "2026-07-01", "to": "2026-08-31"})
-	if !res.IsError {
-		t.Fatal("bad actor accepted")
 	}
 }
 

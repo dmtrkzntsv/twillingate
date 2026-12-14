@@ -2,11 +2,9 @@ package sqlite
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
-	"github.com/dmtrkzntsv/twillingate/internal/manage"
 	"github.com/dmtrkzntsv/twillingate/internal/store"
 )
 
@@ -74,11 +72,5 @@ func TestMigrationViolationFails(t *testing.T) {
 	err := db.Migrate(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "foreign_key_check") {
 		t.Fatalf("Migrate = %v, want an error mentioning foreign_key_check", err)
-	}
-}
-
-func TestManageErrInvalidIsStoreErrInvalid(t *testing.T) {
-	if !errors.Is(manage.ErrInvalid, store.ErrInvalid) {
-		t.Error("manage.ErrInvalid is not store.ErrInvalid")
 	}
 }

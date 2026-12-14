@@ -11,129 +11,71 @@ func mapFile(content string) *fstest.MapFile {
 	return &fstest.MapFile{Data: []byte(content)}
 }
 
-func TestLoadDashboardConfigWithNoDataFile(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[{"widget":"a"}]}`),
-		"d/a.json":         mapFile(`{"component":"markdown","title":"A"}`),
-	}
-	if _, err := loadDashboard(fsys, "d"); err == nil {
-		t.Fatal("want error: a config with no data file")
-	}
-}
-
-func TestLoadDashboardConfigWithTwoDataFiles(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[{"widget":"a"}]}`),
-		"d/a.json":         mapFile(`{"component":"markdown","title":"A"}`),
-		"d/a.md":           mapFile("hi"),
-		"d/a.sql":          mapFile("select 1"),
-	}
-	if _, err := loadDashboard(fsys, "d"); err == nil {
-		t.Fatal("want error: a config with two data files")
-	}
-}
-
-func TestLoadDashboardDataFileWithNoConfig(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[]}`),
-		"d/a.md":           mapFile("hi"),
-	}
-	if _, err := loadDashboard(fsys, "d"); err == nil {
-		t.Fatal("want error: a data file with no config")
-	}
-}
-
-func TestLoadDashboardRefusesStrayFile(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[{"widget":"visitors"}]}`),
-		"d/visitors.json":  mapFile(`{"component":"stat","title":"Visitors"}`),
-		"d/visitors.sq":    mapFile("select 1 as value"), // typo: .sq, not .sql
-	}
-	_, err := loadDashboard(fsys, "d")
-	if err == nil {
-		t.Fatal("want error: a stray file with an unexpected extension")
-	}
-	if !strings.Contains(err.Error(), "unexpected file") || !strings.Contains(err.Error(), "visitors.sq") {
-		t.Errorf("error = %q, want it to name the stray file", err)
-	}
-}
-
-func TestLoadDashboardLayoutNamesMissingWidget(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[{"widget":"missing"}]}`),
-	}
-	if _, err := loadDashboard(fsys, "d"); err == nil {
-		t.Fatal("want error: layout names a missing widget")
+// TestLoadDashboardRefusals: a dashboard directory that does not hold
+// together is refused, and the error names the file where want says so.
+func TestLoadDashboardRefusals(t *testing.T) {
+	const (
+		oneWidget = `{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[{"widget":"a"}]}`
+		noWidgets = `{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[]}`
+		note      = `{"component":"markdown","title":"A"}`
+	)
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  []string // each is in the error
+	}{
+		{"a config with no data file", map[string]string{"dashboard.json": oneWidget, "a.json": note}, nil},
+		{"a config with two data files", map[string]string{"dashboard.json": oneWidget, "a.json": note, "a.md": "hi", "a.sql": "select 1"}, nil},
+		{"a data file with no config", map[string]string{"dashboard.json": noWidgets, "a.md": "hi"}, nil},
+		{"a stray file with an unexpected extension", map[string]string{ // typo: .sq, not .sql
+			"dashboard.json": `{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[{"widget":"visitors"}]}`,
+			"visitors.json":  `{"component":"stat","title":"Visitors"}`, "visitors.sq": "select 1 as value"},
+			[]string{"unexpected file", "visitors.sq"}},
+		{"layout names a missing widget", map[string]string{
+			"dashboard.json": `{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[{"widget":"missing"}]}`}, nil},
+		{"layout names a widget twice", map[string]string{
+			"dashboard.json": `{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[{"widget":"a"},{"widget":"a"}]}`,
+			"a.json":         note, "a.md": "hi"}, nil},
+		{"a widget the layout leaves out", map[string]string{"dashboard.json": noWidgets, "a.json": note, "a.md": "hi"}, nil},
+		{"broken dashboard JSON", map[string]string{"dashboard.json": `{"id":1,`}, []string{"dashboard.json"}},
+		{"broken widget JSON", map[string]string{"dashboard.json": oneWidget, "a.json": `{"component":`, "a.md": "hi"}, []string{"a.json"}},
+		{"unknown key in dashboard.json", map[string]string{
+			"dashboard.json": `{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[],"bogus":true}`}, nil},
+		{"unknown key in a widget config", map[string]string{
+			"dashboard.json": oneWidget, "a.json": `{"component":"markdown","title":"A","bogus":true}`, "a.md": "hi"}, nil},
+		{"a one-character title", map[string]string{
+			"dashboard.json": `{"id":1,"title":"x","sidebar":true,"project_tab":true,"layout":[]}`}, nil},
+	} {
+		fsys := fstest.MapFS{}
+		for name, content := range c.files {
+			fsys["d/"+name] = mapFile(content)
+		}
+		_, err := loadDashboard(fsys, "d")
+		if err == nil {
+			t.Errorf("%s: want an error", c.name)
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: error = %q, want it to hold %q", c.name, err, w)
+			}
+		}
 	}
 }
 
-func TestLoadDashboardLayoutNamesWidgetTwice(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[{"widget":"a"},{"widget":"a"}]}`),
-		"d/a.json":         mapFile(`{"component":"markdown","title":"A"}`),
-		"d/a.md":           mapFile("hi"),
-	}
-	if _, err := loadDashboard(fsys, "d"); err == nil {
-		t.Fatal("want error: layout names a widget twice")
-	}
-}
-
-func TestLoadDashboardWidgetLeftOutOfLayout(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[]}`),
-		"d/a.json":         mapFile(`{"component":"markdown","title":"A"}`),
-		"d/a.md":           mapFile("hi"),
-	}
-	if _, err := loadDashboard(fsys, "d"); err == nil {
-		t.Fatal("want error: a widget the layout leaves out")
-	}
-}
-
-func TestLoadDashboardBrokenJSONNamesFile(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,`),
-	}
-	_, err := loadDashboard(fsys, "d")
-	if err == nil {
-		t.Fatal("want error: broken JSON")
-	}
-	if !strings.Contains(err.Error(), "dashboard.json") {
-		t.Errorf("error = %q, want it to name the file", err)
-	}
-}
-
-func TestLoadDashboardBrokenWidgetJSONNamesFile(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[{"widget":"a"}]}`),
-		"d/a.json":         mapFile(`{"component":`),
-		"d/a.md":           mapFile("hi"),
-	}
-	_, err := loadDashboard(fsys, "d")
-	if err == nil {
-		t.Fatal("want error: broken JSON")
-	}
-	if !strings.Contains(err.Error(), "a.json") {
-		t.Errorf("error = %q, want it to name the file", err)
-	}
-}
-
-func TestLoadDashboardUnknownKeyRefused(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[],"bogus":true}`),
-	}
-	if _, err := loadDashboard(fsys, "d"); err == nil {
-		t.Fatal("want error: unknown key in dashboard.json")
-	}
-}
-
-func TestLoadDashboardUnknownWidgetKeyRefused(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,"title":"DD","sidebar":true,"project_tab":true,"layout":[{"widget":"a"}]}`),
-		"d/a.json":         mapFile(`{"component":"markdown","title":"A","bogus":true}`),
-		"d/a.md":           mapFile("hi"),
-	}
-	if _, err := loadDashboard(fsys, "d"); err == nil {
-		t.Fatal("want error: unknown key in widget config")
+// TestLoadDashboardsRefusals: ids are unique and within 1-999.
+func TestLoadDashboardsRefusals(t *testing.T) {
+	for name, fsys := range map[string]fstest.MapFS{
+		"a duplicate id": {
+			"a/dashboard.json": mapFile(`{"id":1,"title":"AA","sidebar":true,"project_tab":true,"layout":[]}`),
+			"b/dashboard.json": mapFile(`{"id":1,"title":"BB","sidebar":true,"project_tab":true,"layout":[]}`),
+		},
+		"an id outside 1-999": {"a/dashboard.json": mapFile(`{"id":1000,"title":"AA","sidebar":true,"project_tab":true,"layout":[]}`)},
+		"no id":               {"a/dashboard.json": mapFile(`{"title":"AA","sidebar":true,"project_tab":true,"layout":[]}`)},
+	} {
+		if _, err := loadDashboards(fsys); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
 	}
 }
 
@@ -242,43 +184,6 @@ func TestLoadDashboardsSortsByID(t *testing.T) {
 	}
 	if len(fds) != 2 || fds[0].ID != 1 || fds[1].ID != 2 {
 		t.Fatalf("loadDashboards order = %+v", fds)
-	}
-}
-
-func TestLoadDashboardsRefusesDuplicateID(t *testing.T) {
-	fsys := fstest.MapFS{
-		"a/dashboard.json": mapFile(`{"id":1,"title":"AA","sidebar":true,"project_tab":true,"layout":[]}`),
-		"b/dashboard.json": mapFile(`{"id":1,"title":"BB","sidebar":true,"project_tab":true,"layout":[]}`),
-	}
-	if _, err := loadDashboards(fsys); err == nil {
-		t.Fatal("want error: duplicate id")
-	}
-}
-
-func TestLoadDashboardsRefusesIDOutsideRange(t *testing.T) {
-	fsys := fstest.MapFS{
-		"a/dashboard.json": mapFile(`{"id":1000,"title":"AA","sidebar":true,"project_tab":true,"layout":[]}`),
-	}
-	if _, err := loadDashboards(fsys); err == nil {
-		t.Fatal("want error: id outside 1-999")
-	}
-}
-
-func TestLoadDashboardsRefusesNoID(t *testing.T) {
-	fsys := fstest.MapFS{
-		"a/dashboard.json": mapFile(`{"title":"AA","sidebar":true,"project_tab":true,"layout":[]}`),
-	}
-	if _, err := loadDashboards(fsys); err == nil {
-		t.Fatal("want error: id 0 is outside 1-999")
-	}
-}
-
-func TestLoadDashboardTitleMinimum(t *testing.T) {
-	fsys := fstest.MapFS{
-		"d/dashboard.json": mapFile(`{"id":1,"title":"x","sidebar":true,"project_tab":true,"layout":[]}`),
-	}
-	if _, err := loadDashboard(fsys, "d"); err == nil {
-		t.Fatal("want error: a one-character title")
 	}
 }
 

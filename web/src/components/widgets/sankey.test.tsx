@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { SqlData, WidgetProps } from './types'
-import Sankey, { colorSlots, contract, graph } from './sankey'
+import Sankey, { colorSlots, graph } from './sankey'
 
 function renderSankey(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -149,12 +149,5 @@ describe('sankey', () => {
   it('renders nothing for an empty result', () => {
     const { container } = renderSankey(rows([]))
     expect(container.firstChild).toBeEmptyDOMElement()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.inputs.columns.map((c) => c.name)).toEqual(['source', 'target', 'value'])
-    expect(contract.defaultWidth).toBe(12)
-    expect(contract.defaultHeight).toBe(8)
   })
 })

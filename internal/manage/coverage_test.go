@@ -28,11 +28,8 @@ func rawExec(t *testing.T, st store.Store, q string, args ...any) {
 // ---- ops.go: zero/low-coverage operations ----
 
 func TestArchiveAndRestoreProjectRoundTrip(t *testing.T) {
-	st := testStore(t)
-	reg := New(st, discard())
+	ops, _, reg := newOps(t)
 	ctx := context.Background()
-	reg.Reload(ctx)
-	ops := NewOps(reg, st)
 	p, err := ops.CreateProject(ctx, "cli", ProjectSpec{Name: "b"})
 	if err != nil {
 		t.Fatal(err)
@@ -52,11 +49,8 @@ func TestArchiveAndRestoreProjectRoundTrip(t *testing.T) {
 }
 
 func TestDeleteProjectRemovesEverything(t *testing.T) {
-	st := testStore(t)
-	reg := New(st, discard())
+	ops, _, reg := newOps(t)
 	ctx := context.Background()
-	reg.Reload(ctx)
-	ops := NewOps(reg, st)
 	p, err := ops.CreateProject(ctx, "cli", ProjectSpec{Name: "b"})
 	if err != nil {
 		t.Fatal(err)
@@ -70,32 +64,14 @@ func TestDeleteProjectRemovesEverything(t *testing.T) {
 	if got := reg.Snapshot(ctx).Project(p.ID); got != nil {
 		t.Fatalf("deleted project still present: %+v", got)
 	}
-	// deleting an unknown id is an error, not a silent no-op.
-	if err := ops.DeleteProject(ctx, "cli", 404); err == nil {
-		t.Fatal("delete of unknown id = nil, want error")
-	}
-}
-
-func TestIssueIngestKeyUnknownProject(t *testing.T) {
-	st := testStore(t)
-	reg := New(st, discard())
-	ctx := context.Background()
-	reg.Reload(ctx)
-	ops := NewOps(reg, st)
-	if _, err := ops.IssueIngestKey(ctx, "cli", 404, "web"); err == nil {
-		t.Fatal("want error for unknown project")
-	}
 }
 
 // Closing the underlying store forces every downstream write to fail,
 // exercising the error-propagation branch of each Ops method the same
 // way internal/store/sqlite's own TestOperationsOnClosedDB does.
 func TestOpsPropagateStoreErrorsOnClosedDB(t *testing.T) {
-	st := testStore(t)
-	reg := New(st, discard())
+	ops, st, _ := newOps(t)
 	ctx := context.Background()
-	reg.Reload(ctx)
-	ops := NewOps(reg, st)
 	p, err := ops.CreateProject(ctx, "cli", ProjectSpec{Name: "b"})
 	if err != nil {
 		t.Fatal(err)

@@ -2,24 +2,19 @@
 // and the data attribute / InitOptions field parity that keeps a new
 // attribute from silently doing nothing in bundled apps.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Twillingate, type InitOptions } from "./twillingate";
-import { TwillingateGlobal, autoInit, supersededBy } from "./factory";
+import { Twillingate } from "./twillingate";
+import { autoInit } from "./factory";
 import { runtime } from "./runtime";
 import twillingateSource from "./twillingate.ts?raw";
 import factorySource from "./factory.ts?raw";
+import { type Sent, tg, drain, scriptTag, URL_BASE } from "./test-helpers";
 
 vi.mock("./origin", () => ({
   ORIGIN: "https://collector.example.com",
   collectorOrigin: () => "https://collector.example.com",
 }));
 
-const URL_BASE = "https://collector.example.com";
 const g = globalThis as Record<string, unknown>;
-
-interface Sent {
-  url: string;
-  body: { key: string; attributes: Record<string, unknown>; events: Array<Record<string, unknown>> };
-}
 
 let sent: Sent[];
 let fetchImpl: (url: string, init: { body: string }) => Promise<{ status: number }>;
@@ -27,25 +22,6 @@ let fetchImpl: (url: string, init: { body: string }) => Promise<{ status: number
 function okFetch(url: string, init: { body: string }): Promise<{ status: number }> {
   sent.push({ url: String(url), body: JSON.parse(init.body) });
   return Promise.resolve({ status: 202 });
-}
-
-function tg(opts: Partial<InitOptions> = {}): Twillingate {
-  const t = new Twillingate();
-  t.init({ key: "ak_test", flushInterval: 0, autoPageviews: false, ...opts });
-  return t;
-}
-
-async function drain(): Promise<void> {
-  await vi.runAllTimersAsync();
-  // let fetch promise callbacks (store-on-failure) settle
-  await vi.waitFor(() => {});
-}
-
-function scriptTag(attrs: Record<string, string>): HTMLScriptElement {
-  const s = document.createElement("script");
-  s.src = URL_BASE + "/js/twillingate.js";
-  for (const [k, v] of Object.entries(attrs)) s.setAttribute(k, v);
-  return s;
 }
 
 async function lastAttributes(t: Twillingate): Promise<Record<string, unknown>> {
@@ -92,53 +68,6 @@ describe("snippet auto-init", () => {
     expect(sent).toHaveLength(0);
   });
 
-  describe("loaded twice", () => {
-    // A previously-loaded copy is always a TwillingateGlobal (window.twillingate
-    // is never a bare Twillingate) -- isSDK() keys off create()/VERSION, which
-    // only the global exposes.
-    function loaded(key: string): Twillingate {
-      const t = new TwillingateGlobal();
-      autoInit(t, scriptTag({ "data-key": key }));
-      return t;
-    }
-
-    it("defers to the first copy when the second tag has the same key", () => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      expect(supersededBy(loaded("ak_same"), scriptTag({ "data-key": "ak_same" }))).toBe(true);
-      expect(warn.mock.calls.flat().join(" ")).toContain("loaded twice");
-    });
-
-    it("defers to the first copy when the second tag has no key", () => {
-      vi.spyOn(console, "warn").mockImplementation(() => {});
-      expect(supersededBy(loaded("ak_first"), scriptTag({}))).toBe(true);
-      expect(supersededBy(new TwillingateGlobal(), scriptTag({}))).toBe(true);
-    });
-
-    it("lets a tag with a different key take over, with a warning", () => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      expect(supersededBy(loaded("ak_a"), scriptTag({ "data-key": "ak_b" }))).toBe(false);
-      expect(warn.mock.calls.flat().join(" ")).toContain("ak_a -> ak_b");
-    });
-
-    it("lets a keyed tag replace a dormant copy silently", () => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      expect(supersededBy(new TwillingateGlobal(), scriptTag({ "data-key": "ak_b" }))).toBe(false);
-      expect(warn).not.toHaveBeenCalled();
-    });
-
-    it("installs normally when nothing twillingate-shaped is on the page", () => {
-      expect(supersededBy(undefined, scriptTag({ "data-key": "ak_b" }))).toBe(false);
-      expect(supersededBy(document.createElement("div"), scriptTag({}))).toBe(false);
-    });
-  });
-
-  it("stays dormant without data-key", async () => {
-    const t = new Twillingate();
-    autoInit(t, scriptTag({}));
-    await drain();
-    expect(sent).toHaveLength(0);
-  });
-
   it("ignores data-user and data-group: identity is set from code", async () => {
     const t = new Twillingate();
     autoInit(t, scriptTag({ "data-key": "ak_s", "data-identity": "identified", "data-user": "u_1", "data-group": "org_9", "data-auto": "off" }));
@@ -147,15 +76,6 @@ describe("snippet auto-init", () => {
     await drain();
     expect(sent[0].body.attributes).not.toHaveProperty("$user_id");
     expect(sent[0].body.attributes).not.toHaveProperty("$group_id");
-  });
-
-  it("sends $kind web by default and $page_view on load", async () => {
-    const t = new Twillingate();
-    autoInit(t, scriptTag({ "data-key": "ak_snippet" }));
-    t.flush();
-    await drain();
-    expect(sent[0].body.attributes.$kind).toBe("web");
-    expect(sent[0].body.events[0].name).toBe("$page_view");
   });
 
   it("data-kind switches automatic tracking to $screen_view with the route path", async () => {

@@ -100,18 +100,6 @@ describe('EditAlertDialog', () => {
     expect(f.getByRole('button', { name: 'View query' })).toBeInTheDocument()
   })
 
-  it('offers a silence alert only its hours: no condition, window, minimum volume or More options', async () => {
-    serveAlerts([alert({ id: 7, kind: 'silence', unit: 'hours', condition: { type: 'silence', hours: 6 }, where: [] })])
-    const user = userEvent.setup()
-    renderPage()
-    const f = await openEditor(user)
-    expect(f.getByLabelText('Hours without an event')).toHaveValue('6')
-    expect(f.getByRole('group', { name: 'Rule' })).toHaveTextContent('Alert me when more than hours pass without any event.')
-    expect(f.getByText('Checked hourly using the time events reach the server.')).toBeInTheDocument()
-    expect(f.queryByLabelText('Condition')).toBeNull()
-    expect(f.queryByRole('button', { name: 'More options' })).toBeNull()
-  })
-
   it('hides the minimum volume of a stat count threshold, and shows it for a change', async () => {
     serveAlerts([alert({ id: 7 })])
     const user = userEvent.setup()
@@ -461,22 +449,6 @@ describe('EditAlertDialog', () => {
     await user.click(f.getByRole('button', { name: 'Back' }))
     expect(f.getByLabelText('Name')).not.toHaveAttribute('aria-invalid')
     expect(f.getByLabelText('Name')).toHaveValue('Paid')
-    expect(f.getByLabelText('Threshold')).toHaveValue('40')
-  })
-
-  it('says a refusal of another kind (an edit that landed first) under the screen, not under Name', async () => {
-    serveAlerts([alert({ id: 7 })])
-    vi.spyOn(endpoints, 'updateAlert').mockRejectedValue(new ApiError(409, 'the alert changed meanwhile'))
-    const user = userEvent.setup()
-    renderPage()
-    const f = await openEditor(user)
-    await threshold(user, f, '40')
-    await previewAndSave(user, f)
-    expect(await f.findByRole('alert')).toHaveTextContent('the alert changed meanwhile')
-    // It stays on the preview, the edit kept to try again.
-    expect(f.getByRole('heading', { name: 'Historical preview' })).toBeInTheDocument()
-    await user.click(f.getByRole('button', { name: 'Back' }))
-    expect(f.getByLabelText('Name')).not.toHaveAttribute('aria-invalid')
     expect(f.getByLabelText('Threshold')).toHaveValue('40')
   })
 

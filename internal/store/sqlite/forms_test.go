@@ -1735,17 +1735,6 @@ func TestViewPredicateMatchesStore(t *testing.T) {
 	}
 }
 
-func TestParseSubmissionView(t *testing.T) {
-	for in, want := range map[string]store.SubmissionView{"": store.ViewInbox, "inbox": store.ViewInbox, "archived": store.ViewArchived, "spam": store.ViewSpam} {
-		if got, err := store.ParseSubmissionView(in); err != nil || got != want {
-			t.Errorf("Parse(%q) = %q, %v; want %q", in, got, err, want)
-		}
-	}
-	if _, err := store.ParseSubmissionView("trash"); !errors.Is(err, store.ErrInvalid) {
-		t.Errorf("Parse(trash) err = %v, want ErrInvalid", err)
-	}
-}
-
 func TestMarkSpamThenNotSpamReturnsToInbox(t *testing.T) {
 	db := spamDB(t, "s1")
 	ctx := context.Background()

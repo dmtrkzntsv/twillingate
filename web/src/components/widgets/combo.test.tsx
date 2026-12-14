@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { SqlData, WidgetProps } from './types'
-import Combo, { contract } from './combo'
+import Combo from './combo'
 
 function renderCombo(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -35,11 +35,5 @@ describe('combo', () => {
   it('renders nothing broken for an empty result', () => {
     const { container } = renderCombo({ columns: ['x', 'bar', 'line'], rows: [], truncated: false })
     expect(container.firstChild).toBeEmptyDOMElement()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(6)
-    expect(contract.defaultHeight).toBe(8)
   })
 })

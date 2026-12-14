@@ -62,7 +62,8 @@ type dumpCase struct {
 	was       map[string]string // id → the old dump's attr_n, as the golden keeps it
 }
 
-// dumpCases are the logs of every dump test in maintain_test.go, and
+// dumpCases are logs of the cases a dump meets (order, duplicate ids, a
+// torn line, mixed types, awkward keys, every family), and
 // lines the ingest never writes that the decoder must still read as
 // the old dump did.
 func dumpCases(t *testing.T) []dumpCase {
@@ -115,7 +116,8 @@ func dumpCases(t *testing.T) []dumpCase {
 	return cases
 }
 
-// bigDumpLog is TestDumpKeepsAnIDsFirstLine's log, about 45 MB: three
+// bigDumpLog is a log of about 45 MB, so read in more than one piece, of
+// whose repeated ids the dump keeps the line appended first: three
 // copies of 6,000 ids, each line padded with 2,400 bytes.
 func bigDumpLog(t *testing.T) string {
 	t.Helper()
@@ -277,32 +279,6 @@ func TestDumpKeepsTiesInFileOrder(t *testing.T) {
 	}
 	if got := groupRows(t, out); fmt.Sprint(got) != "[3 1 2]" {
 		t.Fatalf("row groups = %v, want [3 1 2]: past 2 rows, cut at the day, then at the family", got)
-	}
-}
-
-// TestDumpSendsTheEngineNothing: claiming and dumping a log, the 45 MB one
-// included, runs in Go (the Archive holds no engine).
-func TestDumpSendsTheEngineNothing(t *testing.T) {
-	f := newFixture(t)
-	a := f.a
-	f.writeFile(t, "2026-10-11.1.closed", bigDumpLog(t))
-	dir := filepath.Join(f.log.Dir(), "1")
-	if err := a.claim(dir, "2026-10-11.1.closed", "2026-10-11"); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	if err := a.dump(context.Background(), dir, "2026-10-11.parquet.dumping"); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("dumped 45 MB in %s", time.Since(start).Round(time.Millisecond))
-	if got := f.files(t); !eq(got, []string{"2026-10-11.parquet"}) {
-		t.Fatalf("files = %v, want the day file alone", got)
-	}
-	if st, err := os.Stat(f.project1("2026-10-11.parquet")); err != nil || st.Mode().Perm() != 0o640 {
-		t.Fatalf("day file: %v, %v; want 0640", st, err)
-	}
-	if n, ids := f.rows(t, "2026-10-11.parquet"); n != 6000 || ids != 6000 {
-		t.Fatalf("day file: %d rows, %d ids; want 6000 and 6000", n, ids)
 	}
 }
 

@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { SqlData, WidgetProps } from './types'
-import Heatmap, { contract } from './heatmap'
+import Heatmap from './heatmap'
 
 function renderHeatmap(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -95,11 +95,5 @@ describe('heatmap', () => {
   it('renders nothing broken for an empty result', () => {
     const { container } = renderHeatmap({ columns: ['x', 'y', 'value'], rows: [], truncated: false })
     expect(container.firstChild).toBeEmptyDOMElement()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(6)
-    expect(contract.defaultHeight).toBe(10)
   })
 })

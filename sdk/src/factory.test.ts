@@ -4,38 +4,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Twillingate } from "./twillingate";
 import { TwillingateGlobal, bootstrap, isSDK, supersededBy } from "./factory";
 import { runtime } from "./runtime";
+import { type Sent, drain, scriptTag } from "./test-helpers";
 
 vi.mock("./origin", () => ({
   ORIGIN: "https://collector.example.com",
   collectorOrigin: () => "https://collector.example.com",
 }));
 
-const URL_BASE = "https://collector.example.com";
 const g = globalThis as Record<string, unknown>;
 
-interface Sent {
-  body: { key: string; attributes: Record<string, unknown>; events: Array<Record<string, unknown>> };
-}
-
 let sent: Sent[];
-
-async function drain(): Promise<void> {
-  await vi.runAllTimersAsync();
-  await vi.waitFor(() => {});
-}
 
 async function lastAttributes(t: Twillingate): Promise<Record<string, unknown>> {
   t.track("probe");
   t.flush();
   await drain();
   return sent[sent.length - 1].body.attributes;
-}
-
-function scriptTag(attrs: Record<string, string>): HTMLScriptElement {
-  const s = document.createElement("script");
-  s.src = URL_BASE + "/js/twillingate.js";
-  for (const [k, v] of Object.entries(attrs)) s.setAttribute(k, v);
-  return s;
 }
 
 beforeEach(() => {
@@ -202,9 +186,10 @@ describe("bootstrap", () => {
   });
 
   it("stands down for a duplicate default tag with the same key or no key", () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const web = bootstrap(scriptTag({ "data-key": "ak_web", "data-auto": "off" }));
     expect(bootstrap(scriptTag({ "data-key": "ak_web", "data-auto": "off" }))).toBeNull();
+    expect(warn.mock.calls.flat().join(" ")).toContain("loaded twice");
     expect(bootstrap(scriptTag({}))).toBeNull();
     expect(g.twillingate).toBe(web);
   });
@@ -241,8 +226,10 @@ describe("bootstrap", () => {
   });
 
   it("a keyed tag takes over silently from a dormant default; the old copy still works if inited from code", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const first = bootstrap(scriptTag({}))! as Twillingate; // no data-key: stays dormant
     const second = bootstrap(scriptTag({ "data-key": "ak_b", "data-auto": "off" }));
+    expect(warn).not.toHaveBeenCalled();
     expect(second).not.toBe(first);
     expect(g.twillingate).toBe(second);
     // The handover calls retire() on the superseded default. The old copy
@@ -282,6 +269,7 @@ describe("supersededBy", () => {
     expect(supersededBy(tg, scriptTag({}))).toBe(true);
     expect(supersededBy(tg, scriptTag({ "data-key": "ak_other" }))).toBe(false);
     expect(supersededBy(new TwillingateGlobal(), scriptTag({ "data-key": "ak_b" }))).toBe(false);
+    expect(supersededBy(new TwillingateGlobal(), scriptTag({}))).toBe(true);
     expect(supersededBy(undefined, scriptTag({ "data-key": "ak_b" }))).toBe(false);
     expect(supersededBy({ init() {} }, scriptTag({}))).toBe(false);
   });

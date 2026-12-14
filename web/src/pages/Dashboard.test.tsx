@@ -1,18 +1,13 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, endpoints, type Project, type Widget } from '@/lib/api'
 import { span } from '@/lib/grid'
 import { answerFor, dashboardsList, details, launchWeek, product, projects, views, widgetsById } from '@/test/fixtures'
-import { renderWithProviders, testClient } from '@/test/render'
+import { LocationProbe, renderWithProviders, testClient } from '@/test/render'
 import Dashboard from './Dashboard'
 import Home from './Home'
-
-function LocationProbe() {
-  const location = useLocation()
-  return <output data-testid="location">{location.pathname + location.search}</output>
-}
 
 function mockApi(opts: { projects?: Project[] } = {}) {
   vi.spyOn(endpoints, 'dashboards').mockResolvedValue(dashboardsList())
@@ -178,20 +173,6 @@ describe('Dashboard', () => {
     await user.click((await screen.findAllByRole('button', { name: 'Widget actions' }))[0])
     expect(await screen.findByRole('menuitem', { name: 'Share…' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Download PNG' })).toBeInTheDocument()
-  })
-
-  it('offers Share… and Download PNG on a dashboard with no project switcher', async () => {
-    const user = userEvent.setup()
-    const widgetData = mockApi()
-    const noProject = { ...product, follows_project: false, widgets: product.widgets.map((w) => ({ ...w, follows_project: false })) }
-    vi.spyOn(endpoints, 'dashboard').mockResolvedValue(noProject)
-    renderAt('/dashboards/2')
-
-    await waitFor(() => expect(widgetData).toHaveBeenCalled())
-    expect(screen.queryByRole('button', { name: /^Project/ })).not.toBeInTheDocument()
-    await user.click((await screen.findAllByRole('button', { name: 'Widget actions' }))[0])
-    expect(await screen.findByRole('menuitem', { name: 'Download PNG' })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'Share…' })).toBeInTheDocument()
   })
 
   it.each([

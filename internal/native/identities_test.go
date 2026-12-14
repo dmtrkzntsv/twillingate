@@ -84,6 +84,12 @@ func identityDay(t testing.TB, day string, d int, tag string) []store.Event {
 // current file.
 func identitiesFixture(t testing.TB) *archivetest.Files {
 	t.Helper()
+	return fixtureCopy(t, "identities", buildIdentitiesFixture)
+}
+
+// buildIdentitiesFixture builds identitiesFixture's files.
+func buildIdentitiesFixture(t testing.TB) *archivetest.Files {
+	t.Helper()
 	f := archivetest.New(t)
 	start := date(t, identitiesFrom).Time()
 	days := 0

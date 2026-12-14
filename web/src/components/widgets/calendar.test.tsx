@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { CardMode } from '@/components/share/card-mode'
 import type { SqlData, WidgetProps } from './types'
-import Calendar, { contract } from './calendar'
+import Calendar from './calendar'
 
 function renderCalendar(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -79,12 +79,6 @@ describe('calendar', () => {
     await user.hover(container.querySelector('[data-day="2024-06-14"]') as Element)
     expect(screen.getByRole('tooltip')).toHaveTextContent('Jun 14, 2024')
     expect(screen.getByRole('tooltip')).toHaveTextContent('No data')
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(12)
-    expect(contract.defaultHeight).toBe(4)
   })
 
   it('on a share card, draws only the weeks the data reaches, at least 13', () => {

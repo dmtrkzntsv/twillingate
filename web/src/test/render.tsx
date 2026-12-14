@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
 import { render } from '@testing-library/react'
+import { useLocation } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
@@ -18,4 +19,10 @@ export function renderWithProviders(ui: ReactElement, client: QueryClient = test
       </QueryClientProvider>
     ),
   }
+}
+
+/** Shows the router's location (path and query) under the test id `location`, for a test to read where a page went. */
+export function LocationProbe() {
+  const location = useLocation()
+  return <output data-testid="location">{location.pathname + location.search}</output>
 }

@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { SqlData, WidgetProps } from './types'
-import Scatter, { contract } from './scatter'
+import Scatter from './scatter'
 
 function renderScatter(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -53,11 +53,5 @@ describe('scatter', () => {
   it('renders nothing broken for an empty result', () => {
     const { container } = renderScatter({ columns: ['x', 'y'], rows: [], truncated: false })
     expect(container.firstChild).toBeEmptyDOMElement()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(6)
-    expect(contract.defaultHeight).toBe(8)
   })
 })

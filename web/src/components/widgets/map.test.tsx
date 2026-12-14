@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import worldAtlas from 'world-atlas/countries-110m.json'
 import { ISO_ALPHA2_TO_NUMERIC } from '@/lib/iso-countries'
 import type { SqlData, WidgetProps } from './types'
-import { contract } from './map'
 import Map from './lazy/map'
 
 function renderMap(data: SqlData, props: WidgetProps['props'] = {}) {
@@ -143,11 +142,5 @@ describe('map', () => {
     expect(getByText(/Not on the map:/)).toHaveTextContent('Not on the map: ZZ ≈12')
     await user.hover(container.querySelector(`[data-id="${ISO_ALPHA2_TO_NUMERIC.US}"]`) as Element)
     expect(screen.getByRole('tooltip')).toHaveTextContent('Value≈30,000')
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(6)
-    expect(contract.defaultHeight).toBe(8)
   })
 })

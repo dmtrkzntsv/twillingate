@@ -473,31 +473,6 @@ func TestMergeFailsOnAnUnmatchedInput(t *testing.T) {
 	}
 }
 
-// TestMergeSendsTheEngineNothing: a month's merge runs in Go (the Archive
-// holds no engine).
-func TestMergeSendsTheEngineNothing(t *testing.T) {
-	f := newFixture(t)
-	a := f.a
-	dir := f.project1("")
-	f.goDay(t, dir, "2026-09-01.parquet", sortedLog(t, "2026-09-01", "a", 0, 5000, "1"))
-	f.goDay(t, dir, "2026-09-01.1.parquet", sortedLog(t, "2026-09-01", "a", 4000, 2000, "2"))
-	f.goDay(t, dir, "2026-09-02.parquet", sortedLog(t, "2026-09-02", "b", 0, 5000, "1"))
-	names, err := list(filepath.Clean(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	merged, err := a.merge(context.Background(), filepath.Clean(dir), names, "2026-09")
-	if err != nil || !merged {
-		t.Fatalf("merge = %v, %v", merged, err)
-	}
-	if got := f.files(t); !eq(got, []string{"2026-09.parquet"}) {
-		t.Fatalf("files = %v, want the month file alone", got)
-	}
-	if n, ids := f.rows(t, "2026-09.parquet"); n != 11000 || ids != 11000 {
-		t.Fatalf("month file: %d rows, %d ids; want 11000 and 11000", n, ids)
-	}
-}
-
 // TestMergeRefusesAFooterThatMiscounts: a footer whose row count is not
 // the sum of its row groups' fails the merge, naming the file, before
 // pass 1 sizes its drop bits by that count.

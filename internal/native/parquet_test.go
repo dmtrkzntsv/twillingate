@@ -37,6 +37,51 @@ func date(t testing.TB, s string) civil.Date {
 	return d
 }
 
+// templates holds each fixture's data/ directory, built once in a run of
+// the tests: writing a fixture's days and running its passes takes
+// seconds, so the tests copy the directory rather than each build theirs.
+var templates struct {
+	sync.Mutex
+	dirs map[string]string
+}
+
+// fixtureCopy returns files holding a copy of what build writes, which is
+// built on the first call for name. The copy keeps modification times, so
+// a derived file is as current as it was; the log over it is new, so it
+// holds no recent ids.
+func fixtureCopy(t testing.TB, name string, build func(testing.TB) *archivetest.Files) *archivetest.Files {
+	t.Helper()
+	templates.Lock()
+	defer templates.Unlock()
+	dir, ok := templates.dirs[name]
+	if !ok {
+		built := build(t)
+		var err error
+		if dir, err = os.MkdirTemp("", "native-"+name+"-"); err != nil {
+			t.Fatal(err)
+		}
+		// Recorded only once the copy is whole: a copy that fails partway
+		// fails its test and leaves no template for the next one to reuse.
+		archivetest.CopyDir(t, built.Dir, dir)
+		if templates.dirs == nil {
+			templates.dirs = map[string]string{}
+		}
+		templates.dirs[name] = dir
+	}
+	f := archivetest.New(t)
+	archivetest.CopyDir(t, dir, f.Dir)
+	return f
+}
+
+// TestMain removes the fixtures' templates once the tests are done.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	for _, dir := range templates.dirs {
+		os.RemoveAll(dir)
+	}
+	os.Exit(code)
+}
+
 func rng(t testing.TB, from, to string) dayRange {
 	return dayRange{From: date(t, from), To: date(t, to)}
 }

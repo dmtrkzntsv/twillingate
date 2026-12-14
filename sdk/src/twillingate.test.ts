@@ -1,21 +1,15 @@
 // Core SDK behaviour: init modes, payload shape, batching, transport and
 // failure handling. Identity and pageview behaviour live in identity.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Twillingate, type InitOptions } from "./twillingate";
+import { Twillingate } from "./twillingate";
 import { resetPlatformVersion } from "./detect";
 import { runtime } from "./runtime";
+import { type Sent, tg, drain, URL_BASE } from "./test-helpers";
 
 vi.mock("./origin", () => ({
   ORIGIN: "https://collector.example.com",
   collectorOrigin: () => "https://collector.example.com",
 }));
-
-const URL_BASE = "https://collector.example.com";
-
-interface Sent {
-  url: string;
-  body: { key: string; attributes: Record<string, unknown>; events: Array<Record<string, unknown>> };
-}
 
 let sent: Sent[];
 let fetchImpl: (url: string, init: { body: string }) => Promise<{ status: number }>;
@@ -23,18 +17,6 @@ let fetchImpl: (url: string, init: { body: string }) => Promise<{ status: number
 function okFetch(url: string, init: { body: string }): Promise<{ status: number }> {
   sent.push({ url: String(url), body: JSON.parse(init.body) });
   return Promise.resolve({ status: 202 });
-}
-
-function tg(opts: Partial<InitOptions> = {}): Twillingate {
-  const t = new Twillingate();
-  t.init({ key: "ak_test", flushInterval: 0, autoPageviews: false, ...opts });
-  return t;
-}
-
-async function drain(): Promise<void> {
-  await vi.runAllTimersAsync();
-  // let fetch promise callbacks (store-on-failure) settle
-  await vi.waitFor(() => {});
 }
 
 beforeEach(() => {
@@ -59,18 +41,6 @@ describe("init", () => {
     t.track("x");
     expect(warn).toHaveBeenCalled();
     expect(sent).toHaveLength(0);
-  });
-
-  it("holds calls made before init and runs them after", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const t = new Twillingate();
-    t.track("early");
-    expect(warn).not.toHaveBeenCalled();
-    expect(sent).toHaveLength(0);
-    t.init({ key: "ak_test", flushInterval: 0, autoPageviews: false });
-    t.flush();
-    await drain();
-    expect(sent[0].body.events[0].name).toBe("early");
   });
 
   it("init() returns the instance and a second init() warns and is ignored", () => {

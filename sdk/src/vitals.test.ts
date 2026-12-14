@@ -6,7 +6,7 @@ import { Twillingate, type InitOptions } from "./twillingate";
 import { tagOptions } from "./factory";
 import { runtime } from "./runtime";
 import { resetVitalsLoader, type VitalsReport } from "./vitals-loader";
-import { storedEvents } from "./test-helpers";
+import { type Sent, drain, storedEvents } from "./test-helpers";
 
 vi.mock("./origin", () => ({
   ORIGIN: "https://collector.example.com",
@@ -14,10 +14,6 @@ vi.mock("./origin", () => ({
 }));
 
 const VITALS_SRC = "https://collector.example.com/js/twillingate-vitals.js";
-
-interface Sent {
-  body: { key: string; attributes: Record<string, unknown>; events: Array<Record<string, unknown>> };
-}
 
 let sent: Sent[];
 let reporters: VitalsReport[];
@@ -35,11 +31,6 @@ let nextId = 0;
 // same id is web-vitals re-reporting the same metric).
 function report(name: "LCP" | "INP" | "CLS" | "FCP" | "TTFB", value: number, id = `v6-${++nextId}`): void {
   for (const r of reporters) r({ name, value, id });
-}
-
-async function drain(): Promise<void> {
-  await vi.runAllTimersAsync();
-  await vi.waitFor(() => {});
 }
 
 // Every stored measure, with the batch's key, the event's top-level fields

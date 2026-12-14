@@ -144,30 +144,36 @@ func TestQueryErrors(t *testing.T) {
 	}
 }
 
-func TestRetryAfterUnparseable(t *testing.T) {
-	c := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Retry-After", "soon")
-		w.WriteHeader(503)
-		w.Write(fixture(t, "error_busy.json"))
-	}))
-	_, err := c.Query(context.Background(), Request{})
-	var e *Error
-	if !errors.As(err, &e) || e.RetryAfter != 0 || e.Kind != KindBusy {
-		t.Errorf("err = %v", err)
-	}
-}
-
-func TestErrorWithoutJSONBody(t *testing.T) {
-	c := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "bad gateway", 502)
-	}))
-	_, err := c.Query(context.Background(), Request{})
-	var e *Error
-	if !errors.As(err, &e) || e.Status != 502 || e.Kind != KindInternal || e.Message != "bad gateway" {
-		t.Errorf("err = %v", err)
-	}
-	if e.Error() == "" {
-		t.Error("empty Error string")
+// TestQueryErrorsOffProtocol: an answer that is not quite the protocol's
+// still comes back as an Error: a Retry-After that is no number of seconds
+// reads as none, and a body that is not the error JSON (a proxy's, say)
+// is the message, its kind told from the status.
+func TestQueryErrorsOffProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		retry   string
+		body    []byte
+		kind    Kind
+		message string // "" for the fixture's own
+	}{
+		{"Retry-After is not seconds", 503, "soon", fixture(t, "error_busy.json"), KindBusy, ""},
+		{"no JSON body", 502, "", []byte("bad gateway\n"), KindInternal, "bad gateway"},
+		{"a 504 with no JSON body", 504, "", []byte("gateway timeout\n"), KindTimeout, "gateway timeout"},
+	} {
+		c := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if tc.retry != "" {
+				w.Header().Set("Retry-After", tc.retry)
+			}
+			w.WriteHeader(tc.status)
+			w.Write(tc.body)
+		}))
+		_, err := c.Query(context.Background(), Request{})
+		var e *Error
+		if !errors.As(err, &e) || e.Status != tc.status || e.Kind != tc.kind || e.RetryAfter != 0 || e.Error() == "" ||
+			(tc.message != "" && e.Message != tc.message) {
+			t.Errorf("%s: err = %v", tc.name, err)
+		}
 	}
 }
 
@@ -256,18 +262,6 @@ func TestConnectionDroppedMidFlight(t *testing.T) {
 		panic(http.ErrAbortHandler)
 	}))
 	if _, err := c.Query(context.Background(), Request{}); !errors.Is(err, ErrUnavailable) {
-		t.Errorf("err = %v", err)
-	}
-}
-
-// TestTimeoutWithoutJSONBody: a 504 whose body names no kind is a timeout.
-func TestTimeoutWithoutJSONBody(t *testing.T) {
-	c := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "gateway timeout", http.StatusGatewayTimeout)
-	}))
-	_, err := c.Query(context.Background(), Request{})
-	var e *Error
-	if !errors.As(err, &e) || e.Status != 504 || e.Kind != KindTimeout || e.Message != "gateway timeout" {
 		t.Errorf("err = %v", err)
 	}
 }

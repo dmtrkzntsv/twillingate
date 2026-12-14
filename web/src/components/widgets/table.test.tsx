@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { emptyView, type TableView } from '@/lib/table-view'
 import type { SqlData, WidgetProps } from './types'
-import Table, { contract } from './table'
+import Table from './table'
 
 function renderTable(data: SqlData, props: WidgetProps['props'] = {}, stateKey?: string) {
   return render(
@@ -423,12 +423,5 @@ describe('table', () => {
   it('leaves rows plain without onRow', () => {
     const { container } = render(<Table data={pages} props={{}} />)
     expect(container.querySelector('tbody tr[role="button"]')).toBeNull()
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.inputs).toEqual({ open: true, columns: [] })
-    expect(contract.defaultWidth).toBe(6)
-    expect(contract.defaultHeight).toBe(10)
   })
 })

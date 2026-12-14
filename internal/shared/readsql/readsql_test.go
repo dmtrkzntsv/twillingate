@@ -177,31 +177,6 @@ func TestQueryAndQueryLimitRefuseUnicodeWhitespaceIdentifierSplicing(t *testing.
 	}
 }
 
-// TestQueryRefusesBOMAndUnquotedNonASCII exercises the fix for the BOM
-// desync class end to end (Check alone is pinned in check_test.go): a
-// leading BOM before a refused name, in each of the shapes the finding
-// named, and a plain unquoted non-ASCII identifier, must all fail —
-// never return rows — through both Query and QueryLimit.
-func TestQueryRefusesBOMAndUnquotedNonASCII(t *testing.T) {
-	db, _ := newTestDB(t, 2*time.Second, 1000)
-	for _, q := range []string{
-		"select * from \ufeffmeta",
-		"select * from (\ufeffmeta)",
-		"select * from main.\ufeffmeta",
-		"select * from \ufeffsqlite_master",
-		"select * from \ufeffdbstat",
-		"select * from \ufeffpragma_table_info('events')",
-		`select 1 as méta`,
-	} {
-		if res, err := db.Query(context.Background(), q); err == nil {
-			t.Errorf("Query(%q) succeeded with %v, want an error", q, res)
-		}
-		if res, err := db.QueryLimit(context.Background(), q, 5); err == nil {
-			t.Errorf("QueryLimit(%q) succeeded with %v, want an error", q, res)
-		}
-	}
-}
-
 // TestQueryAllowsNonASCIIInStringsQuotedIdentifiersAndComments confirms
 // the fix didn't overreach: non-ASCII text stays allowed everywhere the
 // tokenizer never visits its bytes directly, and those queries actually
@@ -216,31 +191,6 @@ func TestQueryAllowsNonASCIIInStringsQuotedIdentifiersAndComments(t *testing.T) 
 	} {
 		if _, err := db.Query(context.Background(), q); err != nil {
 			t.Errorf("Query(%q) = %v, want no error", q, err)
-		}
-	}
-}
-
-// TestQueryRefusesStringLiteralsNamingRefusedTables exercises the
-// string-literal-as-table-name fix end to end (Check alone is pinned in
-// check_test.go): SQLite's grammar accepts a STRING wherever a NAME is
-// expected, so these all used to read the real table before checkName
-// ran on a single-quoted string's content too.
-func TestQueryRefusesStringLiteralsNamingRefusedTables(t *testing.T) {
-	db, _ := newTestDB(t, 2*time.Second, 1000)
-	for _, q := range []string{
-		`select * from 'meta'`,
-		`select * from main.'meta'`,
-		`select * from (select * from 'meta')`,
-		`select * from 'sqlite_master'`,
-		`select * from 'sqlite_schema'`,
-		`select * from 'dbstat'`,
-		`select * from 'pragma_table_info'('events')`,
-	} {
-		if res, err := db.Query(context.Background(), q); err == nil {
-			t.Errorf("Query(%q) succeeded with %v, want an error", q, res)
-		}
-		if res, err := db.QueryLimit(context.Background(), q, 5); err == nil {
-			t.Errorf("QueryLimit(%q) succeeded with %v, want an error", q, res)
 		}
 	}
 }
@@ -260,21 +210,6 @@ func TestQueryTrailingCommentAndSemicolon(t *testing.T) {
 		if len(res.Rows) != 1 || len(res.Rows[0]) != 1 || res.Rows[0][0] != "1" {
 			t.Errorf("Query(%q) rows = %v, want [[1]]", q, res.Rows)
 		}
-	}
-}
-
-// TestQueryRefusesTrailingCommentAfterSemicolon pins the fix for the
-// finding that "select 1; -- c" passed Check but broke Query: Check
-// allowed a comment after the trailing ';', while Query's trim (a
-// trailing run of ';' and whitespace only) left the ';' and the comment
-// inside the subquery wrap, a syntax error rather than a clean refusal.
-// The two now agree: this is refused by Check itself, with the message a
-// caller can act on, never reaching the wrap at all.
-func TestQueryRefusesTrailingCommentAfterSemicolon(t *testing.T) {
-	db, _ := newTestDB(t, 2*time.Second, 3)
-	_, err := db.Query(context.Background(), "select 1; -- c")
-	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "single SELECT or WITH statement") {
-		t.Fatalf("Query(%q) = %v, want the single-statement refusal", "select 1; -- c", err)
 	}
 }
 

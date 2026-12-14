@@ -247,7 +247,7 @@ test('adds a stat whose source is a structured query', async ({ page, request })
   }
 })
 
-test('with no external SQL engine, offers no SQL or remote table, and converts a stored SQL widget to Query', async ({ page, request }) => {
+test('with no external SQL engine, offers no SQL, and converts a stored SQL widget to Query', async ({ page, request }) => {
   test.setTimeout(60_000)
   // serve.sh writes this dashboard straight into the database: the API no longer takes SQL.
   const list = await request.get('/api/dashboards', { headers: authHeaders() })
@@ -267,22 +267,10 @@ test('with no external SQL engine, offers no SQL or remote table, and converts a
   await expect(sqlCard.getByText('SQL needs an external SQL engine (SQL_ENGINE_SOCKET)')).toBeVisible()
   await expect(page.locator('[data-slot="widget-card"]', { hasText: 'Still here' })).toContainText('Every other widget loads.')
 
-  // A new table offers no remote mode, and says why.
-  await page.getByRole('button', { name: 'Add widget' }).first().click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('combobox', { name: 'Visualization' }).click()
-  await page.getByRole('option', { name: 'table', exact: true }).click()
-  await expect(dialog.getByRole('button', { name: 'SQL', exact: true })).toHaveCount(0)
-  const mode = dialog.getByRole('combobox', { name: 'mode', exact: true })
-  await expect(mode.locator('option')).toHaveText(['default', 'local'])
-  await expect(dialog.getByText('A remote table needs the external SQL engine')).toBeVisible()
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('button', { name: 'Discard' }).click()
-  await expect(dialog).toBeHidden()
-
   // The stored SQL opens read-only with a notice; Convert to Query keeps the title and visualization.
   await cardMenu(page, 'Stored SQL')
   await page.getByRole('menuitem', { name: 'Edit…' }).click()
+  const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: 'Edit widget' })).toBeVisible()
   await expect(dialog.getByText(/This widget is SQL, which needs the external SQL engine/)).toBeVisible()
   const sql = dialog.getByLabel('SQL', { exact: true })

@@ -8,13 +8,8 @@ import (
 )
 
 func TestOpsRefusalsAreTyped(t *testing.T) {
-	st := testStore(t)
-	reg := New(st, discard())
+	ops, _, _ := newOps(t)
 	ctx := context.Background()
-	if err := reg.Reload(ctx); err != nil {
-		t.Fatal(err)
-	}
-	ops := NewOps(reg, st)
 	blog, err := ops.CreateProject(ctx, "cli", ProjectSpec{Name: "blog"})
 	if err != nil {
 		t.Fatal(err)
@@ -56,9 +51,11 @@ func TestOpsRefusalsAreTyped(t *testing.T) {
 			_, err := ops.UpdateProject(ctx, "cli", ProjectSpec{ID: 404})
 			return err
 		}(),
-		"archive unknown project": ops.ArchiveProject(ctx, "cli", 404),
-		"disable unknown key":     ops.DisableIngestKey(ctx, "cli", blog.ID, "ghost"),
-		"delete unknown project":  ops.DeleteProject(ctx, "cli", 404),
+		"archive unknown project":        ops.ArchiveProject(ctx, "cli", 404),
+		"restore unknown project":        ops.RestoreProject(ctx, "cli", 404),
+		"disable unknown key":            ops.DisableIngestKey(ctx, "cli", blog.ID, "ghost"),
+		"disable key of unknown project": ops.DisableIngestKey(ctx, "cli", 404, "web"),
+		"delete unknown project":         ops.DeleteProject(ctx, "cli", 404),
 	}
 	for name, err := range notFound {
 		if !errors.Is(err, ErrNotFound) {

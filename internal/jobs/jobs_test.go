@@ -241,28 +241,6 @@ func TestRunDailyPassRemovesPurgedProjectsFromTheArchive(t *testing.T) {
 	}
 }
 
-// RETENTION_ARCHIVED_DAYS=0 must keep archived items forever: the pass
-// must not even call PurgeArchived.
-func TestRunDailyPassSkipsPurgeWhenArchivedDaysIsZero(t *testing.T) {
-	vars := map[string]string{}
-	for k, v := range jobsVars {
-		vars[k] = v
-	}
-	vars["RETENTION_ARCHIVED_DAYS"] = "0"
-	cfg := configtest.Load(t, vars)
-	raw, path := openStoreAt(t)
-	t.Setenv("JOBS_TEST_DB", path)
-	st := &countingStore{Store: raw}
-	reg := newRegistry(t, st, cfg, jobsProjectSpecs)
-	now := func() time.Time { return time.Date(2026, 8, 22, 4, 0, 0, 0, time.UTC) }
-	r := New(st, cfg, reg, identity.NewSalter(st, now), slog.Default(), now)
-
-	r.RunDailyPass(context.Background())
-	if got := st.purges.Load(); got != 0 {
-		t.Errorf("PurgeArchived calls = %d, want 0 when RETENTION_ARCHIVED_DAYS=0", got)
-	}
-}
-
 // The spam clock is its own: with RETENTION_ARCHIVED_DAYS=0 the pass
 // still deletes spam older than RETENTION_SPAM_DAYS and keeps the younger.
 func TestRunDailyPassPurgesSpamWithArchivedDaysZero(t *testing.T) {

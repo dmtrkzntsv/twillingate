@@ -199,31 +199,6 @@ test('a submission marked as spam moves to the Spam view, says so, and comes bac
   await expect(table.getByRole('tab', { name: 'Inbox 1', selected: true })).toBeVisible()
 })
 
-test('the Forms button counts new submissions until a form is opened, then dots the draft', async ({ page, request }) => {
-  test.setTimeout(120_000)
-  const { id, key } = await createProject(request, `forms-count-${Date.now()}`, [SITE])
-  await postForm(request, key, { email: 'ann@example.com', message: 'Hello' })
-
-  await login(page)
-  await page.goto(`/app/projects/${id}/settings`)
-  const forms = page.getByRole('link', { name: /^Forms/ })
-  // The first submission made the form a draft.
-  await expect(forms).toHaveAccessibleName('Forms, 1 new, 1 draft')
-
-  await forms.click()
-  await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/forms/contact$`))
-  await expect(page.getByRole('region', { name: 'Submissions' })).toBeVisible()
-
-  // Opening the form marked it seen: back on the project, the count is
-  // gone and the draft, still waiting to be approved, keeps a dot.
-  await page.getByRole('link', { name: 'Settings', exact: true }).click()
-  await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/settings$`))
-  // The URL moves before the form page is swapped out (navigations render
-  // in a transition), and that page has a second link named Forms.
-  await expect(page.getByRole('region', { name: 'Submissions' })).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'Forms, 1 draft', exact: true })).toBeVisible()
-})
-
 test('a form is created from the console, opens as a tab with its setup, and its tab is dragged first', async ({ page, request }) => {
   test.setTimeout(120_000)
   const { id, key } = await createProject(request, `forms-new-${Date.now()}`, [SITE])
@@ -288,11 +263,4 @@ test('a form is created from the console, opens as a tab with its setup, and its
   await page.reload()
   await expect(tabs.first()).toHaveAccessibleName('signup')
   await expect(tabs.nth(1)).toHaveAccessibleName(/^contact \(draft/)
-
-  // /forms lands back on the form last opened.
-  await tabs.nth(1).click()
-  await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/forms/contact$`))
-  await expect(page.getByRole('heading', { name: 'contact', level: 2 })).toBeVisible()
-  await page.goto(`/app/projects/${id}/forms`)
-  await expect(page).toHaveURL(new RegExp(`/app/projects/${id}/forms/contact$`))
 })

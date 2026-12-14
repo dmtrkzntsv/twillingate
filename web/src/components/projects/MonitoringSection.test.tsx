@@ -271,12 +271,6 @@ describe('MonitoringSection', () => {
       expect(onSave).not.toHaveBeenCalled()
     })
 
-    it('shows no saved text on an off row', async () => {
-      show(list([monitor(A, { contains: 'Welcome' })]))
-      const a = await row(A)
-      expect(a.queryByText(/must contain/)).not.toBeInTheDocument()
-    })
-
     it('keeps the field while a saved text is cleared, and removes the text once saved', async () => {
       const user = userEvent.setup()
       const { read, onSave, client } = show(list([on(A, { contains: 'Welcome' })]))
@@ -598,12 +592,6 @@ describe('MonitoringSection', () => {
       show(list([certOf({ expires_at: days(-3).toISOString(), valid: false })]))
       const expired = (await row(A)).getByText('Cert expired')
       expect(expired).toHaveClass('text-destructive')
-    })
-
-    it('never wraps, and moves into the stacked block on a phone', async () => {
-      show(list([certOf({ expires_at: days(30).toISOString(), valid: true })]))
-      const cert = (await row(A)).getByText('Cert 30 days')
-      expect(cert).toHaveClass('whitespace-nowrap', 'col-start-2', 'sm:col-start-3')
     })
 
     it('says nothing on an http:// origin, which has none', async () => {

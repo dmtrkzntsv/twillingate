@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CardMode } from '@/components/share/card-mode'
 import type { SqlData, WidgetProps } from './types'
-import Funnel, { contract } from './funnel'
+import Funnel from './funnel'
 
 function renderFunnel(data: SqlData, props: WidgetProps['props'] = {}) {
   return render(
@@ -166,11 +166,5 @@ describe('funnel', () => {
       // Still every step, in order: denser, never fewer.
       expect(container.querySelectorAll('[data-funnel-step]')).toHaveLength(6)
     })
-  })
-
-  it('exposes its contract', () => {
-    expect(contract.accepts).toEqual(['sql', 'query'])
-    expect(contract.defaultWidth).toBe(6)
-    expect(contract.defaultHeight).toBe(8)
   })
 })

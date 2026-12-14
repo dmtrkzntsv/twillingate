@@ -5,86 +5,60 @@ import (
 	"testing"
 )
 
-func TestNormalizeOS(t *testing.T) {
-	cases := map[string]struct {
-		want string
-		ok   bool
-	}{
-		"ios": {"ios", true}, "iOS": {"ios", true}, " macOS ": {"macos", true},
-		"Chrome OS": {"chromeos", true}, "chrome-os": {"chromeos", true},
-		"HarmonyOS": {"harmonyos", true}, "PlayStation": {"playstation", true},
-		"other":   {"other", true},   // sent deliberately: legitimate, never warned
-		"unknown": {"unknown", true}, // same
-		"":        {"unknown", true}, // absent: nothing to validate
-		"   ":     {"unknown", true},
-		"haiku":   {"other", false}, // present but outside the vocabulary
-		"iOS 17":  {"other", false},
-		"ubuntu":  {"other", false}, // distributions are not OSes
-	}
-	for in, c := range cases {
-		got, ok := NormalizeOS(in)
-		if got != c.want || ok != c.ok {
-			t.Errorf("NormalizeOS(%q) = (%q, %v), want (%q, %v)", in, got, ok, c.want, c.ok)
-		}
-	}
-}
-
-func TestNormalizeBrowser(t *testing.T) {
-	cases := map[string]struct {
-		want string
-		ok   bool
-	}{
-		"Chrome": {"chrome", true}, "safari": {"safari", true}, "Edge": {"edge", true},
-		"Samsung Internet": {"samsung_internet", true}, "samsung-internet": {"samsung_internet", true},
-		"brave": {"brave", true}, "DuckDuckGo": {"duckduckgo", true},
-		"other": {"other", true}, "": {"unknown", true},
-		"netscape": {"other", false}, "Chrome 126": {"other", false},
-	}
-	for in, c := range cases {
-		got, ok := NormalizeBrowser(in)
-		if got != c.want || ok != c.ok {
-			t.Errorf("NormalizeBrowser(%q) = (%q, %v), want (%q, %v)", in, got, ok, c.want, c.ok)
-		}
-	}
-}
-
-func TestNormalizeDevice(t *testing.T) {
-	cases := map[string]struct {
-		want string
-		ok   bool
-	}{
-		"desktop": {"desktop", true}, "Mobile": {"mobile", true}, "tablet": {"tablet", true},
-		"wearable": {"wearable", true}, "XR": {"xr", true},
-		"other": {"other", true}, "": {"unknown", true},
-		"phablet": {"other", false}, "tv": {"other", false},
-	}
-	for in, c := range cases {
-		got, ok := NormalizeDevice(in)
-		if got != c.want || ok != c.ok {
-			t.Errorf("NormalizeDevice(%q) = (%q, %v), want (%q, %v)", in, got, ok, c.want, c.ok)
-		}
-	}
-}
-
+// TestNormalize: each vocabulary's normalizer lower-cases and folds the
+// spellings it knows; ok is false for a value present but outside the
+// vocabulary.
+//
 // $platform is open but bounded: the same shape as $kind, applied after
 // lower-casing so a client sending iOS records ios rather than being
 // dropped. There is no other: every well-formed token is a value, so the
 // only failure is "no usable value", which unknown says.
-func TestNormalizePlatform(t *testing.T) {
-	cases := map[string]struct {
+func TestNormalize(t *testing.T) {
+	type answer struct {
 		want string
 		ok   bool
-	}{
-		"web": {"web", true}, "iOS": {"ios", true}, " Electron ": {"electron", true},
-		"quest_2": {"quest_2", true}, "unknown": {"unknown", true},
-		"":              {"unknown", true},
-		"Bad Platform!": {"unknown", false}, "9lives": {"unknown", false},
-		"averyveryverylongplatformname": {"unknown", false},
 	}
-	for in, c := range cases {
-		got, ok := NormalizePlatform(in)
-		if got != c.want || ok != c.ok {
-			t.Errorf("NormalizePlatform(%q) = (%q, %v), want (%q, %v)", in, got, ok, c.want, c.ok)
+	for name, v := range map[string]struct {
+		normalize func(string) (string, bool)
+		cases     map[string]answer
+	}{
+		"OS": {NormalizeOS, map[string]answer{
+			"ios": {"ios", true}, "iOS": {"ios", true}, " macOS ": {"macos", true},
+			"Chrome OS": {"chromeos", true}, "chrome-os": {"chromeos", true},
+			"HarmonyOS": {"harmonyos", true}, "PlayStation": {"playstation", true},
+			"other":   {"other", true},   // sent deliberately: legitimate, never warned
+			"unknown": {"unknown", true}, // same
+			"":        {"unknown", true}, // absent: nothing to validate
+			"   ":     {"unknown", true},
+			"haiku":   {"other", false}, // present but outside the vocabulary
+			"iOS 17":  {"other", false},
+			"ubuntu":  {"other", false}, // distributions are not OSes
+		}},
+		"Browser": {NormalizeBrowser, map[string]answer{
+			"Chrome": {"chrome", true}, "safari": {"safari", true}, "Edge": {"edge", true},
+			"Samsung Internet": {"samsung_internet", true}, "samsung-internet": {"samsung_internet", true},
+			"brave": {"brave", true}, "DuckDuckGo": {"duckduckgo", true},
+			"other": {"other", true}, "": {"unknown", true},
+			"netscape": {"other", false}, "Chrome 126": {"other", false},
+		}},
+		"Device": {NormalizeDevice, map[string]answer{
+			"desktop": {"desktop", true}, "Mobile": {"mobile", true}, "tablet": {"tablet", true},
+			"wearable": {"wearable", true}, "XR": {"xr", true},
+			"other": {"other", true}, "": {"unknown", true},
+			"phablet": {"other", false}, "tv": {"other", false},
+		}},
+		"Platform": {NormalizePlatform, map[string]answer{
+			"web": {"web", true}, "iOS": {"ios", true}, " Electron ": {"electron", true},
+			"quest_2": {"quest_2", true}, "unknown": {"unknown", true},
+			"":              {"unknown", true},
+			"Bad Platform!": {"unknown", false}, "9lives": {"unknown", false},
+			"averyveryverylongplatformname": {"unknown", false},
+		}},
+	} {
+		for in, c := range v.cases {
+			if got, ok := v.normalize(in); got != c.want || ok != c.ok {
+				t.Errorf("Normalize%s(%q) = (%q, %v), want (%q, %v)", name, in, got, ok, c.want, c.ok)
+			}
 		}
 	}
 }
