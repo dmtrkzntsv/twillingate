@@ -282,8 +282,9 @@ self-chosen token must not contain `?`.
 
 ### Connect a client
 
-Until the first project exists, the console's Projects page shows these steps
-with the server's own `/mcp` address.
+The console shows these steps with the server's own `/mcp` address under
+**Connect agent** in the sidebar (`/app/connect`), and on the Projects page
+until the first project exists.
 
 - **claude.ai, Claude Desktop:** Settings → Connectors → **Add custom
   connector**, URL `https://twillingate.example.com/mcp`, client id and

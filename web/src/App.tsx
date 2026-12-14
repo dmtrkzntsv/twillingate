@@ -9,6 +9,7 @@ import { useOnline } from '@/hooks/use-online'
 import { currentAppPath, onUnauthorized } from '@/lib/auth'
 import Archive from '@/pages/Archive'
 import Callback from '@/pages/Callback'
+import Connect from '@/pages/Connect'
 import Dashboard from '@/pages/Dashboard'
 import ComponentsGallery from '@/pages/gallery/ComponentsGallery'
 import DashboardsGallery from '@/pages/gallery/DashboardsGallery'
@@ -167,6 +168,14 @@ function App() {
             element={
               <OnlineOnly>
                 <Shares />
+              </OnlineOnly>
+            }
+          />
+          <Route
+            path="/connect"
+            element={
+              <OnlineOnly>
+                <Connect />
               </OnlineOnly>
             }
           />

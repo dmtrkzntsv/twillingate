@@ -27,7 +27,7 @@ const MONTH = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC'
  * `/projects`: every live project as a card with its last 30 days, the
  * server's events by month, and New project. Cards drag to a new order, the one every project
  * list shows; archived projects keep their place in it and are listed on
- * the Archive page. With none, how to connect an AI agent.
+ * the Archive page. With none, how to connect an AI agent (always on `/connect`).
  */
 export default function Projects() {
   const { data: dash, isPending: dashPending } = useQuery(dashboardsQuery)
@@ -110,7 +110,9 @@ export default function Projects() {
           <LoadError what={statsFailed ? 'usage' : 'keys'} error={(statsFailed ? statsQ.error : keysQ.error)!} onRetry={retryUsage} />
         )}
         {projectsData && active.length === 0 && !dashPending && (
-          <ConnectAgentGuide consoleURL={dash?.console_url} />
+          <ConnectAgentGuide consoleURL={dash?.console_url}>
+            <p className="text-sm text-muted-foreground">Prefer to do it by hand? Use New project above.</p>
+          </ConnectAgentGuide>
         )}
         <DndContext collisionDetection={closestCenter} {...context}>
           <SortableContext items={order} strategy={rectSortingStrategy}>
