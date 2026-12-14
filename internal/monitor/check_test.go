@@ -9,13 +9,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/dmtrkzntsv/twillingate/internal/shared/egress"
 	"github.com/dmtrkzntsv/twillingate/internal/store"
 	"time"
 )
@@ -39,7 +39,7 @@ func (f fakeResolver) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr
 // loopbackClient reaches httptest servers: the guard admits loopback only.
 func loopbackClient(t *testing.T) *http.Client {
 	t.Helper()
-	return newClient(&guard{resolver: net.DefaultResolver, allowLoopback: true}, nil)
+	return newClient(&egress.Guard{Resolver: net.DefaultResolver, AllowLoopback: true}, nil)
 }
 
 func anyOrigin(string) bool { return true }
@@ -79,7 +79,7 @@ func TestCheckUp(t *testing.T) {
 }
 
 func TestReasonDNS(t *testing.T) {
-	c := newClient(&guard{resolver: fakeResolver{}}, nil)
+	c := newClient(&egress.Guard{Resolver: fakeResolver{}}, nil)
 	res := checkURL(t, c, "https://nowhere.example", "", anyOrigin)
 	if res.Up || res.Reason != "dns" || res.Status != 0 || res.Error == "" || res.Answered || res.Redirects != 0 {
 		t.Fatalf("got %+v, want dns: down, unanswered, 0 redirects", res)
@@ -276,14 +276,14 @@ func TestRedirectsCounted(t *testing.T) {
 func TestPrivateAddressBlocked(t *testing.T) {
 	for _, ip := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "::1",
 		"192.168.1.1", "172.16.0.1", "fc00::1", "fe80::1", "0.0.0.0", "::", "224.0.0.1", "::ffff:10.0.0.1", "64:ff9b::a00:1", "255.255.255.255"} {
-		c := newClient(&guard{resolver: fakeResolver{"site.example": {ip}}}, nil)
+		c := newClient(&egress.Guard{Resolver: fakeResolver{"site.example": {ip}}}, nil)
 		res := checkURL(t, c, "http://site.example", "", anyOrigin)
 		if res.Up || res.Reason != "blocked" {
 			t.Errorf("%s: got %+v, want blocked", ip, res)
 		}
 	}
 	// An address literal in the origin is guarded too.
-	c := newClient(&guard{resolver: fakeResolver{}}, nil)
+	c := newClient(&egress.Guard{Resolver: fakeResolver{}}, nil)
 	for _, literal := range []string{"http://10.0.0.1", "http://[fd00::1%25x]", "http://[fe80::1%25eth0]"} {
 		if res := checkURL(t, c, literal, "", anyOrigin); res.Reason != "blocked" {
 			t.Errorf("literal %s: got %+v, want blocked", literal, res)
@@ -299,50 +299,9 @@ func TestBlockedRedirectHop(t *testing.T) {
 	}))
 	defer site.Close()
 	r := fakeResolver{"internal.example": {"10.1.2.3"}}
-	c := newClient(&guard{resolver: r, allowLoopback: true}, nil)
+	c := newClient(&egress.Guard{Resolver: r, AllowLoopback: true}, nil)
 	if res := checkURL(t, c, site.URL, "", anyOrigin); res.Reason != "blocked" {
 		t.Errorf("got %+v, want blocked", res)
-	}
-}
-
-func TestSpecialPurposeAddresses(t *testing.T) {
-	for _, tc := range []struct {
-		ip      string
-		blocked bool
-	}{
-		{"0.1.2.3", true}, {"10.0.0.1", true}, {"100.64.0.1", true}, {"100.127.255.254", true},
-		{"127.0.0.1", true}, {"169.254.169.254", true}, {"172.16.0.1", true}, {"172.31.255.1", true},
-		{"192.0.0.8", true}, {"192.0.2.1", true}, {"192.88.99.1", true}, {"192.168.1.1", true},
-		{"198.18.0.1", true}, {"198.19.255.1", true}, {"198.51.100.7", true}, {"203.0.113.9", true},
-		{"224.0.0.1", true}, {"239.255.255.250", true}, {"240.0.0.1", true}, {"255.255.255.255", true},
-		{"::", true}, {"::1", true}, {"::ffff:10.0.0.1", true}, {"::ffff:127.0.0.1", true},
-		{"::10.0.0.1", true}, {"::127.0.0.1", true},
-		{"64:ff9b::a00:1", true}, {"64:ff9b::7f00:1", true}, {"64:ff9b:1::a00:1", true}, {"64:ff9b:1::5db8:d822", true},
-		{"100::1", true}, {"2001::1", true}, {"2001:1ff::1", true}, {"2001:db8::1", true}, {"3fff::1", true},
-		// 6to4 is deprecated: blocked whatever the embedded gateway, since the
-		// host behind it (the low bits here) is not what is judged.
-		{"2002:a00:1::1", true}, {"2002:c0a8:101::1", true}, {"2002:808:808::1", true}, {"2002:808:808::a00:1", true},
-		// A zone hides nothing: Prefix.Contains is false for any zoned address.
-		{"fd00::1%x", true}, {"fe80::1%eth0", true}, {"::1%lo", true}, {"ff02::1%eth0", true},
-		{"fc00::1", true}, {"fd12:3456::1", true}, {"fe80::1", true}, {"fec0::1", true}, {"ff02::1", true},
-		// public
-		{"93.184.216.34", false}, {"8.8.8.8", false}, {"100.128.0.1", false}, {"172.32.0.1", false},
-		{"192.0.1.1", false}, {"198.20.0.1", false}, {"223.255.255.1", false},
-		{"2606:2800:220:1::1", false}, {"2001:4860:4860::8888", false}, {"2a00:1450::1", false},
-		{"::ffff:8.8.8.8", false}, {"64:ff9b::808:808", false}, {"::8.8.8.8", false},
-	} {
-		if got := blocked(mustAddr(t, tc.ip), false); got != tc.blocked {
-			t.Errorf("%s: blocked %v, want %v", tc.ip, got, tc.blocked)
-		}
-	}
-}
-
-func TestPublicAddressPassesGuard(t *testing.T) {
-	if blocked(mustAddr(t, "127.0.0.1"), true) {
-		t.Error("loopback blocked with allowLoopback")
-	}
-	if !blocked(mustAddr(t, "10.0.0.1"), true) {
-		t.Error("private allowed with allowLoopback")
 	}
 }
 
@@ -365,55 +324,13 @@ func TestTLSConfigNotShared(t *testing.T) {
 	}
 }
 
-func mustAddr(t *testing.T, s string) netip.Addr {
-	t.Helper()
-	a, err := netip.ParseAddr(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return a
-}
-
-func TestControlRefusesPrivate(t *testing.T) {
-	g := &guard{}
-	if err := g.control("tcp4", "10.0.0.1:80", nil); err == nil {
-		t.Error("10.0.0.1 passed control")
-	}
-	if err := g.control("tcp4", "93.184.216.34:443", nil); err != nil {
-		t.Errorf("public address refused: %v", err)
-	}
-	if err := g.control("tcp4", "garbage", nil); err == nil {
-		t.Error("unparsable address passed control")
-	}
-}
-
-func TestAttemptDeadline(t *testing.T) {
-	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		remaining time.Duration
-		left      int
-		want      time.Duration
-	}{
-		{10 * time.Second, 1, 10 * time.Second}, // the last address takes what is left
-		{10 * time.Second, 2, 5 * time.Second},
-		{9 * time.Second, 3, 3 * time.Second},
-		{10 * time.Second, 10, time.Second}, // an even share, however many
-		{2 * time.Second, 2, time.Second},   // a short budget is not eaten by the first address
-		{-time.Second, 2, -time.Second},     // already past: nothing to share
-	} {
-		if got := attemptDeadline(now, now.Add(tc.remaining), tc.left); !got.Equal(now.Add(tc.want)) {
-			t.Errorf("%v over %d: %v, want %v", tc.remaining, tc.left, got.Sub(now), tc.want)
-		}
-	}
-}
-
 // deadFirst resolves site.example to two public addresses: the first never
 // answers, as a blackholed one does, and the second reaches serverAddr.
-func deadFirst(serverAddr string, budget time.Duration) *guard {
-	return &guard{
-		resolver: fakeResolver{"site.example": {"93.184.216.34", "93.184.216.35"}},
-		budget:   budget,
-		dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+func deadFirst(serverAddr string, budget time.Duration) *egress.Guard {
+	return &egress.Guard{
+		Resolver: fakeResolver{"site.example": {"93.184.216.34", "93.184.216.35"}},
+		Budget:   budget,
+		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if strings.HasPrefix(addr, "93.184.216.34:") {
 				<-ctx.Done()
 				return nil, ctx.Err()
@@ -465,7 +382,7 @@ func TestSilentHostIsClosedByTheClient(t *testing.T) {
 	for _, scheme := range []string{"http", "https"} {
 		t.Run(scheme, func(t *testing.T) {
 			addr, closed := silentListener(t)
-			g := &guard{resolver: net.DefaultResolver, allowLoopback: true, budget: time.Second}
+			g := &egress.Guard{Resolver: net.DefaultResolver, AllowLoopback: true, Budget: time.Second}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second) // the dial is detached from it anyway
 			defer cancel()
 			start := time.Now()
@@ -525,80 +442,6 @@ func TestShortBudgetLeavesTimeForTheNextAddress(t *testing.T) {
 	}
 }
 
-// resolverFunc answers lookups with a function.
-type resolverFunc func(ctx context.Context, host string) ([]net.IPAddr, error)
-
-func (f resolverFunc) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
-	return f(ctx, host)
-}
-
-// http.Transport hands its dial a context with no deadline, so a lookup must
-// get the budget too: a slow one must not outlive the check, holding a worker.
-func TestDialBudgetBoundsTheLookup(t *testing.T) {
-	var deadlined bool
-	g := &guard{budget: 50 * time.Millisecond, resolver: resolverFunc(func(ctx context.Context, _ string) ([]net.IPAddr, error) {
-		_, deadlined = ctx.Deadline()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(5 * time.Second):
-			return nil, errors.New("the lookup was not cut short")
-		}
-	})}
-	start := time.Now()
-	_, err := g.DialContext(context.Background(), "tcp", "site.example:443")
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("err = %v, want the budget's deadline", err)
-	}
-	if !deadlined {
-		t.Error("the lookup's context had no deadline")
-	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("took %v, want about the 50 ms budget", d)
-	}
-}
-
-// The lookup and the connections share one deadline: what the lookup took is
-// not given back to them.
-func TestDialLookupSharesTheDeadlineWithTheConnections(t *testing.T) {
-	var lookup, attempt time.Time
-	g := &guard{
-		budget: time.Minute,
-		resolver: resolverFunc(func(ctx context.Context, _ string) ([]net.IPAddr, error) {
-			lookup, _ = ctx.Deadline()
-			return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
-		}),
-		dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			attempt, _ = ctx.Deadline()
-			return nil, errors.New("refused")
-		},
-	}
-	if _, err := g.DialContext(context.Background(), "tcp", "site.example:443"); err == nil {
-		t.Fatal("dialed")
-	}
-	if lookup.IsZero() || !attempt.Equal(lookup) {
-		t.Errorf("lookup's deadline %v, the only attempt's %v: want one and the same", lookup, attempt)
-	}
-}
-
-// A context's own deadline stands: the budget does not extend or replace it.
-func TestDialKeepsTheContextsDeadline(t *testing.T) {
-	want := time.Now().Add(time.Hour)
-	ctx, cancel := context.WithDeadline(context.Background(), want)
-	defer cancel()
-	var got time.Time
-	g := &guard{budget: time.Millisecond, resolver: resolverFunc(func(ctx context.Context, _ string) ([]net.IPAddr, error) {
-		got, _ = ctx.Deadline()
-		return nil, errors.New("no")
-	})}
-	if _, err := g.DialContext(ctx, "tcp", "site.example:443"); err == nil {
-		t.Fatal("dialed")
-	}
-	if !got.Equal(want) {
-		t.Errorf("lookup's deadline %v, want %v", got, want)
-	}
-}
-
 // serverDetails finds an address or a port in a check's error, which customers
 // read: the server's resolver or its own side of a connection must not show.
 var serverDetails = regexp.MustCompile(`\d+\.\d+\.\d+\.\d+|\[?[0-9a-f]*:[0-9a-f:]+\]?|:\d+|\bdial\b|\btcp\b`)
@@ -643,7 +486,7 @@ func TestCheckErrorsNameNoServerDetails(t *testing.T) {
 	}()
 	for _, c := range []struct {
 		name, origin string
-		resolver     resolver
+		resolver     egress.Resolver
 		reason       string
 		want         string // the availability check's
 		wantCert     string // the certificate read's, of https:// on the same address
@@ -654,7 +497,7 @@ func TestCheckErrorsNameNoServerDetails(t *testing.T) {
 		{"dropped", "http://" + drop.Addr().String(), nil, ReasonConnect, "connection failed", "TLS handshake failed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			g := &guard{resolver: c.resolver, allowLoopback: true}
+			g := &egress.Guard{Resolver: c.resolver, AllowLoopback: true}
 			res := Check(context.Background(), newClient(g, nil), c.origin, store.MonitorExpect{}, func(string) bool { return true })
 			if res.Reason != c.reason || res.Error != c.want {
 				t.Errorf("check = %q %q, want %q %q", res.Reason, res.Error, c.reason, c.want)

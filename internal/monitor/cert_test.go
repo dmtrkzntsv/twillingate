@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/dmtrkzntsv/twillingate/internal/shared/egress"
 )
 
 func discardLog() *log.Logger { return log.New(io.Discard, "", 0) }
@@ -22,7 +24,7 @@ func TestCertState(t *testing.T) {
 	srv.Config.ErrorLog = discardLog()
 	defer srv.Close()
 	leaf := srv.Certificate()
-	g := &guard{resolver: net.DefaultResolver, allowLoopback: true}
+	g := &egress.Guard{Resolver: net.DefaultResolver, AllowLoopback: true}
 	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	ctx := context.Background()
 
@@ -59,7 +61,7 @@ func TestCertState(t *testing.T) {
 	}
 
 	// A private address is refused by the same guard.
-	st = checkCert(ctx, &guard{resolver: fakeResolver{"x.example": {"10.0.0.1"}}}, nil, "https://x.example", now)
+	st = checkCert(ctx, &egress.Guard{Resolver: fakeResolver{"x.example": {"10.0.0.1"}}}, nil, "https://x.example", now)
 	if st.Valid || st.Error == "" || st.ExpiresAt != "" {
 		t.Errorf("blocked: got %+v", st)
 	}
@@ -135,7 +137,7 @@ func TestCertInternationalizedHost(t *testing.T) {
 	srv.StartTLS()
 	defer srv.Close()
 	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
-	g := &guard{resolver: fakeResolver{"xn--bcher-kva.de": {"127.0.0.1"}}, allowLoopback: true}
+	g := &egress.Guard{Resolver: fakeResolver{"xn--bcher-kva.de": {"127.0.0.1"}}, AllowLoopback: true}
 	ctx := context.Background()
 	// The test certificate is trusted here, so the one thing wrong with it
 	// is its name: crypto/x509 reports an unknown authority before a name

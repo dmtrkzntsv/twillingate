@@ -43,6 +43,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dmtrkzntsv/twillingate/internal/inbox"
+	"github.com/dmtrkzntsv/twillingate/internal/shared/egress"
 	"github.com/dmtrkzntsv/twillingate/internal/shared/maindomain"
 	"github.com/dmtrkzntsv/twillingate/internal/store"
 )
@@ -119,7 +120,7 @@ type Runner struct {
 	step     time.Duration
 	now      func() time.Time
 
-	guard  *guard
+	guard  *egress.Guard
 	roots  *x509.CertPool
 	client *http.Client
 	rdap   *rdap
@@ -176,7 +177,7 @@ func certKey(m store.Monitor) readKey { return readKey{m.ProjectID, "cert", m.Or
 
 // options are the test seams.
 type options struct {
-	resolver      resolver
+	resolver      egress.Resolver
 	allowLoopback bool
 	roots         *x509.CertPool
 	bootstrapURL  string
@@ -204,14 +205,14 @@ func newRunner(st Store, origins Origins, log EventLog, interval time.Duration, 
 	if o.timeout <= 0 {
 		o.timeout = defaultTimeout
 	}
-	g := &guard{resolver: o.resolver, allowLoopback: o.allowLoopback, budget: o.timeout}
+	g := &egress.Guard{Resolver: o.resolver, AllowLoopback: o.allowLoopback, Budget: o.timeout}
 	client := newClient(g, o.roots)
 	r := &Runner{
 		st: st, origins: origins, log: log, logger: logger,
 		interval: interval, timeout: o.timeout, step: tickStep, now: o.now,
 		alerts: noAlerts{},
 		guard:  g, roots: o.roots, client: client,
-		rdap:    &rdap{client: newClient(&guard{resolver: o.resolver, allowLoopback: o.allowLoopback, budget: rdapTimeout}, o.roots), bootstrapURL: o.bootstrapURL, now: o.now},
+		rdap:    &rdap{client: newClient(&egress.Guard{Resolver: o.resolver, AllowLoopback: o.allowLoopback, Budget: rdapTimeout}, o.roots), bootstrapURL: o.bootstrapURL, now: o.now},
 		sem:     make(chan struct{}, workers),
 		readSem: make(chan struct{}, readWorkers),
 		slots:   map[monitorKey]bool{}, manuals: map[monitorKey]bool{}, reads: map[readKey]bool{}, readLocks: map[readKey]chan struct{}{},
