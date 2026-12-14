@@ -359,6 +359,21 @@ describe('Shares link', () => {
 
 })
 
+describe('MCP link', () => {
+  it('leads to /mcp and is active there', () => {
+    renderWithProviders(
+      <MemoryRouter initialEntries={['/mcp']}>
+        <SidebarProvider>
+          <AppSidebar dashboards={[]} currentId={0} />
+        </SidebarProvider>
+      </MemoryRouter>
+    )
+    const link = screen.getByRole('link', { name: 'MCP' })
+    expect(link).toHaveAttribute('href', '/mcp')
+    expect(link).toHaveAttribute('data-active', 'true')
+  })
+})
+
 describe('Dashboards group', () => {
   const dashboards = [
     { dashboard_id: 1, title: 'Views', owner: 'system' as const, group_id: 1, widgets: 1, sidebar: true, project_tab: false },
@@ -400,12 +415,13 @@ describe('Dashboards group', () => {
 })
 
 describe('AppSidebar footer', () => {
-  it('holds Shares, Gallery, then Archive, above Log out', () => {
+  it('holds Shares, MCP, Gallery, then Archive, above Log out', () => {
     sessionStorage.setItem('twillingate.token', 'pasted')
     renderSidebar([{ dashboard_id: 1, title: 'Views', owner: 'system', group_id: 1, widgets: 1, sidebar: true, project_tab: false }])
     const footer = document.querySelector('[data-sidebar="footer"]') as HTMLElement
     const entries = [
       within(footer).getByRole('link', { name: 'Shares' }),
+      within(footer).getByRole('link', { name: 'MCP' }),
       within(footer).getByRole('button', { name: 'Gallery' }),
       within(footer).getByRole('link', { name: 'Archive' }),
       within(footer).getByRole('button', { name: 'Log out' }),

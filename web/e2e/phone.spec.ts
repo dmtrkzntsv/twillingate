@@ -253,6 +253,7 @@ test('no page scrolls sideways on a phone', async ({ page, request }) => {
     `/app/projects/${id}/dashboards/1`,
     `/app/projects/${id}/dashboards/${longId}`,
     '/app/archive',
+    '/app/mcp',
     '/app/gallery/components',
     '/app/gallery/dashboards',
     // The not-found pages: an unknown address, dashboard, project and project tab.

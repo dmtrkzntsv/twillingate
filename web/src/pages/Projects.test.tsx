@@ -228,6 +228,13 @@ describe('Projects', () => {
       expect(within(guide).getByText(/Add twillingate analytics to my site/)).toBeInTheDocument()
     })
 
+    it('reports a failed load of the server address instead of the guide', async () => {
+      vi.spyOn(endpoints, 'dashboards').mockRejectedValue(new Error('dashboards down'))
+      renderPage()
+      expect(await screen.findByText(/Couldn't load the server's address\. dashboards down/)).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'Connect your AI agent' })).not.toBeInTheDocument()
+    })
+
     it('uses the address of the page when the server has no CONSOLE_URL', async () => {
       renderPage()
       const guide = await screen.findByRole('region', { name: 'Connect your AI agent' })

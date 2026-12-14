@@ -15,6 +15,7 @@ import DashboardsGallery from '@/pages/gallery/DashboardsGallery'
 import Home from '@/pages/Home'
 import Inbox from '@/pages/Inbox'
 import Login from '@/pages/Login'
+import Mcp from '@/pages/Mcp'
 import NoSuchPage from '@/pages/NoSuchPage'
 import Project from '@/pages/Project'
 import Projects from '@/pages/Projects'
@@ -167,6 +168,14 @@ function App() {
             element={
               <OnlineOnly>
                 <Shares />
+              </OnlineOnly>
+            }
+          />
+          <Route
+            path="/mcp"
+            element={
+              <OnlineOnly>
+                <Mcp />
               </OnlineOnly>
             }
           />
