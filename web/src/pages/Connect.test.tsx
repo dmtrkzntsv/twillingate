@@ -26,7 +26,14 @@ describe('Connect', () => {
     expect(within(guide).getByText(/Add custom connector/)).toBeInTheDocument()
     expect(within(guide).getByText('claude mcp add --transport http twillingate https://acme.twillingate.app/mcp')).toBeInTheDocument()
     // The page's heading says it; the card does not repeat it, nor point at New project.
-    expect(within(guide).queryByRole('heading', { level: 2 })).not.toBeInTheDocument()
+    expect(within(guide).queryByRole('heading', { name: 'Connect your AI agent' })).not.toBeInTheDocument()
+    expect(within(guide).getByRole('heading', { level: 2, name: '1. Add this address to your agent' })).toBeInTheDocument()
     expect(within(guide).queryByText(/New project above/)).not.toBeInTheDocument()
+  })
+  it('reports a failed load instead of guessing the address from this page', async () => {
+    vi.spyOn(endpoints, 'dashboards').mockRejectedValue(new Error('down'))
+    renderPage()
+    expect(await screen.findByText(/down/)).toBeInTheDocument()
+    expect(screen.queryByText(`${window.location.origin}/mcp`)).not.toBeInTheDocument()
   })
 })

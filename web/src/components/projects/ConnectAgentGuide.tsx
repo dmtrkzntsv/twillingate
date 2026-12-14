@@ -24,6 +24,8 @@ interface Props {
 export default function ConnectAgentGuide({ consoleURL, titled = true, children }: Props) {
   const url = `${consoleURL || window.location.origin}/mcp`
   const signsIn = currentAuthState().kind !== 'token'
+  // The steps sit under the card's h2, or straight under the page's h1.
+  const Step = titled ? 'h3' : 'h2'
   return (
     <section aria-label="Connect your AI agent" className="flex max-w-2xl flex-col gap-4 rounded-lg border p-4">
       {titled && (
@@ -33,7 +35,7 @@ export default function ConnectAgentGuide({ consoleURL, titled = true, children 
         </div>
       )}
       <div className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">1. Add this address to your agent</h3>
+        <Step className="text-sm font-medium">1. Add this address to your agent</Step>
         <CodeBlock value={url} label="Copy MCP address" />
         {signsIn ? (
           <>
@@ -58,7 +60,7 @@ export default function ConnectAgentGuide({ consoleURL, titled = true, children 
         )}
       </div>
       <div className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">2. Ask it to set up your site</h3>
+        <Step className="text-sm font-medium">2. Ask it to set up your site</Step>
         <CodeBlock value={PROMPT} label="Copy prompt" />
       </div>
       {children}
