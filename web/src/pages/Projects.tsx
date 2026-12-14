@@ -30,7 +30,8 @@ const MONTH = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC'
  * the Archive page. With none, how to connect an AI agent (always on `/mcp`).
  */
 export default function Projects() {
-  const { data: dash } = useQuery(dashboardsQuery)
+  const dashQ = useQuery(dashboardsQuery)
+  const { data: dash } = dashQ
   const projectsQ = useQuery(projectsQuery)
   const statsQ = useQuery(usageQuery({}))
   const keysQ = useQuery(keysQuery())
@@ -108,6 +109,9 @@ export default function Projects() {
         )}
         {(statsFailed || keysFailed) && (
           <LoadError what={statsFailed ? 'usage' : 'keys'} error={(statsFailed ? statsQ.error : keysQ.error)!} onRetry={retryUsage} />
+        )}
+        {projectsData && active.length === 0 && dashQ.isError && !dash && (
+          <LoadError what="the server's address" error={dashQ.error} onRetry={() => void dashQ.refetch()} />
         )}
         {projectsData && active.length === 0 && dash && (
           <ConnectAgentGuide consoleURL={dash.console_url}>
