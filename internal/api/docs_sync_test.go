@@ -62,11 +62,6 @@ func readSource(t *testing.T, path string) string {
 	return string(b)
 }
 
-// removedKeys are documented deliberately as NO LONGER existing, so the
-// reverse check below must not treat them as stale. Keeping the note is the
-// point: a stale client sending $url needs to find out why it is rejected.
-var removedKeys = map[string]bool{"$url": true}
-
 // TestDocumentMatchesReservedKeys extracts the reservedKeys map from
 // ingest.go and requires two-way agreement with docs/twillingate.md. An
 // undocumented key is a contract an agent cannot discover; a documented key
@@ -91,7 +86,7 @@ func TestDocumentMatchesReservedKeys(t *testing.T) {
 	// document, which also contains shell variables ($base), illustrative
 	// warnings ($app_ver) and hypothetical future names ($session_start).
 	for _, k := range documentedKeys(t) {
-		if inCode[k] || removedKeys[k] {
+		if inCode[k] {
 			continue
 		}
 		t.Errorf("the reserved-key table lists %s, which ingest.go does not define", k)
@@ -102,16 +97,6 @@ func TestDocumentMatchesReservedKeys(t *testing.T) {
 		}
 		if !strings.Contains(docs.Twillingate, name) {
 			t.Errorf("event name %s missing from docs/twillingate.md", name)
-		}
-	}
-	// A key the server removed must stay documented as removed, so a stale
-	// client can find out why its pageviews are rejected.
-	for k := range removedKeys {
-		if inCode[k] {
-			t.Errorf("%s is in reservedKeys again — drop it from removedKeys", k)
-		}
-		if !strings.Contains(docs.Twillingate, k) {
-			t.Errorf("docs/twillingate.md must keep explaining that %s was removed", k)
 		}
 	}
 }

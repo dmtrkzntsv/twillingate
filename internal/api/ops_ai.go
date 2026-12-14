@@ -164,7 +164,7 @@ func aiRefusal(err error) error {
 
 func (h *host) registerAI(r *registrar) {
 	expose(r, spec{Name: "ai_status", Annotations: ro, Method: "GET", Path: "/api/ai",
-		Description: "The instance-wide AI the form spam filter uses: configured (AI_DSN is set), spam_filter (SPAM_FILTER=on: the instance checks submissions at all; off, nothing is held or sent), mode (openrouter, cloud, or null when not configured), connected (AI can be used now; always true for openrouter), account (the connected cloud account), models (chat and decision, empty for a kind turned off) and last_error (the latest failed check's HTTP status and error type, or why the endpoint could not be reached; empty in a console-only process, which runs no checks). Set in the server's environment, not here."},
+		Description: "The instance-wide AI the form spam filter uses: configured (AI_DSN is set), spam_filter (SPAM_FILTER=on: the instance checks submissions at all; off, nothing is held or sent), mode (openrouter, cloud, or null when not configured), connected (AI can be used; always true for openrouter), paused (connected to the cloud, which is unreachable for now: new submissions go to the inbox unchecked until it answers again), account (the connected cloud account), models (chat and decision, empty for a kind turned off) and last_error (the latest failed check's HTTP status and error type, or why the endpoint could not be reached; empty in a console-only process, which runs no checks). Set in the server's environment, not here."},
 		h.aiStatusTool)
 	// The console posts the handoff from its own sign-in: no MCP tool.
 	s := spec{Name: "ai_handoff", Method: "POST", Path: "/api/ai/handoff", RESTOnly: true,

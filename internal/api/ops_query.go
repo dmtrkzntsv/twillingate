@@ -28,7 +28,7 @@ type queryIn struct {
 	ProjectID int64         `json:"project_id,omitempty" jsonschema:"with query: the project it reads (required); call list_projects first"`
 	From      string        `json:"from,omitempty" jsonschema:"with query: start day inclusive, YYYY-MM-DD (default: 29 days before to)"`
 	To        string        `json:"to,omitempty" jsonschema:"with query: end day inclusive, YYYY-MM-DD (default: today, UTC); at most 1100 days from from"`
-	Query     *native.Query `json:"query,omitempty" jsonschema:"a structured query (stat, trend, breakdown, retention or attributes) over one project's events, answered natively; give this or sql, not both"`
+	Query     *native.Query `json:"query,omitempty" jsonschema:"a structured query (stat, trend, breakdown, retention, attributes, funnel or paths) over one project's events, answered natively; give this or sql, not both"`
 }
 
 // queryOut is query's answer: a table, and with a structured query the

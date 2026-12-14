@@ -1,28 +1,17 @@
 # Backing up with litestream
 
-Twillingate's settings (projects, keys, rules, forms, dashboards, the audit
-log) are in one SQLite file, `/var/lib/twillingate/twillingate.db`. Its events
-are not: they live only in the files under `data/`.
-[Litestream](https://litestream.io) streams the database's write-ahead log to
-S3-compatible storage as it is written, so that off-host copy is seconds
-behind, but it holds no events; they are only as fresh as your own copy of
-`data/`. It runs beside the collector, not inside it: twillingate never reads
-its settings, and neither the installer nor the compose file sets it up. This
-page does, for systemd and for docker compose. The examples use Cloudflare R2
-and litestream 0.5; any S3-compatible store works.
-
-Litestream copies the database only, so a host lost between two copies of
-`data/` loses the events since the last. The event files under `data/` (from the
-release that added `RETENTION_DAYS`; `DATA_DIR` when set) are not part of it;
-copy them on a schedule of your own (`docs/deployment.md`, "Back up and
-restore").
-
-- [Bucket and credentials](#bucket-and-credentials)
-- [The configuration](#the-configuration)
-- [systemd](#systemd)
-- [docker compose](#docker-compose)
-- [Check the backup monthly](#check-the-backup-monthly)
-- [Restore after losing the host](#restore-after-losing-the-host)
+[Litestream](https://litestream.io) streams the write-ahead log of
+twillingate's database, `/var/lib/twillingate/twillingate.db`, to
+S3-compatible storage as it is written, so the off-host copy is seconds
+behind. The database holds the settings (projects, keys, rules, forms and
+their submissions, dashboards, the audit log) and **no events**: those are
+files under `data/` (`DATA_DIR`), which litestream does not copy. Copy them
+on a schedule of your own
+([deployment.md](deployment.md#back-up-and-restore)); a lost host loses the
+events since the last copy. Litestream runs beside the collector, and neither
+the installer nor the compose file sets it up: this page does, for systemd
+and for docker compose. The examples use Cloudflare R2 and litestream 0.5;
+any S3-compatible store works.
 
 ## Bucket and credentials
 
@@ -42,7 +31,8 @@ R2_ENDPOINT=https://<account_id>.r2.cloudflarestorage.com
 
 ## The configuration
 
-`litestream.yml` is the same for both setups:
+`litestream.yml` (shipped as `deploy/litestream/litestream.yml`) is the same
+for both setups:
 
 ```yaml
 dbs:
@@ -50,14 +40,14 @@ dbs:
     replicas:
       - type: s3
         bucket: ${R2_BUCKET}
-        path: twillingate
+        path: litestream
         endpoint: ${R2_ENDPOINT}
         sync-interval: 5s
 ```
 
-The replica's `path` is the prefix inside the bucket. If you already
-replicate under another prefix (earlier releases shipped `path: litestream`),
-keep it.
+The replica's `path` is the prefix inside the bucket. Keep whichever prefix
+you already replicate under (`twillingate` or `litestream`): under another
+one a restore finds no backups.
 
 > **Restore with the same configuration.** A restore names the database by
 > its `dbs` path and reads the replica configured for it, so the server, a
@@ -70,8 +60,7 @@ keep it.
 > reports `no matching backups found`, which looks exactly like an empty
 > bucket. The compose service below pins `litestream/litestream:0.5`.
 
-On a Raspberry Pi or another small host, raise `sync-interval` (say `60s`)
-for fewer, larger uploads.
+On a small host, raise `sync-interval` (say `60s`) for fewer, larger uploads.
 
 ## systemd
 
@@ -109,8 +98,7 @@ journalctl -u litestream -f      # "snapshot complete", then a line per upload
 ```
 
 Change `ExecStart=` if `command -v litestream` prints another path, and
-`User=`/`Group=` if the installer was given `--user`. Re-running
-`install.sh` to upgrade twillingate leaves this unit alone.
+`User=`/`Group=` if the installer was given `--user`.
 
 ## docker compose
 
@@ -138,9 +126,7 @@ docker compose logs -f litestream   # "snapshot complete", then a line per uploa
 
 ## Check the backup monthly
 
-A backup you have never restored is not a backup. Restore into a scratch
-file and query it: it must hold your projects. The database holds no events,
-so the newest day comes from your copy of `data/` (below).
+Restore into a scratch file and query it: it must hold your projects.
 
 ```bash
 # systemd: litestream reads the bucket credentials from the env file
@@ -171,12 +157,8 @@ litestream stopped uploading (`journalctl -u litestream` or `docker compose
 logs litestream`); `no matching backups found` against a bucket you know is
 written means a version mismatch.
 
-Your copy of `data/` is not in the bucket; check it the same day. List each
-project's newest dated file (a day file, or a month file once the month is final), which should be a day or two old:
-
-```bash
-for d in /path/to/your/raw-copy/*/; do echo "$d $(ls "$d" | grep -E "^[0-9]{4}-[0-9]{2}(-[0-9]{2})?\." | sort | tail -1)"; done
-```
+Your copy of `data/` is not in the bucket; check it the same day, as
+[deployment.md](deployment.md#back-up-and-restore) shows.
 
 ## Restore after losing the host
 
@@ -185,16 +167,12 @@ for d in /path/to/your/raw-copy/*/; do echo "$d $(ls "$d" | grep -E "^[0-9]{4}-[
 > uploads that empty database beside the good backup.
 
 Litestream brings back the database only. Before the collector starts, put
-`data/` back too, from your newest copy of it. As with any backup
-(`docs/deployment.md`, "Back up and restore"), the database must be no older
+`data/` back too, from your newest copy of it. The database must be no older
 than that copy: the daily pass deletes the files of any project the database
 does not know. A restore to the latest state never is; one to an earlier
-`-timestamp` needs a `data/` copy taken before that time.
-
-A replica written by v0 before v0.29 is refused by v1: restore it with
-v0.29.0 and start that once before installing v1, as
-[UPGRADES.md](https://github.com/dmtrkzntsv/twillingate/blob/main/deploy/UPGRADES.md)
-says.
+`-timestamp` needs a `data/` copy taken before that time. A replica written
+by a v0 release follows
+[UPGRADES.md](https://github.com/dmtrkzntsv/twillingate/blob/main/deploy/UPGRADES.md).
 
 **systemd.** Install twillingate (`install.sh`), put the same credentials in
 `/etc/twillingate/twillingate.env`, and set litestream up as
@@ -223,7 +201,5 @@ docker compose up -d
 docker compose exec twillingate twillingate project list   # your projects are back
 ```
 
-A backup from an older release migrates when the collector starts. Two
-things do not survive: the visitor salt (rotated daily anyway, so at most a
-day of continuity) and events still buffered in memory when the host died,
-bounded by `BUFFER_FLUSH_INTERVAL`.
+What does not survive a restore is listed in
+[deployment.md](deployment.md#back-up-and-restore).

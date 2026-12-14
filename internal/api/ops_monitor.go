@@ -36,7 +36,7 @@ type monitorCertOut struct {
 
 type monitorCheckOut struct {
 	RequestedAt string `json:"requested_at" jsonschema:"when the last manual check was asked for, RFC 3339 UTC; empty when none"`
-	FinishedAt  string `json:"finished_at" jsonschema:"when it ended; empty while the check runs, and before requested_at only on a row from an older version"`
+	FinishedAt  string `json:"finished_at" jsonschema:"when it ended; empty while the check runs"`
 }
 
 type monitorLastOut struct {

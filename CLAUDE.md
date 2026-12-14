@@ -89,8 +89,8 @@ marks a breaking change. Scopes match the tree: `store`, `server`, `jobs`,
 `shared`, `ai`, `spam`, `sdk`, `web`, `cmd`, `deploy`, `ci`; omit for repo-wide changes.
 
 Releases are cut by hand with `gh workflow run release.yml` (optional `version`
-input; blank means next patch). Pushing to `main` publishes no release, only the `edge` channel (below). Pre-1.0:
-breaking changes bump the minor. The workflow has six jobs: `version`
+input; blank means next patch). Pushing to `main` publishes no release, only the `edge` channel (below). Versions follow
+semver: breaking changes bump the major. The workflow has six jobs: `version`
 settles the tag (the input, or the next patch) and refuses a malformed or
 existing one; then three run side by side: `build` cross-compiles both
 architectures' static tarballs on one runner (`make dist`), checks them
