@@ -1,14 +1,20 @@
 package inbox_test
 
 import (
+	"bytes"
 	"context"
-
+	"errors"
 	"fmt"
+	"log/slog"
+	"net"
+	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/dmtrkzntsv/twillingate/internal/inbox"
+	"github.com/dmtrkzntsv/twillingate/internal/shared/egress"
 	"github.com/dmtrkzntsv/twillingate/internal/shared/notify"
 	"github.com/dmtrkzntsv/twillingate/internal/store"
 )
@@ -139,7 +145,7 @@ func TestDispatcherSkipsOld(t *testing.T) {
 
 func TestDispatcherRetriesTemporary(t *testing.T) {
 	st := &deliveryStore{rows: []store.Notification{pending(1, dispNow, 0)}}
-	tmp := fmt.Errorf("fake: host: status 503: %w", notify.ErrTemporary)
+	tmp := &notify.StatusError{Service: "fake", Status: 503}
 	s := &fakeSender{errs: []error{tmp, tmp, tmp, tmp, tmp}}
 	d := inbox.NewDispatcher(st, s, "", quiet())
 
@@ -148,7 +154,7 @@ func TestDispatcherRetriesTemporary(t *testing.T) {
 		d.Deliver(context.Background(), now)
 		got := st.row(1)
 		if got.Delivery != store.DeliveryPending || got.Attempts != i+1 || got.NextAttemptAt == nil ||
-			!got.NextAttemptAt.Equal(now.Add(wait)) || got.DeliveryError != tmp.Error() {
+			!got.NextAttemptAt.Equal(now.Add(wait)) || got.DeliveryError != "fake: refused 503" {
 			t.Fatalf("after attempt %d: %s attempts %d next %v error %q, want pending, %d, %v",
 				i+1, got.Delivery, got.Attempts, got.NextAttemptAt, got.DeliveryError, i+1, now.Add(wait))
 		}
@@ -173,7 +179,7 @@ func TestDispatcherGivesUp(t *testing.T) {
 	tmp := fmt.Errorf("fake: dial: %w", notify.ErrTemporary)
 	s := &fakeSender{errs: []error{tmp, tmp}}
 	inbox.NewDispatcher(st, s, "", quiet()).Deliver(context.Background(), dispNow)
-	if got := st.row(1); got.Delivery != store.DeliveryFailed || got.DeliveryError != tmp.Error() || got.NextAttemptAt != nil {
+	if got := st.row(1); got.Delivery != store.DeliveryFailed || got.DeliveryError != "fake: unreachable" || got.NextAttemptAt != nil {
 		t.Errorf("old row = %s %q next %v, want failed", got.Delivery, got.DeliveryError, got.NextAttemptAt)
 	}
 	if got := st.row(2); got.Delivery != store.DeliveryPending || got.Attempts != 1 {
@@ -186,9 +192,9 @@ func TestDispatcherGivesUp(t *testing.T) {
 
 func TestDispatcherPermanent(t *testing.T) {
 	st := &deliveryStore{rows: []store.Notification{pending(1, dispNow, 0)}}
-	perm := fmt.Errorf("fake: host: status 401: %w", notify.ErrPermanent)
+	perm := &notify.StatusError{Service: "fake", Status: 401}
 	inbox.NewDispatcher(st, &fakeSender{errs: []error{perm}}, "", quiet()).Deliver(context.Background(), dispNow)
-	if got := st.row(1); got.Delivery != store.DeliveryFailed || got.DeliveryError != perm.Error() ||
+	if got := st.row(1); got.Delivery != store.DeliveryFailed || got.DeliveryError != "fake: auth_failed 401" ||
 		got.Attempts != 1 || got.NextAttemptAt != nil {
 		t.Errorf("row = %s %q attempts %d next %v, want failed", got.Delivery, got.DeliveryError, got.Attempts, got.NextAttemptAt)
 	}
@@ -285,3 +291,39 @@ func TestDispatcherKeepsBackoffWhenOutcomeWriteFails(t *testing.T) {
 		t.Errorf("row = %s attempts %d next %v, want pending 1 at +1m", got.Delivery, got.Attempts, got.NextAttemptAt)
 	}
 }
+
+// TestDispatcherStoresNoDestinationText: what a send failure says of the
+// destination (a URL with its token, a host) is neither stored nor logged,
+// only the service and the category; a blocked destination fails at once.
+func TestDispatcherStoresNoDestinationText(t *testing.T) {
+	urlErr := &url.Error{Op: "Post", URL: "https://hooks.example/secret-token", Err: errors.New("dial tcp: lookup hooks.example")}
+	dialErr := fmt.Errorf("smtp: %w", &net.OpError{Op: "dial", Net: "tcp", Addr: fakeAddr("mail.secret-host.example:587"),
+		Err: errors.New("connect: connection refused mail.secret-host.example")})
+	blockedErr := fmt.Errorf("%w: generic: %w", notify.ErrPermanent, &egress.BlockedError{Host: "intranet.secret-host.example"})
+	st := &deliveryStore{rows: []store.Notification{pending(1, dispNow, 0), pending(2, dispNow, 0), pending(3, dispNow, 0)}}
+	var logs bytes.Buffer
+	lg := slog.New(slog.NewTextHandler(&logs, nil))
+	inbox.NewDispatcher(st, &fakeSender{errs: []error{urlErr, dialErr, blockedErr}}, "", lg).Deliver(context.Background(), dispNow)
+	for id, want := range map[int64]string{1: "fake: unreachable", 2: "fake: unreachable", 3: "fake: blocked_destination"} {
+		got := st.row(id)
+		if got.DeliveryError != want {
+			t.Errorf("row %d error %q, want %q", id, got.DeliveryError, want)
+		}
+		if got.Delivery != store.DeliveryFailed || got.NextAttemptAt != nil {
+			t.Errorf("row %d = %s next %v, want failed", id, got.Delivery, got.NextAttemptAt)
+		}
+	}
+	for _, leak := range []string{"secret-token", "secret-host", "hooks.example"} {
+		if strings.Contains(logs.String(), leak) {
+			t.Errorf("log holds %q:\n%s", leak, logs.String())
+		}
+	}
+	if !strings.Contains(logs.String(), "blocked_destination") {
+		t.Errorf("log does not name the category:\n%s", logs.String())
+	}
+}
+
+type fakeAddr string
+
+func (a fakeAddr) Network() string { return "tcp" }
+func (a fakeAddr) String() string  { return string(a) }

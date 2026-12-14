@@ -21,9 +21,10 @@ type smtpSender struct {
 	from       string
 	to         []string
 	starttls   bool
+	dial       func(ctx context.Context, network, addr string) (net.Conn, error) // nil: a net.Dialer
 }
 
-func parseSMTP(u *url.URL) (Sender, error) {
+func parseSMTP(u *url.URL, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (Sender, error) {
 	if u.Hostname() == "" {
 		return nil, invalid("smtp", "host is missing")
 	}
@@ -50,7 +51,7 @@ func parseSMTP(u *url.URL) (Sender, error) {
 	if len(to) == 0 {
 		return nil, invalid("smtp", "to is missing")
 	}
-	s := &smtpSender{host: u.Hostname(), port: port, from: from.Address, to: to, starttls: q.Get("starttls") != "no"}
+	s := &smtpSender{host: u.Hostname(), port: port, from: from.Address, to: to, starttls: q.Get("starttls") != "no", dial: dial}
 	s.user = u.User.Username()
 	s.pass, _ = u.User.Password()
 	return s, nil
@@ -59,49 +60,41 @@ func parseSMTP(u *url.URL) (Sender, error) {
 func (s *smtpSender) Service() string { return "smtp" }
 
 func (s *smtpSender) Send(ctx context.Context, m Message) error {
-	err := s.send(ctx, m)
-	if err == nil {
-		return nil
-	}
-	// Server text and library errors can echo the user or the address; keep
-	// the class and the SMTP code only.
-	var te *textproto.Error
-	switch {
-	case errors.As(err, &te):
-		kind := ErrPermanent
-		if te.Code >= 400 && te.Code < 500 {
-			kind = ErrTemporary
-		}
-		return fmt.Errorf("%w: smtp: %s answered %d", kind, s.host, te.Code)
-	case errors.Is(err, errNoSTARTTLS):
-		return fmt.Errorf("%w: smtp: %s does not offer STARTTLS (add starttls=no to allow plain text)", ErrPermanent, s.host)
-	case errors.Is(err, errAuth):
-		return fmt.Errorf("%w: smtp: authentication with %s failed", ErrPermanent, s.host)
-	}
-	return fmt.Errorf("%w: smtp: %s failed: %s", ErrTemporary, s.host, netReason(err))
+	return smtpFailure(s.send(ctx, m))
 }
 
 var (
-	errNoSTARTTLS = errors.New("no starttls")
-	errAuth       = errors.New("auth")
+	errNoSTARTTLS = errors.New("the server does not offer STARTTLS (add starttls=no to allow plain text)")
+	errAuth       = errors.New("authentication failed")
 )
 
-// netReason is the innermost error text of a network failure.
-func netReason(err error) string {
-	var oe *net.OpError
-	if errors.As(err, &oe) && oe.Err != nil {
-		return oe.Err.Error()
+// smtpFailure is err as Send returns it. Server text and library errors can
+// echo the user, the host or the address; keep the class and the SMTP code
+// only.
+func smtpFailure(err error) error {
+	var te *textproto.Error
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &te):
+		return &StatusError{Service: "smtp", Status: te.Code}
+	case errors.Is(err, errNoSTARTTLS):
+		return fmt.Errorf("%w: smtp: %w", ErrPermanent, errNoSTARTTLS)
+	case errors.Is(err, errAuth):
+		return fmt.Errorf("%w: smtp: %w", ErrPermanent, errAuth)
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "timeout"
-	}
-	return "connection error"
+	return failed("smtp", err)
 }
 
 func (s *smtpSender) send(ctx context.Context, m Message) error {
 	addr := net.JoinHostPort(s.host, s.port)
-	d := net.Dialer{Timeout: timeout}
-	conn, err := d.DialContext(ctx, "tcp", addr)
+	dial := s.dial
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	dctx, cancel := context.WithTimeout(ctx, timeout)
+	conn, err := dial(dctx, "tcp", addr)
+	cancel()
 	if err != nil {
 		return err
 	}

@@ -155,6 +155,7 @@ Environment variables, read from `/etc/twillingate/twillingate.env` (compose:
 | `NOTIFY_URL` | The one channel [notifications](#notifications) are sent to, in one of the formats below. Unset, they stay in the console's inbox. A URL that does not parse refuses the boot. It holds secrets: keep it in the env file. Default empty. |
 | `NOTIFY_REMIND_HOURS` | Hours between the reminders of a site still down, a certificate or domain still failing, or a silence alert still breached. 1 to 168. Default 4. |
 | `NOTIFY_BRIEF_OUTAGE_SECONDS` | An outage shorter than this, from the first failed check to the good one, is one `uptime_blip` notification instead of a down and an up; the down notification waits this long. 0 to 3600; 0 sends down and up for every outage. Default 60. |
+| `NOTIFY_PUBLIC_ONLY` | `on` sends notifications to public addresses only: a `NOTIFY_URL` host that is loopback, private, link-local or another special-purpose address (as uptime checks refuse) fails for good, with `blocked_destination`; no redirect is followed and no proxy is used; the address is checked again on the socket, so a name that resolves differently later cannot get past it. `off` sends anywhere, a host on your network included. Any other value refuses the boot. Default `off`. |
 
 Day counts end in `_DAYS` and take a whole number; every other time
 (`BUFFER_FLUSH_INTERVAL`, `CONSOLE_QUERY_TIMEOUT`, `REPORTING_*_MAX_AGE`) is a
@@ -182,8 +183,11 @@ A send is tried within seconds. A temporary failure (a network error, a
 timeout, a 5xx, 408 or 429, an SMTP 4xx) is retried after 1, 5 and 15
 minutes, then hourly, until the notification is 6 hours old; any other
 failure is final. A notification not tried within an hour of its creation
-(the process was down, say) is skipped. Failures are logged with the service
-and host, never the URL. Text from a form's name is escaped, so it neither
+(the process was down, say) is skipped. A failure is logged and shown as the
+service and a category: `auth_failed` or `refused` with the HTTP status or
+SMTP code, `unreachable`, `timeout`, `blocked_destination` (with
+`NOTIFY_PUBLIC_ONLY=on`) or `invalid`; never the URL, the host or the
+destination's own error text. Text from a form's name is escaped, so it neither
 formats nor pings (`*name*`, `@everyone`). With several Telegram chats, a
 send that one chat accepted counts as sent.
 

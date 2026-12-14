@@ -29,6 +29,7 @@ import (
 	"github.com/dmtrkzntsv/twillingate/internal/pipeline"
 	"github.com/dmtrkzntsv/twillingate/internal/reporting"
 	"github.com/dmtrkzntsv/twillingate/internal/server"
+	"github.com/dmtrkzntsv/twillingate/internal/shared/egress"
 	"github.com/dmtrkzntsv/twillingate/internal/shared/notify"
 	"github.com/dmtrkzntsv/twillingate/internal/spam"
 	"github.com/dmtrkzntsv/twillingate/internal/store"
@@ -137,13 +138,9 @@ func Serve(ctx context.Context, cfg *config.Config, logger *slog.Logger, runInge
 	if err := migrate(ctx, cfg, st, sql); err != nil {
 		return err
 	}
-	// The notification channel (NOTIFY_URL), already validated; nil means
-	// the inbox only. Parse's errors never carry the URL's secrets.
-	var sender notify.Sender
-	if cfg.Notify.URL != "" {
-		if sender, err = notify.Parse(cfg.Notify.URL); err != nil {
-			return fmt.Errorf("config: NOTIFY_URL: %w", err)
-		}
+	sender, err := notifySender(cfg.Notify)
+	if err != nil {
+		return err
 	}
 	ops, err := NewOps(ctx, cfg, st, logger)
 	if err != nil {
@@ -510,3 +507,27 @@ func logIngestSummary(ctx context.Context, srv *server.Server, logger *slog.Logg
 		}
 	}
 }
+
+// notifySender is the notification channel (NOTIFY_URL, already validated);
+// nil means the inbox only. With NOTIFY_PUBLIC_ONLY it sends through the
+// public-only guard: HTTP with no redirect followed and no proxy, SMTP on the
+// guard's dialer. Parse's errors never carry the URL's secrets.
+func notifySender(n config.NotifyConfig) (notify.Sender, error) {
+	if n.URL == "" {
+		return nil, nil
+	}
+	var o notify.Options
+	if n.PublicOnly {
+		g := egress.New()
+		o = notify.Options{HTTPClient: g.HTTPClient(notifyTimeout), Dial: g.DialContext}
+	}
+	s, err := notify.ParseWithOptions(n.URL, o)
+	if err != nil {
+		return nil, fmt.Errorf("config: NOTIFY_URL: %w", err)
+	}
+	return s, nil
+}
+
+// notifyTimeout bounds one HTTP request of a guarded notification send, as
+// notify's own client does.
+const notifyTimeout = 15 * time.Second

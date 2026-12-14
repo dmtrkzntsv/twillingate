@@ -2,7 +2,6 @@ package notify
 
 import (
 	"context"
-	"fmt"
 	"html"
 	"net/http"
 	"net/url"
@@ -82,5 +81,5 @@ func (t *telegram) Send(ctx context.Context, m Message) error {
 }
 
 func postJSONCtxErr(ctx context.Context) error {
-	return fmt.Errorf("%w: telegram: %v", ErrTemporary, ctx.Err())
+	return failed("telegram", ctx.Err())
 }

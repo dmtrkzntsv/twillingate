@@ -93,6 +93,11 @@ type NotifyConfig struct {
 	// the first failed check, short enough for one message instead of down
 	// and up: the down waits that long. 0 to 3600, 60 unset; 0 waits never.
 	Brief time.Duration
+	// PublicOnly (NOTIFY_PUBLIC_ONLY, on or off, off unset) sends only to
+	// public addresses: no loopback, private or link-local host, no
+	// redirect followed, the address checked on the socket. Hosted
+	// instances set it on.
+	PublicOnly bool
 }
 
 // ConsoleConfig carries the console surface settings (serve -console). Authentication comes from
@@ -383,6 +388,9 @@ func FromEnv(lookup func(string) (string, bool)) (*Config, error) {
 	if c.AI.SpamFilter, err = spamFilter(e.str("SPAM_FILTER", ""), ai.Mode != ""); err != nil {
 		return nil, err
 	}
+	if c.Notify.PublicOnly, err = onOff("NOTIFY_PUBLIC_ONLY", e.str("NOTIFY_PUBLIC_ONLY", "")); err != nil {
+		return nil, err
+	}
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
@@ -499,6 +507,17 @@ func (c *Config) parseAIDSN(dsn string) (AIConfig, error) {
 		return AIConfig{}, fmt.Errorf("config: AI_DSN: unsupported scheme (want openrouter:// or twillingate://)")
 	}
 	return a, nil
+}
+
+// onOff reads a switch spelled on or off (any case); unset is off.
+func onOff(key, v string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "off":
+		return false, nil
+	case "on":
+		return true, nil
+	}
+	return false, fmt.Errorf("config: %s must be on or off", key)
 }
 
 // spamFilter reads SPAM_FILTER: on or off (any case), unset is off. On
