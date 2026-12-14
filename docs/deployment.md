@@ -183,8 +183,7 @@ is a duration with a unit: `90s`, `15m`, `1h`.
 The old names refuse the boot, naming their replacement: `LISTEN_ADDR`
 (now `INGEST_ADDR`), the six `API_*` names (now `CONSOLE_*`), and
 `PUBLIC_URL`, `FORMS_DRAFT_DAYS`, `CONSOLE_DB_PATH`, `CONSOLE_QUERY_MAX_ROWS`,
-`REPORTING_CACHE_SECONDS` and `REPORTING_REFRESH_SECONDS` (see
-`deploy/UPGRADES.md`). The older `MCP_*` names are no longer checked; a
+`REPORTING_CACHE_SECONDS` and `REPORTING_REFRESH_SECONDS`. The older `MCP_*` names are no longer checked; a
 leftover one is ignored, so rename any still in `twillingate.env`.
 
 ### AI through twillingate cloud
@@ -739,8 +738,7 @@ address, so behind a further proxy or CDN use `client_ip` with
 | Upgrade (systemd) | `curl -fsSL …/install.sh \| sudo bash` — restarts the running service and reports the old and new version |
 | Upgrade (compose) | `docker compose pull && docker compose up -d`. Never `down -v`: the database lives in the named volume. Pin with `TWILLINGATE_VERSION=v0.9.2` in `.env`. |
 | Apply migrations only | `twillingate migrate` |
-| Upgrade an install still below migration 042 (a release before v0.21.0) | upgrade to v0.21.x first and run `twillingate events import` there, as [UPGRADES.md](https://github.com/dmtrkzntsv/twillingate/blob/main/deploy/UPGRADES.md) says; this release has no import, and its migration 042 refuses a database still holding events that were never imported |
-| Upgrade across a schema change | [Back up](#back-up-and-restore) first: migrations 012, 014, 015, 016 and 042 are irreversible. Pre-checks and what changes on the day: <https://github.com/dmtrkzntsv/twillingate/blob/main/deploy/UPGRADES.md> (not served over MCP; open it in the repository) |
+| Upgrade from v0 | [UPGRADES.md](https://github.com/dmtrkzntsv/twillingate/blob/main/deploy/UPGRADES.md) (not served over MCP): v1 opens a v0.29 database as it is and refuses an older one, changing nothing |
 | Database size | `du -h /var/lib/twillingate/twillingate.db` |
 | Recent config changes | `sqlite3 …/twillingate.db "SELECT * FROM audit_log ORDER BY ts DESC LIMIT 20"` |
 
@@ -795,16 +793,8 @@ To restore, on the old host or a fresh one after [installing](#install):
 stop the service, put the copy at `/var/lib/twillingate/twillingate.db`
 owned by the service user, delete any `twillingate.db-wal` and
 `twillingate.db-shm` beside it, and start the service. A copy from an older
-release migrates on start.
-
-A database from before migration 042 (a Litestream restore of an old
-backup, say) still holds events, which this release cannot import: restore
-it with v0.21.x, run `twillingate events import -force` there as the service
-user before starting the service, then upgrade. Started on this release, a
-database whose events were never imported is refused by migration 042 and
-left as it was; one imported before the backup was taken migrates, and the
-events it holds that the restored `data/` lacks are lost. A database past
-042 holds no events.
+v1 release migrates on start; one from v0 follows
+[UPGRADES.md](https://github.com/dmtrkzntsv/twillingate/blob/main/deploy/UPGRADES.md).
 
 Any `sqlite3` that opens the file (the backup and check above, a host cron,
 litestream's restore drill) must be SQLite 3.35+ built with math functions:

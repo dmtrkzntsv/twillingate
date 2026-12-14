@@ -1,4 +1,4 @@
-// Widget shares (migrations 033 and 045): a frozen picture of one widget,
+// Widget shares: a frozen picture of one widget,
 // two PNGs and the text they show, served publicly by id. A share with a
 // project lives as long as it (projectTables), one with none until it is
 // archived; either outlives its widget (widget_id goes NULL). Like the other reporting writers these audit without bumping

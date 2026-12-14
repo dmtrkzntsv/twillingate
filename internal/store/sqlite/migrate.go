@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
-	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,65 +13,23 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// dataSteps are the parts of a migration that must not be SQL: value
-// folds that run through the same validators the server applies at
-// ingest, so a vocabulary is defined once (internal/enrich) and the
-// database never carries a copy. A step runs after its version's SQL, in
-// the same transaction, and an error rolls the whole migration back.
-var dataSteps = map[int]func(context.Context, *sql.Tx) error{
-	15: foldEnvironment,
-}
+// baseline is the version of 054_v1.sql, the whole v1 schema. A v0
+// database below it would need the v0 migrations, which v1 no longer
+// carries: it must run v0.29 once first (deploy/UPGRADES.md).
+const baseline = 54
 
-// preChecks refuse a migration before it starts: each runs on the
-// migration connection before its version's transaction begins, and an
-// error leaves the database as it was.
-var preChecks = map[int]func(context.Context, *sql.Conn) error{
-	42: checkEventsImported,
-}
-
-// processOwned are the schema objects the process once built, not the
-// migrations: v_events_flat had one column per declared attribute until
-// raw-first PR 6, and nothing builds it now. A database from before then
-// may still hold it, and the migrations through 041 rebuild events under
-// it (SQLite refuses to rebuild a table a view still reads), so the
-// migrator drops each one before every pending migration.
-// TestMigrationsNeverNameProcessOwnedObjects refuses a migration that names
-// one.
-var processOwned = []string{"v_events_flat"}
-
-func (d *DB) Migrate(ctx context.Context) error {
-	return d.migrateThrough(ctx, math.MaxInt)
-}
-
-// migrateThrough applies every pending migration whose version is <=
-// maxVersion, then checks the result carries no dangling foreign key.
-// Migrate uses no ceiling; tests use one to build a database at an older
-// schema and exercise the next migration against it. A migration's
-// pre-check (preChecks) runs before its transaction begins.
+// Migrate applies every pending migration, then checks the result carries
+// no dangling foreign key.
 //
-// A migration rebuilds tables (CREATE _new / INSERT SELECT / DROP /
+// A migration may rebuild a table (CREATE _new / INSERT SELECT / DROP /
 // RENAME), which foreign key enforcement would refuse mid-flight, and
 // PRAGMA foreign_keys cannot change inside a transaction, so it is
-// switched off for the whole pass and back on once every migration has
-// committed. The store opens with SetMaxOpenConns(1) (openAt), so in
-// steady state there is exactly one physical connection to switch the
-// pragma on — but that guarantee lives in the pool's configuration, one
-// file away, not in this function. d.db.Conn(ctx) pins the *sql.Conn the
-// pragma is set on for the rest of this call, so every migration
-// transaction and the closing foreign_key_check run against that same
-// connection regardless of pool behaviour, rather than trusting a second
-// ExecContext call to be handed the connection the first one used.
-//
-// The re-enable runs on context.Background(), not ctx: ctx may already be
-// cancelled by the time it runs (the caller gave up, or a migration
-// failed and unwound the stack), and a cancelled context would make the
-// pragma silently fail to re-arm, leaving the one pooled connection
-// enforcing nothing for the rest of the process's life. If re-enabling
-// still fails, that error becomes migrateThrough's own return value
-// (named so the deferred func can set it) unless a real migration error
-// already claimed it — a connection quietly sitting in the pool with
-// foreign_keys off is a correctness bug, not something to swallow.
-func (d *DB) migrateThrough(ctx context.Context, maxVersion int) (err error) {
+// switched off for the whole pass on one pinned connection and back on
+// once every migration has committed. The re-enable runs on
+// context.Background(): a cancelled ctx would leave the pooled connection
+// enforcing nothing for the rest of the process's life, so its failure is
+// Migrate's error unless a migration error came first.
+func (d *DB) Migrate(ctx context.Context) (err error) {
 	conn, err := d.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -94,6 +51,14 @@ func (d *DB) migrateThrough(ctx context.Context, maxVersion int) (err error) {
 		   applied_at TEXT NOT NULL DEFAULT (datetime('now')))`); err != nil {
 		return fmt.Errorf("sqlite: migrations table: %w", err)
 	}
+	var latest sql.NullInt64
+	if err := conn.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&latest); err != nil {
+		return err
+	}
+	if latest.Valid && latest.Int64 < baseline {
+		return fmt.Errorf("sqlite: the database is at v0 schema version %d, and v1 upgrades only a v0.29 database: run v0.29.0 on it once, then v1 (deploy/UPGRADES.md)", latest.Int64)
+	}
+
 	entries, err := migrationFS.ReadDir("migrations")
 	if err != nil {
 		return err
@@ -113,44 +78,10 @@ func (d *DB) migrateThrough(ctx context.Context, maxVersion int) (err error) {
 			`SELECT COUNT(*) FROM schema_migrations WHERE version=?`, version).Scan(&done); err != nil {
 			return err
 		}
-		if done > 0 || version > maxVersion {
+		if done > 0 {
 			continue
 		}
-		body, err := migrationFS.ReadFile("migrations/" + name)
-		if err != nil {
-			return err
-		}
-		if check, ok := preChecks[version]; ok {
-			if err := check(ctx, conn); err != nil {
-				return fmt.Errorf("sqlite: %w", err)
-			}
-		}
-		tx, err := conn.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		for _, view := range processOwned {
-			if _, err := tx.ExecContext(ctx, `DROP VIEW IF EXISTS `+view); err != nil {
-				tx.Rollback()
-				return fmt.Errorf("sqlite: migration %s: drop %s: %w", name, view, err)
-			}
-		}
-		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("sqlite: migration %s: %w", name, err)
-		}
-		if step, ok := dataSteps[version]; ok {
-			if err := step(ctx, tx); err != nil {
-				tx.Rollback()
-				return fmt.Errorf("sqlite: migration %s data step: %w", name, err)
-			}
-		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO schema_migrations (version) VALUES (?)`, version); err != nil {
-			tx.Rollback()
-			return err
-		}
-		if err := tx.Commit(); err != nil {
+		if err := apply(ctx, conn, name, version); err != nil {
 			return err
 		}
 	}
@@ -171,4 +102,26 @@ func (d *DB) migrateThrough(ctx context.Context, maxVersion int) (err error) {
 			table, rowid.Int64, parent)
 	}
 	return rows.Err()
+}
+
+// apply runs one migration file and records its version, in one
+// transaction.
+func apply(ctx context.Context, conn *sql.Conn, name string, version int) error {
+	body, err := migrationFS.ReadFile("migrations/" + name)
+	if err != nil {
+		return err
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, string(body)); err != nil {
+		return fmt.Errorf("sqlite: migration %s: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO schema_migrations (version) VALUES (?)`, version); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

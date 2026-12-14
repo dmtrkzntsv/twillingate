@@ -10,9 +10,7 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
-	"regexp"
 	"sort"
-	"strings"
 	"testing"
 
 	_ "github.com/dmtrkzntsv/twillingate/internal/shared/readsql" // registers tw_cell and tw_num, which fixed SQL may call
@@ -27,31 +25,13 @@ var dynamic = map[string]string{
 	"shared/readsql/page.go:QueryPage":       "wraps the caller's query in the page's filters, sort and window",
 	"shared/readsql/page.go:countWhenEmpty":  "wraps the caller's query to count its rows",
 	"shared/readsql/readsql.go:QueryLimit":   "wraps the caller's query to cap its rows",
-	"store/sqlite/migrate.go:migrateThrough": "runs each embedded migration file as read; every test that migrates runs them",
+	"store/sqlite/migrate.go:apply":          "runs each embedded migration file as read; every test that migrates runs them",
 	"store/sqlite/reporting.go:UpdateWidget": "the SET list holds only the columns being written",
 }
 
 // minSites guards the scan: finding far fewer SQL sites than the tree
 // holds means the scan broke, not that the code lost its queries.
 const minSites = 150
-
-// migrationSteps lists the files, relative to internal/, whose SQL runs
-// against an older schema than the current one, so it is not checked here.
-// A Go migration step (dataSteps in store/sqlite/migrate.go) runs inside
-// its migration, against that version's schema (migration 015's step reads
-// a table the same migration drops): every test that migrates runs it.
-// Migration 042's pre-check (preChecks) reads the events table that
-// migration drops, on the schema 041 left: store/sqlite's tests run it.
-var migrationSteps = map[string]bool{
-	"store/sqlite/migration015.go": true,
-	"store/sqlite/migration042.go": true,
-}
-
-// migrationFile matches a Go migration step's file name.
-var migrationFile = regexp.MustCompile(`^store/sqlite/migration\d+\.go$`)
-
-// siteFile is the file part of a site's key.
-func siteFile(s site) string { return s.key[:strings.LastIndexByte(s.key, ':')] }
 
 // scanInternal returns the SQL sites under internal/.
 func scanInternal(t *testing.T) []site {
@@ -63,13 +43,7 @@ func scanInternal(t *testing.T) []site {
 	if len(sites) < minSites {
 		t.Fatalf("found only %d SQL sites under internal/, want at least %d: the scan is broken, not the code", len(sites), minSites)
 	}
-	checked := sites[:0]
-	for _, s := range sites {
-		if !migrationSteps[siteFile(s)] {
-			checked = append(checked, s)
-		}
-	}
-	return checked
+	return sites
 }
 
 // openMigrated opens a copy of the database storetest migrates once per
@@ -127,25 +101,5 @@ func TestDynamicSitesAreListed(t *testing.T) {
 	}
 	for _, key := range stale {
 		t.Errorf("dynamic lists %s, which builds no SQL at run time any more: remove the entry", key)
-	}
-}
-
-func TestMigrationStepsAreListed(t *testing.T) {
-	sites, err := scanSource("..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := map[string]bool{}
-	for _, s := range sites {
-		f := siteFile(s)
-		seen[f] = true
-		if migrationFile.MatchString(f) && !migrationSteps[f] {
-			t.Errorf("%s: a Go migration step runs SQL against its own version's schema; add %q to migrationSteps", s.pos, f)
-		}
-	}
-	for f := range migrationSteps {
-		if !seen[f] {
-			t.Errorf("migrationSteps lists %s, which runs no SQL any more: remove the entry", f)
-		}
 	}
 }

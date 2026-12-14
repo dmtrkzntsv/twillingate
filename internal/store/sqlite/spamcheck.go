@@ -18,7 +18,7 @@ import (
 // within the deadline, so a person's call, the sweep's give-up and a
 // verdict that waited past the deadline all stand. spam_check='pending'
 // is written as a literal so the idx_submissions_spam_pending partial index
-// (migration 053) serves the scans.
+// serves the scans.
 
 // claimCandidatesSQL lists unclaimed pending rows with at least
 // store.SpamClaimMinLeft to their deadline (received after now minus the

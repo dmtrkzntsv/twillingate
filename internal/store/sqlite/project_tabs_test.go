@@ -134,7 +134,7 @@ func TestMoveProjectTab(t *testing.T) {
 func TestSetDashboardsSidebar(t *testing.T) {
 	ctx := context.Background()
 	db := tabsDB(t)
-	// Built-ins: 032's safety net archives a user dashboard out of the
+	// Built-ins: the dashboards_user_orphaned trigger archives a user dashboard out of the
 	// sidebar.
 	execAll(t, db, builtins)
 	sidebar := func(id int64) int {
@@ -339,7 +339,7 @@ func TestProjectTabWriteErrorsAreNotRefusals(t *testing.T) {
 }
 
 // Restoring puts a user dashboard back in the sidebar (spec 2026-10-05
-// D5), even one hidden while it was archived, where 032's safety net does
+// D5), even one hidden while it was archived, where the dashboards_user_orphaned trigger does
 // not look; a built-in restored keeps its own flag.
 func TestRestoreDashboardsPutsUserBackInSidebar(t *testing.T) {
 	ctx := context.Background()

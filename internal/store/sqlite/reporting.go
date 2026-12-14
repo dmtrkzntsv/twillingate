@@ -1,4 +1,4 @@
-// Reporting row access (migration 021): components, dashboards and
+// Reporting row access: components, dashboards and
 // widgets. Reporting writes use audit, not auditAndBump: they are not
 // managed-config, so they never bump meta.config_version or ask other
 // processes to reload the project registry.
@@ -169,7 +169,7 @@ func (d *DB) InsertDashboard(ctx context.Context, dash store.Dashboard, ws []sto
 
 // insertDashboardRow inserts dash and returns its id. dash.GroupID == 0
 // means "a new group: its own id"; the id is not known until the insert,
-// so migration 022's dashboards_own_group trigger sets it, in the same
+// so the dashboards_own_group trigger sets it, in the same
 // statement.
 func insertDashboardRow(ctx context.Context, tx *sql.Tx, dash store.Dashboard) (int64, error) {
 	var res sql.Result
@@ -332,7 +332,7 @@ func (d *DB) MoveDashboards(ctx context.Context, ks []store.DashboardKey, rekey 
 		return nil
 	}
 	return d.tx(ctx, func(tx *sql.Tx) error {
-		// The name moves before the rows do, so migration 031's triggers
+		// The name moves before the rows do, so the group-name triggers
 		// find no row at the old id once its last member has left.
 		if rekey != (store.GroupRekey{}) {
 			if _, err := tx.ExecContext(ctx,
@@ -367,7 +367,7 @@ func (d *DB) MoveDashboards(ctx context.Context, ks []store.DashboardKey, rekey 
 
 // InsertDashboardGroup inserts ds as one new group, in one transaction:
 // the first dashboard gets group_id = its own id (inserted with GroupID
-// 0, which migration 022's trigger resolves), the rest get that id. ws[i] are ds[i]'s
+// 0, which the dashboards_own_group trigger resolves), the rest get that id. ws[i] are ds[i]'s
 // widgets: ws must be empty (no dashboard gets any widget) or the same
 // length as ds, one slice per dashboard in order — anything else would
 // either index out of range or silently drop a trailing dashboard's
@@ -422,7 +422,7 @@ func (d *DB) InsertDashboardGroup(ctx context.Context, ds []store.Dashboard, ws 
 // SetGroupTitle names group groupID, inserting its row on the first
 // rename and updating it after (spec 2026-10-04 D1, D5). The caller has
 // checked the title; no call clears a name, which goes only with the
-// group's last dashboard (migration 031's triggers).
+// group's last dashboard (the group-name triggers).
 func (d *DB) SetGroupTitle(ctx context.Context, groupID int64, title string, a store.AuditEntry) error {
 	return d.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,

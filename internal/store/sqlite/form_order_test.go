@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"errors"
-	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -40,40 +39,6 @@ func newApprovedForm(name string) store.Form {
 	at := formsNow
 	return store.Form{ProjectID: 1, Name: name, Status: store.FormApproved, Purpose: "p",
 		Fields: []string{"email"}, ExpectedFields: []string{"email"}, CreatedAt: formsNow, ApprovedAt: &at}
-}
-
-// Migration 046 keys every project's forms in the order list_forms showed
-// them (live before archived, each drafts first, then by name), with the
-// keys sortkey hands out when appending, as 034 keyed the projects.
-func TestMigration046KeepsTheListOrder(t *testing.T) {
-	db := newTestDBAt(t, 45)
-	ctx := context.Background()
-	execAll(t, db,
-		`INSERT INTO forms (project_id, name, status, created_at, archived_at) VALUES
-			(1, 'zeta', 'approved', '2026-10-01T00:00:00Z', NULL),
-			(1, 'beta', 'draft', '2026-10-02T00:00:00Z', NULL),
-			(1, 'alpha', 'approved', '2026-10-03T00:00:00Z', NULL),
-			(1, 'yank', 'draft', '2026-10-04T00:00:00Z', NULL),
-			(1, 'old', 'approved', '2026-09-01T00:00:00Z', '2026-10-05T00:00:00Z'),
-			(1, 'gone', 'draft', '2026-09-02T00:00:00Z', '2026-10-05T00:00:00Z'),
-			(2, 'other', 'approved', '2026-10-01T00:00:00Z', NULL)`)
-	if err := db.migrateThrough(ctx, 46); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"beta:a0", "yank:a1", "alpha:a2", "zeta:a3", "gone:a4", "old:a5"}
-	if got := formKeys(t, db); !reflect.DeepEqual(got, want) {
-		t.Errorf("keys = %q, want %q", got, want)
-	}
-	if got := queryStrings(t, db, `SELECT name || ':' || sort_key FROM forms WHERE project_id=2`); !reflect.DeepEqual(got, []string{"other:a0"}) {
-		t.Errorf("project 2 = %q", got)
-	}
-	// ListForms reads columns later migrations add.
-	if err := db.migrateThrough(ctx, math.MaxInt); err != nil {
-		t.Fatal(err)
-	}
-	if got := activeFormNames(t, db); !reflect.DeepEqual(got, []string{"beta", "yank", "alpha", "zeta"}) {
-		t.Errorf("ListForms = %q", got)
-	}
 }
 
 // A draft a first submission creates comes after every form of its

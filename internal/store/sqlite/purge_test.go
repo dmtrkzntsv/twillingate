@@ -421,7 +421,7 @@ func TestPurgeArchivedContinuesPastAFailedItem(t *testing.T) {
 }
 
 // TestPurgeArchivedDeletesGroupNameWithLastDashboard checks a purge takes a
-// group's name with its last dashboard (migration 031's triggers), and
+// group's name with its last dashboard (the group-name triggers), and
 // keeps it while another member remains.
 func TestPurgeArchivedDeletesGroupNameWithLastDashboard(t *testing.T) {
 	db := newTestDB(t)

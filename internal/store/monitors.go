@@ -1,6 +1,6 @@
 package store
 
-// Monitor is one origin's availability-monitor row (migration 044): its
+// Monitor is one origin's availability-monitor row: its
 // settings and its last certificate reading. An origin with no row reads as a
 // Monitor that is off.
 type Monitor struct {
@@ -25,8 +25,8 @@ type Monitor struct {
 }
 
 // MonitorExpect is what an availability check asks of the site: the page it
-// requests and what it expects of the answer beyond a 2xx (migration 049
-// keeps it as one JSON object). Each field is one setting, its zero value
+// requests and what it expects of the answer beyond a 2xx, stored as one JSON
+// object. Each field is one setting, its zero value
 // the default: a new one is a field here, its validation in manage and its
 // step in monitor's check, with no migration.
 type MonitorExpect struct {

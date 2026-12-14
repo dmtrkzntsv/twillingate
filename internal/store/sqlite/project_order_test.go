@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dmtrkzntsv/twillingate/internal/shared/sortkey"
 	"github.com/dmtrkzntsv/twillingate/internal/store"
 )
 
@@ -88,69 +87,5 @@ func TestProjectSortKeysUnknown(t *testing.T) {
 	}
 	if got := registryOrder(t, d); !reflect.DeepEqual(got, ids) {
 		t.Errorf("order = %v, want %v untouched", got, ids)
-	}
-}
-
-// 034 keys the projects in id order with the keys sortkey hands out when
-// appending, across both length changes (after 62 and after 62 + 3,844
-// projects): each key is valid, the order is by id, and a project created
-// afterwards still comes last.
-func TestMigration034KeysProjectsInIDOrder(t *testing.T) {
-	db := newTestDBAt(t, 33)
-	const n = 3910
-	tx, err := db.db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Ids descending against insertion order, so the ranking must read id.
-	for i := n; i >= 1; i-- {
-		if _, err := tx.Exec(`INSERT INTO projects (id, name, allowed_origins) VALUES (?, 'p', '[]')`, i*2); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.migrateThrough(context.Background(), 34); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := db.db.Query(`SELECT id, sort_key FROM projects ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keys []string
-	for rows.Next() {
-		var id int64
-		var k string
-		if err := rows.Scan(&id, &k); err != nil {
-			t.Fatal(err)
-		}
-		keys = append(keys, k)
-	}
-	rows.Close()
-	want := ""
-	for i, k := range keys {
-		next, err := sortkey.Between(want, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if k != next {
-			t.Fatalf("project %d of %d: key %q, want %q (the next sortkey appends)", i+1, n, k, next)
-		}
-		want = k
-	}
-	if keys[61] != "az" || keys[62] != "b00" || keys[3905] != "bzz" || keys[3906] != "c000" {
-		t.Errorf("boundary keys = %q %q %q %q", keys[61], keys[62], keys[3905], keys[3906])
-	}
-	if err := db.Migrate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	id, err := db.CreateProject(context.Background(), store.RegistryProject{Name: "new", AllowedOrigins: "[]"},
-		store.AuditEntry{Actor: "cli", Action: "project.create"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := registryOrder(t, db); got[len(got)-1] != id {
-		t.Errorf("new project %d not last: ... %v", id, got[len(got)-3:])
 	}
 }

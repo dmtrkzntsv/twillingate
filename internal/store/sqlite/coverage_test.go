@@ -98,8 +98,8 @@ func TestMigrateFailureIsNotRecorded(t *testing.T) {
 	}
 	defer db.Close()
 	ctx := context.Background()
-	// Collide with a table the migration creates, so 001 fails partway.
-	if _, err := db.db.ExecContext(ctx, `CREATE TABLE agg_web_daily (nonsense TEXT)`); err != nil {
+	// Collide with the last table the baseline creates, so it fails partway.
+	if _, err := db.db.ExecContext(ctx, `CREATE TABLE ai_connection (nonsense TEXT)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Migrate(ctx); err == nil {

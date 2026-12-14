@@ -155,7 +155,7 @@ func TestServeWarnsAboutKeylessProjects(t *testing.T) {
 	}
 }
 
-// A database whose schema collides with migration 001 (simulating a corrupt
+// A database whose schema collides with the baseline migration (simulating a corrupt
 // or foreign file at the configured path) must fail Serve's boot, not panic
 // or silently proceed on a half-migrated schema.
 func TestServeFailsOnMigrateError(t *testing.T) {
@@ -164,9 +164,8 @@ func TestServeFailsOnMigrateError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// agg_web_daily is created by migration 001; pre-creating it with an
-	// incompatible schema makes that migration fail partway.
-	if _, err := raw.Exec(`CREATE TABLE agg_web_daily (nonsense TEXT)`); err != nil {
+	// Pre-creating a table the baseline creates makes it fail partway.
+	if _, err := raw.Exec(`CREATE TABLE ai_connection (nonsense TEXT)`); err != nil {
 		t.Fatal(err)
 	}
 	raw.Close()

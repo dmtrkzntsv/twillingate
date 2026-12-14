@@ -124,7 +124,7 @@ toolchain, and `internal/archtest` refuses a cgo or DuckDB import); `make test` 
 ten times slower because modernc SQLite is instrumented too, so CI runs it only
 in the release workflow. Each package must stay under go test's 10-minute
 default there: a test that needs a migrated database copies one from
-`internal/store/storetest` (or `snapshotAt` inside `store/sqlite`), never
+`internal/store/storetest` (or `newTestDB` inside `store/sqlite`), never
 migrates its own, which costs about 9s under `-race`. CI runs on pull requests only (nothing on push to
 `main`) and skips jobs whose inputs a pull request does not touch: the path
 rules are in the `changes` job of `.github/workflows/ci.yml`. The
@@ -163,15 +163,11 @@ columns fails `make check`. A query built at run time cannot be read from
 the source, so its function goes in that package's `dynamic` list with the
 reason; prefer constants, locals and `placeholders(n)`, which it resolves.
 An entry covers its whole function, so keep functions that build SQL small.
-A Go migration step runs against its own version's schema, so its file goes
-in `migrationSteps` instead.
 
-Migrations own the schema except the objects in `processOwned`
-(`internal/store/sqlite/migrate.go`): today only `v_events_flat`, which the
-process built before the events left SQLite and nothing builds now. An old
-database may still hold it, and the migrations through 041 rebuild `events`
-under it, so the migrator drops it before every pending migration; a
-migration never names it, and a test refuses one that does.
+`internal/store/sqlite/migrations/054_v1.sql` is the whole v1 schema; it
+keeps v0's last version number, so a v0.29 database has nothing pending,
+and the migrator refuses an older v0 one. `testdata/v0.29.sql` holds it to
+v0.29's schema. A schema change is a new file from `055_`, in SQL.
 
 ## Documentation
 

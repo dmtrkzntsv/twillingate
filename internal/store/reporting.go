@@ -1,6 +1,6 @@
 package store
 
-// Dashboard owners (spec 2026-09-25, migration 021). A system dashboard is
+// Dashboard owners (spec 2026-09-25). A system dashboard is
 // migrated in by the release on every run; a user dashboard is what an
 // agent built. Ids 1-999 are reserved for system dashboards so an
 // agent-made one (starting at 1001) can never collide with one.
@@ -20,20 +20,20 @@ type Component struct {
 
 // Dashboard is a row of dashboards. LastProjectID is the viewer's stored
 // project; 0 means none stored. GroupID is the group
-// this dashboard is a tab of (migration 022); on insert, 0 means "a new
+// this dashboard is a tab of; on insert, 0 means "a new
 // group: its own id".
 type Dashboard struct {
 	ID                    int64
 	Owner, Title, SortKey string
 	GroupID               int64
-	GroupTitle            string // the group's name (migration 031); "" = none, the first live tab's title stands in
+	GroupTitle            string // the group's name; "" = none, the first live tab's title stands in
 	LastProjectID         int64
 	CreatedAt, UpdatedAt  string
 	ArchivedAt            string // "" = live
 	LiveWidgets           int    // filled by reads: widgets not archived
-	Sidebar               bool   // in the sidebar (migration 032); a built-in's Hide sets it false. A user row inserted or set with it false is archived by 032's trigger
+	Sidebar               bool   // in the sidebar; a built-in's Hide sets it false. A user row inserted or set with it false is archived by the dashboards_user_orphaned triggers
 	ProjectTab            bool   // a new project gets this dashboard as a tab (032 D3); built-ins only, from the release
-	Selectors             string // JSON array of the dashboard's selectors (migration 051); "[]" = none, and an empty value is written as "[]"
+	Selectors             string // JSON array of the dashboard's selectors; "[]" = none, and an empty value is written as "[]"
 }
 
 // DashboardKey is one dashboard row's place: which group it belongs to
@@ -44,8 +44,8 @@ type DashboardKey struct {
 	SortKey     string
 }
 
-// ProjectTabRow is one dashboard shown as a tab on a project's page
-// (migration 032), with its position among that project's tabs.
+// ProjectTabRow is one dashboard shown as a tab on a project's page,
+// with its position among that project's tabs.
 type ProjectTabRow struct {
 	ProjectID, DashboardID int64
 	SortKey                string
@@ -93,7 +93,7 @@ type WidgetShare struct {
 	CreatedAt      string // 2006-01-02T15:04:05Z
 	ArchiveAt      string // "" = no date: the project's lifetime, or never with no project
 	ArchivedAt     string // "" = not archived by hand or by the daily pass
-	Selection      string // JSON object of the selector values the page was made under (migration 051); "" = All
+	Selection      string // JSON object of the selector values the page was made under; "" = All
 }
 
 // NewWidgetShare is what InsertWidgetShare writes; the project's name is

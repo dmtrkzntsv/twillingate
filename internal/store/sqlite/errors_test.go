@@ -303,6 +303,6 @@ func TestMigrateFailsInsertingSchemaVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n != 0 {
-		t.Error("migration 001's tables survived a failed schema_migrations insert; rollback did not happen")
+		t.Error("the tables survived a failed schema_migrations insert; rollback did not happen")
 	}
 }

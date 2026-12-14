@@ -527,11 +527,10 @@ func TestReportingExamplesWork(t *testing.T) {
 	}
 }
 
-// TestDocumentMatchesVocabularies binds the two prose copies of the closed
-// vocabularies to enrich's own lists. Both documents spell every value out
-// — the environment table in docs/twillingate.md and the migration-015
-// pre-check query in deploy/UPGRADES.md — so a value added to or dropped
-// from enrich leaves a document telling clients the wrong thing. Order is
+// TestDocumentMatchesVocabularies binds the environment table in
+// docs/twillingate.md to enrich's closed vocabularies, so a value added to
+// or dropped from enrich cannot leave the document telling clients the
+// wrong thing. Order is
 // compared too: the lists read as a ranking, and a silent reshuffle is the
 // kind of drift nobody notices.
 func TestDocumentMatchesVocabularies(t *testing.T) {
@@ -547,9 +546,6 @@ func TestDocumentMatchesVocabularies(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("the environment table's %s values are\n%v\nenrich has\n%v", c.key, got, c.want)
 		}
-	}
-	if got := precheckOSVocabulary(t); !slices.Equal(got, enrich.OSValues) {
-		t.Errorf("the migration-015 pre-check query lists\n%v\nenrich.OSValues is\n%v", got, enrich.OSValues)
 	}
 }
 
@@ -574,32 +570,6 @@ func documentedVocabulary(t *testing.T, key string) []string {
 	}
 	t.Fatalf("the environment table in docs/twillingate.md has no %s row", key)
 	return nil
-}
-
-// precheckOSVocabulary reads the quoted list out of the NOT IN (…) of the
-// migration-015 pre-check query: the copy an operator pastes into sqlite3
-// before upgrading, which has to name exactly the values the migration
-// treats as known. It lives in deploy/UPGRADES.md, where the one-time
-// schema runbooks moved out of docs/deployment.md, so it is read from disk
-// rather than from the embedded document.
-func precheckOSVocabulary(t *testing.T) []string {
-	t.Helper()
-	section := docSection(t, readSource(t, "../../deploy/UPGRADES.md"),
-		"### Upgrading to the declared environment (migration 015)")
-	i := strings.Index(section, "NOT IN (")
-	if i < 0 {
-		t.Fatal("the migration-015 section has no `NOT IN (` pre-check query")
-	}
-	rest := section[i+len("NOT IN ("):]
-	j := strings.Index(rest, ")")
-	if j < 0 {
-		t.Fatal("the migration-015 pre-check query's NOT IN ( is never closed")
-	}
-	var values []string
-	for _, m := range regexp.MustCompile(`'([a-z_]+)'`).FindAllStringSubmatch(rest[:j], -1) {
-		values = append(values, m[1])
-	}
-	return values
 }
 
 // TestDocumentMatchesNotificationVocabularies binds the notification type

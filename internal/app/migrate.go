@@ -21,9 +21,7 @@ var _ reporting.Store = store.Store(nil)
 // reporting migrator (components and system dashboards, D20/D23) — every
 // entry point that opens the store (serve, migrate, project) calls this
 // rather than st.Migrate directly, so a CLI-only install stays in sync with
-// the release too. Migration 042 refuses while SQLite holds raw events
-// that were never imported into the event files (v0.21's
-// `twillingate events import` did that; this release has no import).
+// the release too.
 //
 // The reporting migrator validates every system widget on the event
 // files, through the external SQL engine at SQL_ENGINE_SOCKET when one is
