@@ -70,7 +70,9 @@ change. Scopes follow the tree (`store`, `server`, `api`, `reporting`, `web`,
 
 Releases are cut by hand: `gh workflow run release.yml` (optional `version`,
 blank means next patch; `dry_run` stops before tagging and publishing, though
-the image job still pushes an untagged digest). Semver: breaking
+the image job still pushes an untagged digest; with `--ref <branch>` it
+tests a change to release.yml without saving or pruning the `go-` cache that
+pull requests restore). Semver: breaking
 changes bump the major. Notes are never hand-edited. Every push to `main`
 (except one touching only `docs/superpowers/` or `.claude/`) moves the `edge`
 ship channel (`.github/workflows/edge.yml`), nothing else.
