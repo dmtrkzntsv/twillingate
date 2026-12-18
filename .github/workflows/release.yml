@@ -20,9 +20,9 @@ permissions:
 # Serialize runs so releases are published in commit order.
 concurrency:
   group: release
-# Six jobs. version settles the tag; build cross-compiles and checks the
-# tarballs of both architectures, while test and the multi-arch image run
-# side by side with it; release publishes only once all of them have
+# Seven jobs. version settles the tag; build cross-compiles and checks the
+# tarballs of both architectures, while check, the race suite (test, in two
+# halves) and the multi-arch image run side by side with it; release publishes only once all of them have
 # passed, so a failure anywhere leaves no tag, no release and no tagged image,
 # and only when dry_run is off. r2 then uploads the same binaries, with
 # ship's unit template, to R2 for `ship install`; it can be re-run alone.
@@ -112,8 +112,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  test:
-    name: test
+  # The fast gate: vet, the coverage gate and the SQLite-free packages under
+  # -race. It is also the one job that writes the Go cache (below).
+  check:
+    name: check
     needs: version
     runs-on: ubuntu-latest
     permissions:
@@ -140,15 +142,18 @@ jobs:
             go-
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
-      # The fast gate first (vet, coverage), then the full
-      # suite under the race detector. -race slows the SQLite-backed packages
-      # about tenfold (see `test` in the Makefile), so pull request CI leaves
-      # it to here: nothing is tagged until it passes.
       - run: make check
-      - run: make test
+      # Compiles every package's tests under -race and runs none, so the
+      # cache saved below also holds what the race jobs build (SQLite under
+      # -race above all) and the next release starts them warm. The race
+      # jobs take several times as long as this one, so it costs no time.
+      - run: go test -race -run '^$' $(go list ./... | grep -v '/node_modules/')
       # Saved here: this cache holds what make check compiles, which is what
-      # the pull request jobs run. The build jobs keep none.
-      - uses: actions/cache/save@v6
+      # the pull request jobs run. The other jobs keep none. Only on main:
+      # a dry run from a branch would save an entry no pull request can
+      # restore, and the prune below would delete main's.
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cache/go-build
@@ -157,6 +162,7 @@ jobs:
       # Restores take the newest entry by prefix, so older ones only hold
       # quota. Not the docker-go-build- entries the image job keeps.
       - name: keep only the newest Go cache
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           KEEP: go-${{ hashFiles('go.sum') }}-${{ github.sha }}
@@ -164,6 +170,35 @@ jobs:
           gh cache list --key go- --limit 100 --json id,key \
             --jq '.[] | select(.key != env.KEEP) | .id' |
             xargs -r -n1 gh cache delete
+
+  # The full suite under the race detector. -race slows the SQLite-backed
+  # packages about tenfold (see `test` in the Makefile), so pull request CI
+  # leaves it to here: nothing is tagged until it passes. Two halves side by
+  # side (make test-api and test-rest): internal/api alone takes about as
+  # long as the rest. They restore the cache check saves and write none.
+  test:
+    name: race (${{ matrix.shard }})
+    needs: version
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: [api, rest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod, cache: false }
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ hashFiles('go.sum') }}-
+            go-
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: make test-${{ matrix.shard }}
 
   # Builds and pushes the image untagged, by digest: one multi-arch index,
   # both architectures cross-compiled on one runner (the Dockerfile's Go
@@ -188,7 +223,7 @@ jobs:
       # cache it cost ~60s. The Dockerfile mounts /root/.cache/go-build; this
       # pair restores that mount from the previous release before the build
       # and saves it back afterwards (post steps run in reverse, so the dance
-      # extracts before actions/cache uploads). Not the test job's Go
+      # extracts before actions/cache uploads). Not the check job's Go
       # cache: setup-go and the golang image can resolve different patch
       # toolchains, so none of its entries would match. Keyed on the sha like
       # the Go caches, so every release saves and restores the newest; one
@@ -225,7 +260,7 @@ jobs:
 
   release:
     name: build and publish release
-    needs: [version, build, test, image]
+    needs: [version, build, check, test, image]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:

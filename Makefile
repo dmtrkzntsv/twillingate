@@ -2,7 +2,7 @@ BIN := twillingate
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/dmtrkzntsv/twillingate/internal/shared/version.Version=$(VERSION)
 
-.PHONY: build ui test check vet vuln vuln-go vuln-npm dist ship-dist ship-publish docker run smoke test-install test-compose seed-demo clean
+.PHONY: build ui test test-api test-rest check vet vuln vuln-go vuln-npm dist ship-dist ship-publish docker run smoke test-install test-compose seed-demo clean
 
 # The dashboards app (web/) builds into internal/reporting/ui, which the
 # binary embeds. Only its components.json is committed, so every Go build
@@ -34,6 +34,16 @@ GOPKGS = $(shell go list ./... | grep -v '/node_modules/')
 # CI runs it in release.yml before tagging, not on every pull request push.
 test: $(UI)
 	go test -race $(GOPKGS)
+
+# The same suite in two halves, which release.yml runs side by side:
+# internal/api takes about as long under -race as all the other packages
+# together. The rest is everything but it, so a new package is never left out.
+RACE_SPLIT = %/internal/api
+test-api: $(UI)
+	go test -race $(filter $(RACE_SPLIT),$(GOPKGS))
+
+test-rest: $(UI)
+	go test -race $(filter-out $(RACE_SPLIT),$(GOPKGS))
 
 # The packages whose own code runs goroutines and whose tests never open
 # SQLite: under -race they take seconds, so check keeps them race-tested on
