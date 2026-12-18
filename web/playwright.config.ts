@@ -32,8 +32,6 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  // Playwright's default is half the cores, and much of a test is waiting.
-  workers: process.env.CI ? 4 : undefined,
   // One line per test with its duration, which is what the CI shards are
   // balanced by.
   reporter: 'list',
