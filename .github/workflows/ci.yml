@@ -180,7 +180,7 @@ jobs:
         with: { python-version: '3.12' }
       - run: npm ci
         working-directory: web
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --only-shell chromium
         working-directory: web
       - run: npm run e2e -- ${{ matrix.args }}
         working-directory: web
