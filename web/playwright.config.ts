@@ -32,8 +32,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  // One line per test with its duration, which is what the CI shards are
-  // balanced by.
+  // One line per test with its duration. Playwright splits shards by test
+  // count, so the log shows when the CI shards drift apart.
   reporter: 'list',
   use: {
     baseURL: BASE_URL,
