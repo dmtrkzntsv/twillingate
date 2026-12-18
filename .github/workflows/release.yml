@@ -143,11 +143,12 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
       - run: make check
-      # Compiles every package's tests under -race and runs none, so the
+      # Compiles and links every package's tests under -race and runs none
+      # (-exec=true stands in for each test binary), so the
       # cache saved below also holds what the race jobs build (SQLite under
       # -race above all) and the next release starts them warm. The race
       # jobs take several times as long as this one, so it costs no time.
-      - run: go test -race -run '^$' $(go list ./... | grep -v '/node_modules/')
+      - run: go test -race -exec=true $(go list ./... | grep -v '/node_modules/')
       # Saved here: this cache holds what make check compiles, which is what
       # the pull request jobs run. The other jobs keep none. Only on main:
       # a dry run from a branch would save an entry no pull request can
