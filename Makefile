@@ -40,6 +40,7 @@ test: $(UI)
 # together. The rest is everything but it, so a new package is never left out.
 RACE_SPLIT = %/internal/api
 test-api: $(UI)
+	$(if $(filter $(RACE_SPLIT),$(GOPKGS)),,$(error no package matches $(RACE_SPLIT)))
 	go test -race $(filter $(RACE_SPLIT),$(GOPKGS))
 
 test-rest: $(UI)
