@@ -181,6 +181,8 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     strategy:
+      # A failure in one half still lets the other report its own.
+      fail-fast: false
       matrix:
         shard: [api, rest]
     steps:
