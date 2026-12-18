@@ -23,13 +23,18 @@ const BASE_URL = `http://127.0.0.1:${PORT}`
  * `npm run e2e` still exercises every project. e2e/inbox.spec.ts runs
  * Archive all, which empties every spec's inbox items, so its `inbox`
  * project waits for `chromium` the same way.
+ *
+ * CI gives each part a server of its own and names the projects it runs
+ * (the `e2e` job in .github/workflows/ci.yml): a new project goes there too.
  */
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? 'line' : 'list',
+  // One line per test with its duration, which is what the CI shards are
+  // balanced by.
+  reporter: 'list',
   use: {
     baseURL: BASE_URL,
     viewport: { width: 1280, height: 800 },

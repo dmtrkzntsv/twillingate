@@ -106,38 +106,61 @@ jobs:
 
   # The dashboards app builds into internal/reporting/ui, embedded by
   # internal/reporting. The bundle is not committed (make builds it), but its
-  # components.json is: the Go server validates widgets against it. This job
-  # runs typecheck and tests, then rebuilds and fails if the manifest drifted
-  # from the widget contracts.
+  # components.json is: the Go server validates widgets against it. The unit
+  # tests run in three shards; the first one also typechecks, rebuilds and
+  # fails if the manifest drifted from the widget contracts.
   web:
+    name: web (${{ matrix.shard }}/3)
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
       - run: npm ci
         working-directory: web
-      - run: npm run typecheck
+      - if: matrix.shard == 1
+        run: npm run typecheck
         working-directory: web
-      - run: npm test
+      - run: npm test -- --shard=${{ matrix.shard }}/3
         working-directory: web
-      - run: npm run build
+      - if: matrix.shard == 1
+        run: npm run build
         working-directory: web
       - name: committed component manifest matches the source
+        if: matrix.shard == 1
         run: git diff --exit-code internal/reporting/ui/components.json
 
   # A real Chromium drives a seeded `twillingate serve`: login, every system
   # dashboard at desktop and phone widths, tab selection, the standalone
   # shell and the widget grid (web/e2e/app.spec.ts). web/e2e/serve.sh builds
-  # its own binary and seeds its own database, so `make build` here is only
-  # a fast-fail check before spending time on Chromium; the restored Go cache
-  # makes both builds incremental.
+  # the app and its own binary and seeds its own database, so each job has a
+  # server to itself and nothing is built before it.
+  #
+  # Only the chromium project is sharded, by name: arrange and inbox depend on
+  # it, and Playwright runs a dependency in full in every shard, so a plain
+  # --shard repeats tests instead of splitting them. Those two depend on it
+  # only to stay off a server other specs are using, so with a server of their
+  # own they run with --no-deps. A new project in web/playwright.config.ts
+  # needs a place in this matrix.
   e2e:
+    name: e2e (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 1/3, args: --project=chromium --shard=1/3 }
+          - { name: 2/3, args: --project=chromium --shard=2/3 }
+          - { name: 3/3, args: --project=chromium --shard=3/3 }
+          - { name: 'arrange, inbox', args: --project=arrange --project=inbox --no-deps }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -155,10 +178,9 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
       - uses: actions/setup-python@v7
         with: { python-version: '3.12' }
-      - run: make build
       - run: npm ci
         working-directory: web
       - run: npx playwright install --with-deps chromium
         working-directory: web
-      - run: npm run e2e
+      - run: npm run e2e -- ${{ matrix.args }}
         working-directory: web
