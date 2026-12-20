@@ -845,7 +845,9 @@ func TestRunnerReenableChecksAtOnce(t *testing.T) {
 	st.monitors = nil // disabled
 	r.tick(ctx, now, now.Add(time.Second))
 	st.monitors = []store.Monitor{on} // enabled again: the store cleared the check times
-	r.tick(ctx, now.Add(time.Second), now.Add(time.Minute))
+	// A whole interval, so it holds the read's slot wherever the origin's
+	// port puts it (a slot in the second above came while disabled).
+	r.tick(ctx, now.Add(time.Second), now.Add(time.Second+time.Minute))
 	waitIdle(t, r, 0)
 	if st.certWrites != 2 {
 		t.Errorf("%d readings stored after enabling again, want 2", st.certWrites)
