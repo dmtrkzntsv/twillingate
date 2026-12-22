@@ -11,12 +11,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "web-vitals": "6.2.2"
+    "web-vitals": "6.2.3"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
     "jsdom": "26.1.0",
     "typescript": "5.9.2",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }
