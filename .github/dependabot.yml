@@ -1,0 +1,74 @@
+version: 2
+
+updates:
+  # Actions used in .github/workflows/, all bumps in one PR.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  # Go modules of the server and CLI (go.mod).
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      go-minor-patch:
+        update-types:
+          - minor
+          - patch
+
+  # Dashboard app (web/package-lock.json).
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      # Family groups stay above the general one: the first match wins.
+      # react and react-dom must be on the exact same version.
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+      # The Vite plugin pins the tailwindcss version it is released with.
+      tailwind:
+        patterns:
+          - "tailwindcss"
+          - "@tailwindcss/*"
+      web-minor-patch:
+        update-types:
+          - minor
+          - patch
+
+  # Browser SDK (sdk/package-lock.json).
+  - package-ecosystem: npm
+    directory: /sdk
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+    groups:
+      sdk-minor-patch:
+        update-types:
+          - minor
+          - patch
+
+  # Base images in the root Dockerfile.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
