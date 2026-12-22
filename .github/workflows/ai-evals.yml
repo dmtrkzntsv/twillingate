@@ -47,9 +47,9 @@ jobs:
             echo "::notice::AI_DSN secret is not set; skipping the spam evals"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.secret.outputs.skip != 'true'
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         if: steps.secret.outputs.skip != 'true'
         with: { go-version-file: go.mod, cache: false }
       - name: Spam evals (${{ matrix.kind }})
