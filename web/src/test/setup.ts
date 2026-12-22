@@ -1,17 +1,15 @@
 import '@testing-library/jest-dom/vitest'
 
 // jsdom has no layout engine: every element measures 0x0. Recharts'
-// ResponsiveContainer reads its own box with getBoundingClientRect to size
-// the chart, and warns (and renders nothing) when that comes back 0x0. Give
-// only that element a fixed, non-zero box, so charts render at a stable
+// ResponsiveContainer reads its own clientWidth and clientHeight to size
+// the chart, and warns (and renders nothing) when they come back 0. Give
+// only that element a fixed, non-zero size, so charts render at a stable
 // size in tests; everything else (e.g. the legend's wrapper, which also
 // measures itself, to decide how much it should shrink the plot area)
 // keeps jsdom's real — zero — measurement. Also stub ResizeObserver, unused
 // by jsdom but required by Recharts and some Radix primitives, as a no-op:
-// the container box above is read directly on mount, without waiting for a
+// the container size above is read directly on mount, without waiting for a
 // resize notification.
-const realGetBoundingClientRect = Element.prototype.getBoundingClientRect
-
 class ResizeObserverMock {
   observe(): void {}
   unobserve(): void {}
@@ -24,21 +22,17 @@ Object.defineProperty(globalThis, 'ResizeObserver', {
   value: ResizeObserverMock,
 })
 
-Element.prototype.getBoundingClientRect = function (this: Element) {
-  if (this.classList.contains('recharts-responsive-container')) {
-    return {
-      width: 500,
-      height: 300,
-      top: 0,
-      left: 0,
-      bottom: 300,
-      right: 500,
-      x: 0,
-      y: 0,
-      toJSON() {},
-    } as DOMRect
-  }
-  return realGetBoundingClientRect.call(this)
+for (const [property, size] of [
+  ['clientWidth', 500],
+  ['clientHeight', 300],
+] as const) {
+  const real = Object.getOwnPropertyDescriptor(Element.prototype, property)!.get!
+  Object.defineProperty(Element.prototype, property, {
+    configurable: true,
+    get(this: Element): number {
+      return this.classList.contains('recharts-responsive-container') ? size : real.call(this)
+    },
+  })
 }
 
 // jsdom has no matchMedia either. Answer width queries against
