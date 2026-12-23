@@ -8,7 +8,7 @@
 # The dashboards app the binary embeds (internal/reporting/ui): only its
 # components.json is in the repository. Built once on the native platform;
 # the output is the same for every target arch.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS web-build
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web-build
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
