@@ -8,8 +8,8 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/klauspost/compress v1.21.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/oschwald/maxminddb-golang/v2 v2.10.0
-	github.com/parquet-go/parquet-go v0.34.0
+	github.com/oschwald/maxminddb-golang/v2 v2.10.1
+	github.com/parquet-go/parquet-go v0.34.1
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
