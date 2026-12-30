@@ -149,6 +149,12 @@ test('a 120-character title is cut to two lines on a cold page, in the card and 
   // A context of its own, so nothing (fonts included) is cached from another test.
   const context = await browser.newContext({ baseURL: ORIGIN, viewport: { width: 1280, height: 800 } })
   const page = await context.newPage()
+  // The faces the page itself loads; the capture then fetches every face to inline it.
+  const faces = new Set<string>()
+  page.on('request', (r) => {
+    const face = /inter-(.+?)-\d+-normal/.exec(r.url())
+    if (face && r.resourceType() === 'font') faces.add(face[1])
+  })
   // The card is drawn out of sight and goes once captured, so its title is read
   // every frame it is there; what stays is the last look before it went.
   await page.addInitScript(() => {
@@ -176,6 +182,7 @@ test('a 120-character title is cut to two lines on a cold page, in the card and 
   expect(seen!.lines).toBeLessThanOrEqual(2)
   expect(seen!.text.endsWith('…')).toBe(true)
   expect(seen!.text.length).toBeLessThan(title.length)
+  expect([...faces], 'an English card loads the Latin subset alone').toEqual(['latin'])
   await context.close()
 
   const png = await request.get(`${link}.png`)

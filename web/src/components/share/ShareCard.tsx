@@ -31,6 +31,14 @@ function Ready({ onReady }: { onReady?: () => void }) {
 }
 
 /**
+ * `text` as document.fonts.load should see it. Inter's subsets all list the
+ * space, and load fetches every face that covers a character, so one space
+ * would fetch them all. A space is drawn from the Latin subset, declared
+ * after the others that list it: the letter in front loads that one.
+ */
+const spaceless = (text: string) => `a${text.replace(/\s+/g, '')}`
+
+/**
  * Whether the card's Inter faces have loaded. Only the card uses Inter
  * (font-display: swap), so on a cold page every measurement taken before
  * it arrives (the title's cut, a table's rows, recharts' axis widths) is
@@ -43,7 +51,7 @@ function useCardFonts(text: { bold: string; regular: string }): boolean {
   useEffect(() => {
     if (ready) return
     let live = true
-    Promise.all([document.fonts.load('600 44px Inter', text.bold), document.fonts.load('400 22px Inter', text.regular)])
+    Promise.all([document.fonts.load('600 44px Inter', spaceless(text.bold)), document.fonts.load('400 22px Inter', spaceless(text.regular))])
       // A face that fails to load leaves the fallback font: draw with that rather than never.
       .catch(() => undefined)
       .then(() => live && setReady(true))

@@ -140,8 +140,9 @@ describe('ShareCard fonts', () => {
     const { container } = render(
       <ShareCard component="table" data={twelve} props={{}} title="Pages" projectName="blog" from="2026-09-05" to="2026-10-04" onReady={onReady} />
     )
-    expect(load).toHaveBeenCalledWith('600 44px Inter', 'Pages')
-    expect(load).toHaveBeenCalledWith('400 22px Inter', expect.stringContaining('blog · Sep 5 – Oct 4, 2026'))
+    expect(load).toHaveBeenCalledWith('600 44px Inter', 'aPages')
+    // No spaces: every subset lists the space, so one would load them all.
+    expect(load).toHaveBeenCalledWith('400 22px Inter', expect.stringMatching(/^ablog·Sep5–Oct4,2026\S*$/))
     // The title is there to measure; the widget, which measures itself, waits.
     expect(screen.getByRole('heading', { name: 'Pages' })).toBeInTheDocument()
     expect(container.querySelector('table')).toBeNull()
